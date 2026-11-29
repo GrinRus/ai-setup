@@ -28,3 +28,16 @@ jobs:
         run: npm run check
       - name: Installed package onboarding
         run: npm run check:package
+
+  native-host:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the pinned native test host
+        run: npm install --prefix "$RUNNER_TEMP/ai-setup-omp" --no-audit --no-fund bun@1.4.4 @oh-my-pi/pi-coding-agent@19.3.0
+      - name: Native policy, routing and child lifecycle
+        run: node scripts/check-omp-host.mjs "$RUNNER_TEMP/ai-setup-omp"

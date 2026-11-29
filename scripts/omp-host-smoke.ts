@@ -29,6 +29,9 @@ const values = {
   'retry.waitForUsageReset': true,
   'task.workerThreads': 0,
   'contextPromotion.enabled': false,
+  'prewalk.auto': 'off',
+  'task.autoParallel': 'off',
+  'mcp.evalNamespaces': false,
 };
 withActiveSettings(scope, () => {
   assert.equal(findScopedSettings(), scope);

@@ -15,6 +15,15 @@ function fail(message, code = 'INVALID_BACKLOG') {
   throw error;
 }
 
+/** A backtick fence's info string cannot contain backticks. In particular,
+ * ```inline code``` is a code span, not an opening fence hiding later tasks.
+ */
+export function markdownFenceMarker(line) {
+  const match = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/u);
+  if (!match || (match[1][0] === '`' && match[2].includes('`'))) return null;
+  return match[1];
+}
+
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
   return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
@@ -175,13 +184,13 @@ export function parseBacklog(text) {
 
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
-    const fenceStart = line.match(/^ {0,3}(`{3,}|~{3,})/u);
+    const fenceStart = markdownFenceMarker(line);
     if (fence) {
-      if (fenceStart && fenceStart[1][0] === fence.character && fenceStart[1].length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
+      if (fenceStart && fenceStart[0] === fence.character && fenceStart.length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
       continue;
     }
     if (fenceStart) {
-      fence = { character: fenceStart[1][0], length: fenceStart[1].length };
+      fence = { character: fenceStart[0], length: fenceStart.length };
       continue;
     }
 
@@ -239,12 +248,12 @@ export function parseTaskFile(text) {
   const tasks = [];
   let fence = null;
   for (const [index, line] of lines.entries()) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/u);
+    const marker = markdownFenceMarker(line);
     if (fence) {
-      if (marker && marker[1][0] === fence.character && marker[1].length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
+      if (marker && marker[0] === fence.character && marker.length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
       continue;
     }
-    if (marker) { fence = { character: marker[1][0], length: marker[1].length }; continue; }
+    if (marker) { fence = { character: marker[0], length: marker.length }; continue; }
     const match = line.match(/^#{1,3}\s+(.+)$/u)?.[1].match(taskPattern);
     if (match) tasks.push({ id: match[1], title: match[2], body: text.trim(), format: 'heading', line: index + 1, section: null });
   }

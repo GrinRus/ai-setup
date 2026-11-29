@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+let networkAttempts = 0;
+globalThis.fetch = async () => { networkAttempts++; throw new Error('Network forbidden in native routing smoke'); };
+const { createAgentSession } = await import('@oh-my-pi/pi-coding-agent/sdk');
+const { initializeExtensions } = await import('@oh-my-pi/pi-coding-agent/modes/runtime-init');
+const { AuthStorage } = await import('@oh-my-pi/pi-ai');
+const { createMockModel } = await import('@oh-my-pi/pi-ai/providers/mock');
+const { SessionManager } = await import('@oh-my-pi/pi-coding-agent/session/session-manager');
+const { Settings, findScopedSettings } = await import('@oh-my-pi/pi-coding-agent/config/settings');
+const { lookup } = await import('@oh-my-pi/pi-coding-agent/config/registry');
+const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-registry');
+const { runSubprocess } = await import('@oh-my-pi/pi-coding-agent/task/executor');
+const root = process.env.AI_SETUP_REPO_ROOT!;
+const local = (file: string) => import(pathToFileURL(join(root, 'src', file)).href);
+const { registerFlowExtension } = await local('omp-adapter.mjs');
+const { validateConfig } = await local('config.mjs');
+const state = await local('state.mjs');
+const cwd = await mkdtemp(join(tmpdir(), 'omp-routing-smoke-'));
+const directory = join(cwd, 'runtime');
+const models = ['planner', 'worker', 'reviewer'].map(id => createMockModel({ id, handler: { content: [`${id} completed`] } }));
+const authStorage = await AuthStorage.create(':memory:');
+await authStorage.credentials.set('mock', {
+  type: 'oauth', access: 'mock-not-a-credential', refresh: 'mock-no-refresh', expires: Date.now() + 86_400_000,
+});
+const settings = Settings.isolated({ 'retry.modelFallback': false, 'lsp.enabled': false,
+  'task.workerThreads': 0, 'providers.cacheWarming': 'off', 'task.isolation.mode': 'none' });
+const registry = new ModelRegistry(authStorage, join(cwd, 'models.yml'), { settings, ignoreLocalModelConfig: true });
+registry.registerProvider('mock', {
+  api: 'mock-routing-smoke', baseUrl: 'https://mock.invalid',
+  oauth: {
+    name: 'Mock fixture', login: async () => { throw new Error('No real login'); },
+    refreshToken: async () => { throw new Error('No real refresh'); }, getApiKey: value => value.access,
+  },
+  models: models.map(model => ({ id: model.id, name: model.name, reasoning: false, input: ['text'],
+    cost: model.cost, contextWindow: model.contextWindow, maxTokens: model.maxTokens })),
+  streamSimple: (model, context, options) => models.find(item => item.id === model.id)!.stream(model, context, options),
+});
+const config = validateConfig({ schemaVersion: 1, models: models.map((model, index) => ({
+  id: `mock/${model.id}`, provider: 'mock', modelId: model.id, physicalModel: model.id,
+  accountId: 'mock', poolId: model.id, billing: 'subscription', enabled: true,
+  tier: index === 1 ? 'standard' : 'strong', capabilities: ['code', 'tools'],
+})) });
+const starts: { kind: string; id: string }[] = [];
+const lifecycleEvents: { status: string }[] = [];
+const runtimeErrors: unknown[] = [];
+const factory = (pi: any) => {
+  pi.on('before_agent_start', (_event: any, ctx: any) => { starts.push({ kind: ctx.agent.kind, id: ctx.agent.id }); });
+  pi.events.on('task:subagent:lifecycle', (event: any) => { lifecycleEvents.push(event); });
+  registerFlowExtension(pi, {
+    lookup, getSettingsScope: () => findScopedSettings(), loadConfig: async () => config,
+    loadContext: async () => ({ root: cwd, active: { id: 'TASK-1' }, context: 'Mock task. Approach agreed. Follow the scripted fixture only.' }),
+    readUsage: async () => ({ quotas: [], diagnostics: [] }),
+    lifecycle: {
+      beforeStart: (_ctx: any, details: any) => state.claimProject({ directory, ...details }),
+      afterStage: (_ctx: any, details: any) => state.transitionProject({ directory, ...details }),
+      beginStop: (_ctx: any, details: any) => state.beginStopProject({ directory, ...details }),
+      endStop: (_ctx: any, details: any) => state.finishStopProject({ directory, ...details }),
+      readState: () => state.readState(directory),
+      resume: (_ctx: any, details: any) => state.resumeProject({ directory, ...details }),
+    },
+  });
+};
+const { session, eventBus } = await createAgentSession({
+  cwd, agentDir: join(cwd, 'agent'), settings, model: registry.find('mock', 'planner'), modelRegistry: registry, authStorage,
+  getApiKey: async () => 'mock-not-a-credential', sessionManager: SessionManager.inMemory(cwd),
+  extensions: [factory], disableExtensionDiscovery: true, enableMCP: false, noContextFiles: true,
+  toolNames: ['write'], skills: [], rules: [], contextFiles: [], promptTemplates: [], slashCommands: [],
+  cacheWarming: 'off', deferHintCompression: true, autoTitle: false,
+});
+try {
+  await initializeExtensions(session, {
+    reportSendError: (_action, error) => { throw error; }, reportRuntimeError: error => { runtimeErrors.push(error); },
+  });
+  await session.prompt('Return one word.');
+  assert.equal(models[0].calls.length, 1);
+  assert.equal(session.model?.id, 'planner');
+  await session.prompt('/flow-stage implement');
+  assert.equal(session.model?.id, 'worker');
+  await session.prompt('Return another word.');
+  assert.equal(models[1].calls.length, 1);
+
+  // Use the native in-process executor and inherited prepared extensions. With
+  // no artifactsDir OMP chooses its supported in-memory session storage. This
+  // exercises child policy/dispatch; disk-backed task-tool storage is a separate
+  // live acceptance gate, not silently substituted or claimed by this check.
+  const results = await Promise.all([0, 1].map(async index => {
+    const route = await session.extensionRunner!.emitBeforeSubagentSpawn({ type: 'before_subagent_spawn',
+      agent: 'smoke-child', invocationKind: 'task', patterns: ['mock/worker'], parentToolCallId: 'native-memory-call', itemIndex: index });
+    assert.notEqual(route?.block, true);
+    assert.deepEqual(route?.model, ['mock/worker']);
+    return runSubprocess({ cwd,
+      agent: { name: 'smoke-child', source: 'bundled', description: 'Native memory fixture', systemPrompt: 'Return one word.', tools: [] },
+      task: 'Return CHILD_COMPLETE.', index, id: `SmokeChild${index}`, parentToolCallId: 'native-memory-call',
+      modelOverride: route?.model, parentActiveModelPattern: 'mock/worker', settings, modelRegistry: registry, authStorage,
+      getApiKey: async () => 'mock-not-a-credential', preloadedPreparedExtensions: session.preparedExtensions,
+      eventBus, subagentEventBus: eventBus, enableMCP: false, enableLsp: false, enableIrc: false, noContextFiles: true,
+      contextFiles: [], skills: [], rules: [], promptTemplates: [], maxRuntimeMs: 4000,
+    });
+  }));
+  assert.ok(results.every(result => result.exitCode === 0));
+  assert.equal(models[1].calls.length, 3, 'The main worker and both native children must dispatch');
+  assert.equal(starts.filter(event => event.kind === 'sub').length, 2);
+  assert.equal(lifecycleEvents.filter(event => event.status === 'started').length, 2);
+  assert.equal(lifecycleEvents.filter(event => event.status === 'completed').length, 2);
+
+  // The phase barrier must release after the children finish. A phase change
+  // and a write generated together by the old model must never execute as one
+  // tool batch, even though both tools are individually allowed in the host.
+  await session.prompt('/flow-stage plan');
+  assert.equal(session.model?.id, 'planner');
+  const effect = join(cwd, 'mixed-phase-effect.txt');
+  models[0].push({ content: [
+    { type: 'toolCall', id: 'phase-switch', name: 'flow_stage', arguments: { stage: 'implement' } },
+    { type: 'toolCall', id: 'old-model-write', name: 'write', arguments: { path: effect, content: 'must never be written' } },
+  ] });
+  await session.prompt('Execute the scripted mixed-phase batch.');
+  await assert.rejects(readFile(effect), { code: 'ENOENT' });
+  assert.equal(models[0].calls.length, 2);
+  assert.equal(models[1].calls.length, 3);
+  assert.equal(session.model?.id, 'planner');
+} finally {
+  await session.dispose();
+  authStorage.close();
+  await rm(cwd, { recursive: true, force: true });
+}
+// The host can report a shutdown-hook failure without rejecting dispose().
+// Assert after teardown as well so a swallowed host error cannot pass the check.
+assert.deepEqual(runtimeErrors, []);
+assert.equal(networkAttempts, 0);
+console.log(JSON.stringify({ nativeRouting: 'passed', mainDispatches: 3, modelTransition: 'planner -> worker -> planner',
+  memoryChildren: 2, childDispatches: 2, childStorage: 'in-memory', mixedPhaseBatch: 'blocked', networkAttempts }));
+// The pinned host keeps idle background timers after disposal. Only leave here
+// after every assertion and awaited cleanup succeeded; never exit in finally.
+process.exit(0);

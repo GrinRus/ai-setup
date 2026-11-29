@@ -13,7 +13,8 @@ function host(options = {}) {
   const configured = options.models ?? [model('cheap', 'economy'), model('worker', 'standard'), model('worker-2', 'standard'), model('strong', 'strong'), model('reviewer', 'strong')];
   const config = validateConfig({ schemaVersion: 1, models: configured, ...options.config });
   const runtimeState = options.runtimeState ?? { revision: 0, projects: {
-    '/project': { taskId: 'TASK-1', ownerId: 'session-1', pid: process.pid, status: 'running', policyRevision: config.revision, sessionPath: '/local/session.jsonl' },
+    '/project': { taskId: 'TASK-1', ownerId: 'session-1', pid: process.pid, status: 'running', policyRevision: config.revision,
+      stage: options.agent?.kind === 'sub' ? options.childStage ?? 'implement' : options.initialStage ?? 'plan', sessionPath: '/local/session.jsonl' },
   } };
   const native = (options.native ?? configured).map(value => ({ provider: value.provider, id: value.modelId, contextWindow: 200_000 }));
   let current = native.find(value => value.id === (options.current ?? 'cheap')) ?? native[0];
@@ -191,6 +192,41 @@ test('settings overrides are isolated and replace pre-existing effort-specific e
   assert.deepEqual(a.lookup('retry.fallbackChains').get(a.scope), { 'subscription/worker:high': ['payg/unsafe'] });
 });
 
+test('session startup disables native preflight classifiers before a policy read and restores scoped settings', async () => {
+  const a = host({ beforeLoadConfig: () => { throw new Error('Invalid configuration'); } });
+  const b = host({ sessionId: 'another-session' });
+  for (const h of [a, b]) {
+    h.scope.values.set('prewalk.auto', { value: 'on', provenance: 'runtime' });
+    h.scope.values.set('task.autoParallel', { value: 'suggest', provenance: 'runtime' });
+  }
+  await a.events.get('session_start')({}, a.ctx);
+  assert.equal(a.configReads(), 0);
+  assert.equal(a.lookup('prewalk.auto').get(a.scope), 'off');
+  assert.equal(a.lookup('task.autoParallel').get(a.scope), 'off');
+  assert.equal(b.lookup('prewalk.auto').get(b.scope), 'on');
+  assert.equal(b.lookup('task.autoParallel').get(b.scope), 'suggest');
+  await a.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, a.ctx);
+  assert.equal(a.adapter.status(a.ctx).status, 'blocked');
+  a.setSession('new-session', '/local/new-session.jsonl');
+  await a.events.get('session_switch')({}, a.ctx);
+  assert.equal(a.lookup('prewalk.auto').get(a.scope), 'off');
+  assert.equal(a.lookup('task.autoParallel').get(a.scope), 'off');
+  await a.events.get('session_shutdown')({}, a.ctx);
+  assert.equal(a.lookup('prewalk.auto').get(a.scope), 'on');
+  assert.equal(a.lookup('task.autoParallel').get(a.scope), 'suggest');
+});
+
+test('diagnostic startup disables later MCP namespace hint generation without claiming a task', async () => {
+  const h = host({ connectOnly: true });
+  h.scope.values.set('mcp.evalNamespaces', { value: true, provenance: 'runtime' });
+  await h.events.get('session_start')({}, h.ctx);
+  assert.equal(h.lookup('mcp.evalNamespaces').get(h.scope), false);
+  assert.equal(h.claims(), 0);
+  assert.equal(h.configReads(), 0);
+  await h.events.get('session_shutdown')({}, h.ctx);
+  assert.equal(h.lookup('mcp.evalNamespaces').get(h.scope), true);
+});
+
 test('context is read into the real start hook; normal children preserve dispatch and never claim the project', async () => {
   const h = host({
     agent: { kind: 'sub', id: '0-Task', name: 'task' }, current: 'worker',
@@ -231,6 +267,7 @@ test('spawn uses the same permitted chain and review excludes all physical autho
   await h.adapter.applyStage(h.ctx, 'implement');
   const spawn = await h.events.get('before_subagent_spawn')({ agent: 'task', patterns: ['unsafe/model'], parentToolCallId: 'task-1', itemIndex: 0 }, h.ctx);
   assert.deepEqual(spawn.model, h.lookup('retry.fallbackChains').get(h.scope).default);
+  h.bus.get('task:subagent:lifecycle')({ status: 'completed', parentToolCallId: 'task-1', index: 0 });
   // Conservative attribution includes every possible fallback author, so no false independent review.
   const review = await h.adapter.applyStage(h.ctx, 'review');
   assert.equal(review.status, 'blocked');
@@ -627,7 +664,7 @@ test('native child dispatch preserves review semantics and the saved contract on
   parent.bus.get('task:subagent:lifecycle')({ status: 'started', id: 'review-child', sessionFile: childFile,
     parentToolCallId: 'review-task', index: 2 });
   const child = host({ agent: { kind: 'sub', id: 'review-child' }, sessionFile: childFile, current: 'strong', missingContract: true,
-    roles: { 'subagent:review-child': 'subscription/strong' } });
+    runtimeState: parent.runtimeState, roles: { 'subagent:review-child': 'subscription/strong' } });
   child.scope.values.set('retry.fallbackChains', { value: { 'subagent:review-child': ['subscription/reviewer'] }, provenance: 'runtime' });
   await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
   assert.equal(child.adapter.status(child.ctx).stage, 'review');
@@ -637,7 +674,7 @@ test('native child dispatch preserves review semantics and the saved contract on
   assert.deepEqual(saved.childAllowed, ['subscription/strong', 'subscription/reviewer']);
   await assert.rejects(child.adapter.applyStage(child.ctx, 'implement'), /cannot change its assigned phase/);
   const revived = host({ agent: { kind: 'sub', id: 'review-child' }, sessionFile: childFile,
-    current: 'strong', entries: child.entries });
+    current: 'strong', entries: child.entries, runtimeState: parent.runtimeState });
   await revived.events.get('before_agent_start')({ systemPrompt: [], reason: 'revive' }, revived.ctx);
   assert.equal(revived.adapter.status(revived.ctx).stage, 'review');
   assert.equal(revived.events.get('tool_call')({ toolName: 'write' }, revived.ctx).block, true);
@@ -646,6 +683,190 @@ test('native child dispatch preserves review semantics and the saved contract on
   await revived.events.get('before_agent_start')({ systemPrompt: [], reason: 'revive' }, revived.ctx);
   assert.equal(revived.switched.length, calls);
   assert.ok(revived.aborted() > 0);
+});
+
+test('a phase switch cannot share an assistant response with tools authored under the previous phase', async () => {
+  const h = host();
+  await h.adapter.applyStage(h.ctx, 'routine');
+  h.events.get('assistant_message')?.({ message: { content: [
+    { type: 'toolCall', id: 'phase', name: 'flow_stage', arguments: { stage: 'implement' } },
+    { type: 'toolCall', id: 'write', name: 'write', arguments: { path: 'file', content: 'old phase output' } },
+  ] } }, h.ctx);
+  assert.equal(h.events.get('tool_call')({ toolName: 'write' }, h.ctx)?.block, true);
+  assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+  assert.match(h.adapter.status(h.ctx).reason, /alone/);
+});
+
+test('child writes in a planning assignment are journalled by the coordinator before independent review', async () => {
+  const parent = host();
+  await parent.adapter.applyStage(parent.ctx, 'plan');
+  const spawn = await parent.events.get('before_subagent_spawn')({ parentToolCallId: 'child-author-task', itemIndex: 0 }, parent.ctx);
+  assert.equal(spawn.block, undefined);
+  const childFile = '/local/plan-author-child.jsonl';
+  const event = { id: 'plan-author-child', sessionFile: childFile, parentToolCallId: 'child-author-task', index: 0 };
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  const child = host({ agent: { kind: 'sub', id: event.id }, sessionFile: childFile, current: 'strong', missingContract: true,
+    runtimeState: parent.runtimeState, roles: { 'subagent:plan-author-child': 'subscription/strong' } });
+  child.scope.values.set('retry.fallbackChains', { value: { 'subagent:plan-author-child': ['subscription/reviewer'] }, provenance: 'runtime' });
+  await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  assert.equal(child.events.get('tool_call')({ toolName: 'write' }, child.ctx)?.block, undefined);
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  await child.events.get('session_shutdown')({}, child.ctx);
+  assert.ok(parent.entries.at(-1).data.authors.includes('strong'));
+  const review = await parent.adapter.applyStage(parent.ctx, 'review');
+  assert.equal(review.selected, 'subscription/reviewer');
+});
+
+test('a coordinator cannot change phase while an earlier child assignment is still running', async () => {
+  const parent = host();
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  await parent.events.get('before_subagent_spawn')({ parentToolCallId: 'live-child-task', itemIndex: 0 }, parent.ctx);
+  const event = { id: 'live-implementation-child', sessionFile: '/local/live-child.jsonl', parentToolCallId: 'live-child-task', index: 0 };
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  await assert.rejects(parent.adapter.applyStage(parent.ctx, 'review'), /child.*settle/);
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  assert.equal((await parent.adapter.applyStage(parent.ctx, 'review')).status, 'selected');
+});
+
+test('a completed native child may keep its binding for revival without blocking the next phase', async () => {
+  const parent = host();
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  await parent.events.get('before_subagent_spawn')({ parentToolCallId: 'retained-child-task', itemIndex: 0 }, parent.ctx);
+  const event = { id: 'retained-child', sessionFile: '/local/retained-child.jsonl', parentToolCallId: 'retained-child-task', index: 0 };
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  const child = host({ agent: { kind: 'sub', id: event.id }, sessionFile: event.sessionFile, current: 'worker', missingContract: true,
+    runtimeState: parent.runtimeState, roles: { 'subagent:retained-child': 'subscription/worker' } });
+  child.scope.values.set('retry.fallbackChains', { value: { 'subagent:retained-child': [] }, provenance: 'runtime' });
+  await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  child.events.get('agent_end')({}, child.ctx);
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  assert.equal((await parent.adapter.applyStage(parent.ctx, 'review')).status, 'selected');
+  await child.events.get('session_shutdown')({}, child.ctx);
+});
+
+test('concurrent repeated native tool/index identities are refused before they can misbind a child', async () => {
+  const parent = host();
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  const request = { parentToolCallId: 'reused-tool-id', itemIndex: 0 };
+  await parent.events.get('before_subagent_spawn')({ ...request, spawnKey: 'ReservedFirst' }, parent.ctx);
+  parent.setQuotas([{ poolId: 'worker', observedAt: new Date(instant).toISOString(), source: 'omp:test',
+    windows: [{ id: 'weekly', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }] }]);
+  const duplicate = await parent.events.get('before_subagent_spawn')({ ...request, spawnKey: 'ReservedSecond' }, parent.ctx);
+  assert.equal(duplicate.block, true);
+  assert.match(duplicate.reason, /parent tool\/index identity/);
+  const children = [];
+  for (const [id, current] of [['ReservedFirst', 'worker']]) {
+    const file = `/local/${id}.jsonl`;
+    const event = { ...request, id, sessionFile: file, index: 0 };
+    parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+    const child = host({ agent: { kind: 'sub', id }, sessionFile: file, current, missingContract: true,
+      runtimeState: parent.runtimeState, roles: { [`subagent:${id}`]: `subscription/${current}` } });
+    child.scope.values.set('retry.fallbackChains', { value: { [`subagent:${id}`]: [] }, provenance: 'runtime' });
+    await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+    children.push(child);
+    parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  }
+  assert.deepEqual(children.map(child => child.adapter.status(child.ctx).status), ['selected']);
+  for (const child of children) await child.events.get('session_shutdown')({}, child.ctx);
+  assert.equal((await parent.adapter.applyStage(parent.ctx, 'review')).status, 'selected');
+});
+
+test('a label matching another parent\'s allocated child ID cannot steal its dispatch contract on the aggregated bus', async () => {
+  const parent = host();
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  await parent.events.get('before_subagent_spawn')({ parentToolCallId: 'nested-parent-call', itemIndex: 0, spawnKey: 'NestedParent' }, parent.ctx);
+  const first = { parentToolCallId: 'nested-parent-call', index: 0, id: 'NestedParent', sessionFile: '/local/nested-parent.jsonl' };
+  parent.bus.get('task:subagent:lifecycle')({ ...first, status: 'started' });
+  const nested = host({ agent: { kind: 'sub', id: first.id }, sessionFile: first.sessionFile, current: 'worker', missingContract: true,
+    runtimeState: parent.runtimeState, roles: { 'subagent:NestedParent': 'subscription/worker' } });
+  nested.scope.values.set('retry.fallbackChains', { value: { 'subagent:NestedParent': ['subscription/worker-2'] }, provenance: 'runtime' });
+  await nested.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, nested.ctx);
+  nested.setQuotas([{ poolId: 'worker', observedAt: new Date(instant).toISOString(), source: 'omp:test',
+    windows: [{ id: 'weekly', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }] }]);
+  const tuple = { parentToolCallId: 'shared-nested-tool-id', itemIndex: 0 };
+  const accepted = await nested.events.get('before_subagent_spawn')({ ...tuple, spawnKey: 'B C' }, nested.ctx);
+  assert.deepEqual(accepted.model, ['subscription/worker-2']);
+  const duplicate = await parent.events.get('before_subagent_spawn')({ ...tuple, spawnKey: 'NestedParent.BC' }, parent.ctx);
+  assert.equal(duplicate.block, true);
+  // Native sanitizes "B C" to BC and prefixes it with the parent's identity.
+  const second = { parentToolCallId: tuple.parentToolCallId, index: 0, id: 'NestedParent.BC', sessionFile: '/local/nested-allocated-child.jsonl' };
+  for (const h of [parent, nested]) h.bus.get('task:subagent:lifecycle')({ ...second, status: 'started' });
+  const child = host({ agent: { kind: 'sub', id: second.id }, sessionFile: second.sessionFile, current: 'worker-2', missingContract: true,
+    runtimeState: parent.runtimeState, roles: { 'subagent:NestedParent.BC': 'subscription/worker-2' } });
+  child.scope.values.set('retry.fallbackChains', { value: { 'subagent:NestedParent.BC': [] }, provenance: 'runtime' });
+  await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  assert.equal(child.adapter.status(child.ctx).status, 'selected');
+  assert.equal(child.ctx.models.current().id, 'worker-2');
+  for (const h of [parent, nested]) h.bus.get('task:subagent:lifecycle')({ ...second, status: 'completed' });
+  await child.events.get('session_shutdown')({}, child.ctx);
+  nested.events.get('agent_end')({}, nested.ctx);
+  parent.bus.get('task:subagent:lifecycle')({ ...first, status: 'completed' });
+  await nested.events.get('session_shutdown')({}, nested.ctx);
+  assert.equal((await parent.adapter.applyStage(parent.ctx, 'review')).status, 'selected');
+});
+
+for (const spawnKey of ['sync-call:0', 'FriendlyChildLabel']) test(`native tasks with nonreserved spawn key ${spawnKey} keep their contract and release the phase barrier`, async () => {
+  const parent = host();
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  const request = { parentToolCallId: 'sync-call', itemIndex: 0, spawnKey };
+  await parent.events.get('before_subagent_spawn')(request, parent.ctx);
+  const event = { id: 'NativeAllocatedChild', sessionFile: '/local/native-sync-child.jsonl', parentToolCallId: 'sync-call', index: 0 };
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  const child = host({ agent: { kind: 'sub', id: event.id }, sessionFile: event.sessionFile, current: 'worker', missingContract: true,
+    runtimeState: parent.runtimeState, roles: { 'subagent:NativeAllocatedChild': 'subscription/worker' } });
+  child.scope.values.set('retry.fallbackChains', { value: { 'subagent:NativeAllocatedChild': [] }, provenance: 'runtime' });
+  await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  assert.equal(child.adapter.status(child.ctx).status, 'selected');
+  child.events.get('agent_end')({}, child.ctx);
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  assert.equal((await parent.adapter.applyStage(parent.ctx, 'review')).status, 'selected');
+  await child.events.get('session_shutdown')({}, child.ctx);
+});
+
+test('a retained child cannot begin work while its coordinator commits a phase change', async () => {
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const parent = host({ beforeModelChange: value => {
+    if (['strong', 'reviewer'].includes(value.id)) { started.resolve(); return gate.promise; }
+  } });
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  await parent.events.get('before_subagent_spawn')({ parentToolCallId: 'phase-race', itemIndex: 0 }, parent.ctx);
+  const event = { id: 'phase-race-child', sessionFile: '/local/phase-race-child.jsonl', parentToolCallId: 'phase-race', index: 0 };
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  const child = host({ agent: { kind: 'sub', id: event.id }, sessionFile: event.sessionFile, current: 'worker', missingContract: true,
+    runtimeState: parent.runtimeState, roles: { 'subagent:phase-race-child': 'subscription/worker' } });
+  child.scope.values.set('retry.fallbackChains', { value: { 'subagent:phase-race-child': [] }, provenance: 'runtime' });
+  await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  child.events.get('agent_end')({}, child.ctx);
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  const changing = parent.adapter.applyStage(parent.ctx, 'review');
+  await started.promise;
+  await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  gate.resolve();
+  await changing;
+  assert.equal(child.adapter.status(child.ctx).status, 'blocked');
+  assert.equal(child.events.get('tool_call')({ toolName: 'write' }, child.ctx)?.block, true);
+  await child.events.get('session_shutdown')({}, child.ctx);
+});
+
+test('a settled child cannot revive its old assignment after the coordinator changes phase', async () => {
+  const parent = host();
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  await parent.events.get('before_subagent_spawn')({ parentToolCallId: 'old-phase-task', itemIndex: 0 }, parent.ctx);
+  const event = { id: 'old-phase-child', sessionFile: '/local/old-phase-child.jsonl', parentToolCallId: 'old-phase-task', index: 0 };
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  const child = host({ agent: { kind: 'sub', id: event.id }, sessionFile: event.sessionFile, current: 'worker', missingContract: true,
+    runtimeState: parent.runtimeState, roles: { 'subagent:old-phase-child': 'subscription/worker' } });
+  child.scope.values.set('retry.fallbackChains', { value: { 'subagent:old-phase-child': [] }, provenance: 'runtime' });
+  await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  await child.events.get('session_shutdown')({}, child.ctx);
+  await parent.adapter.applyStage(parent.ctx, 'review');
+  const revived = host({ agent: { kind: 'sub', id: event.id }, sessionFile: event.sessionFile, current: 'worker',
+    runtimeState: parent.runtimeState, entries: child.entries });
+  await revived.events.get('before_agent_start')({ systemPrompt: [], reason: 'revive' }, revived.ctx);
+  assert.equal(revived.switched.length, 0);
+  assert.match(revived.notices.at(-1).message, /coordinator changed phase/);
 });
 
 test('a child without observed or persisted dispatch provenance cannot run the ambient default model', async () => {

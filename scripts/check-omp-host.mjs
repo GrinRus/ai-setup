@@ -26,6 +26,8 @@ if (!runtime || process.argv.length !== 3) {
     await mkdir(agentDirectory, { mode: 0o700 });
     await copyFile(join(root, 'scripts', 'omp-host-smoke.ts'), join(temporary, 'smoke.ts'));
     await copyFile(join(root, 'scripts', 'omp-prompt-smoke.ts'), join(temporary, 'prompt-smoke.ts'));
+    await copyFile(join(root, 'scripts', 'omp-routing-smoke.ts'), join(temporary, 'routing-smoke.ts'));
+    await copyFile(join(root, 'scripts', 'omp-usage-smoke.ts'), join(temporary, 'usage-smoke.ts'));
     const inherited = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR'];
     const env = Object.fromEntries(inherited.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     Object.assign(env, { PI_CODING_AGENT_DIR: agentDirectory, AI_SETUP_REPO_ROOT: root, NO_COLOR: '1', TERM: 'dumb' });
@@ -37,6 +39,8 @@ if (!runtime || process.argv.length !== 3) {
     await run([join(host, 'dist', 'cli.js'), '--version']);
     await run([join(temporary, 'smoke.ts')]);
     await run([join(temporary, 'prompt-smoke.ts')]);
+    await run([join(temporary, 'routing-smoke.ts')]);
+    await run([join(temporary, 'usage-smoke.ts')]);
     // Exercise the real CLI's fail-closed path, not merely registration with a mock.
     const broken = join(temporary, 'broken-policy.ts');
     await writeFile(broken, 'export default function () { throw new Error("ai-setup-expected-policy-failure"); }\n');

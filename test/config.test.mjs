@@ -80,3 +80,23 @@ test('malformed quality and context settings fail at configuration, not mid-exec
   assert.throws(() => buildRequest(config, 'review', { requiredCapabilities: 'vision' }), /capabilities/);
   assert.throws(() => buildRequest(config, 'review', { minContextTokens: -1 }), /minContextTokens/);
 });
+
+test('invalid usage bindings fail at profile load instead of silently authorizing unknown quota', () => {
+  const binding = { poolId: model.poolId, provider: model.provider, credentialId: 7 };
+  for (const usageBindings of [
+    'invalid', [null], [{ ...binding, credentialId: 1.5 }], [{ ...binding, accountId: '' }],
+    [{ ...binding, provider: 'different' }], [{ ...binding, poolId: 'missing-pool' }], [binding, binding],
+    [{ ...binding, windows: [] }],
+    [{ ...binding, windows: [{ id: 'month', windowId: 'monthly', modelIds: [] }] }],
+    [{ ...binding, windows: [{ id: 'same', windowId: '5h' }, { id: 'same', windowId: 'monthly' }] }],
+    [{ ...binding, windows: [{ id: 'month', windowId: 'monthly', modelIds: ['different/model'] }] }],
+    [{ ...binding, windows: [{ id: 'a', windowId: '5h' }, { id: 'b', windowId: '5h' }] }],
+  ]) {
+    assert.throws(() => validateConfig({ schemaVersion: 1, models: [model], omp: { usageBindings } }), /usage binding/i, JSON.stringify(usageBindings));
+  }
+  const config = validateConfig({ schemaVersion: 1, models: [model], omp: { usageBindings: [binding] } });
+  assert.deepEqual(config.omp.usageBindings, [binding]);
+  assert.equal(validateConfig({ schemaVersion: 1, models: [model], omp: {
+    usageBindings: [{ ...binding, credentialId: -7 }],
+  } }).omp.usageBindings[0].credentialId, -7);
+});

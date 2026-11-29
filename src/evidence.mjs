@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, readlink, realpath, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { loadTaskContext } from './project.mjs';
+import { loadTaskContext, markdownFenceMarker } from './project.mjs';
 
 const exec = promisify(execFile);
 const defaultExcludes = ['.agent-flow', '.ai-setup-local'];
@@ -35,7 +35,7 @@ async function git(root, args) {
   return (await exec('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })).stdout;
 }
 
-/** Hash Git-visible working files, including untracked files and tracked deletions.
+/** Hash Git-visible working files and explicitly selected project rules/binding.
  * Ignored build/dependency files are outside this scope. The selected task source is checked separately as a contract.
  * Index staging alone does not invalidate a check of identical working bytes.
  */
@@ -45,7 +45,11 @@ export async function fingerprintProject(root, { excludePaths = [] } = {}) {
   if (gitRoot !== projectRoot) fail('Checks must use the Git repository root.', 'INVALID_PROJECT_ROOT');
   const task = await loadTaskContext(projectRoot, { allowMissingLegacy: true });
   const ignored = exclusions([...excludePaths, ...task.taskPaths]);
-  const names = [...new Set((await git(projectRoot, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean))].sort();
+  const gitNames = new Set((await git(projectRoot, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean));
+  // A project may keep its integration and local rules ignored. Selecting them
+  // explicitly still makes their bytes check inputs, just as the task contract
+  // remains an input even when its card is ignored.
+  const names = [...new Set([...gitNames, ...task.sources.instructions, ...(task.descriptor ? [task.descriptor] : [])])].sort();
   let head = null;
   try { head = (await git(projectRoot, ['rev-parse', '--verify', 'HEAD'])).trim(); } catch { /* An unborn repository is supported. */ }
   const entries = [];
@@ -58,7 +62,9 @@ export async function fingerprintProject(root, { excludePaths = [] } = {}) {
     let metadata;
     try { metadata = await lstat(file); } catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      entries.push({ path: normalized, kind: 'deleted' });
+      // Removing a file removes its byte entry. A tombstone here would vanish
+      // when that deletion is staged, invalidating identical working inputs.
+      // Legacy checks also do not require a never-present AGENTS.md.
       continue;
     }
     if (metadata.isSymbolicLink()) {
@@ -74,11 +80,11 @@ export async function fingerprintProject(root, { excludePaths = [] } = {}) {
       if (!inside(projectRoot, resolved)) fail(`Symlink escapes the project: ${normalized}.`, 'UNSAFE_PROJECT_PATH');
       const targetMetadata = await lstat(resolved);
       if (!targetMetadata.isFile()) fail(`Directory symlinks require an explicit check adapter: ${normalized}.`, 'UNSUPPORTED_CHECK_INPUT');
-      entries.push({ path: normalized, kind: 'symlink', target, content: hash(await readFile(resolved)), executable: Boolean(targetMetadata.mode & 0o111) });
+      entries.push({ path: normalized, kind: 'symlink', target, content: hash(await readFile(resolved)), executable: targetMetadata.mode & 0o111 });
     } else if (metadata.isFile()) {
       // Resolve parent-directory links too, not only a symlink at the final path.
       if (!inside(projectRoot, await realpath(file))) fail(`File resolves outside the project: ${normalized}.`, 'UNSAFE_PROJECT_PATH');
-      entries.push({ path: normalized, kind: 'file', content: hash(await readFile(file)), executable: Boolean(metadata.mode & 0o111) });
+      entries.push({ path: normalized, kind: 'file', content: hash(await readFile(file)), executable: metadata.mode & 0o111 });
     } else {
       fail(`Nested repositories or special files require an explicit check adapter: ${normalized}.`, 'UNSUPPORTED_CHECK_INPUT');
     }
@@ -91,22 +97,30 @@ async function taskContract(root, taskId) {
   if (selected.taskText === null) return null;
   const { active } = selected;
   if (active?.id !== taskId) fail(`Check task ${taskId} is not the active task in ${selected.taskSource.path}.`, 'TASK_MISMATCH');
-  // A Markdown example can contain the same label as the real progress section.
-  // Only a top-level, non-fenced marker ends the agreed task contract.
+  // Ordinary progress prose/lists stay a journal. A later Markdown section or
+  // an explicit contract label resumes the contract, so added acceptance
+  // criteria cannot silently disappear behind the first progress marker.
+  // This is a structural convention, not semantic recognition of arbitrary
+  // requirements; criteria should normally precede the progress section.
   const lines = active.body.split(/\r?\n/u);
+  const retained = [];
+  const contractBoundary = /^ {0,3}(?:#{1,6}[ \t]+|(?:Результат|Готово,?[ \t]+когда|Критерии(?:[ \t]+(?:приёмки|приемки|готовности))?|Подход(?:[ \t]+[^:]+)?|Result|Acceptance[ \t]+criteria|Approach(?:[ \t]+[^:]+)?):)/iu;
   let fence = null;
-  let end = lines.length;
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/u);
+  let progress = false;
+  for (const line of lines) {
+    const marker = markdownFenceMarker(line);
     if (fence) {
-      if (marker && marker[1][0] === fence.character && marker[1].length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
+      if (marker && marker[0] === fence.character && marker.length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
+      if (!progress) retained.push(line);
       continue;
     }
-    if (marker) { fence = { character: marker[1][0], length: marker[1].length }; continue; }
-    if (/^ {0,3}(?:#{4,6}[ \t]+)?Прогресс:[ \t]*$/u.test(line)) { end = index; break; }
+    if (marker) { fence = { character: marker[0], length: marker.length }; if (!progress) retained.push(line); continue; }
+    if (progress && contractBoundary.test(line)) progress = false;
+    if (progress) continue;
+    if (/^ {0,3}(?:#{4,6}[ \t]+)?Прогресс:[ \t]*$/u.test(line)) { progress = true; continue; }
+    retained.push(line);
   }
-  const contract = lines.slice(0, end).join('\n').trim();
+  const contract = retained.join('\n').trim();
   return hash(JSON.stringify({ source: selected.taskSource, canonicalSource: selected.canonicalTaskPath, contract }));
 }
 
@@ -168,9 +182,11 @@ function runCommand(root, command, args, timeoutMs) {
     const chunks = { stdout: '', stderr: '', truncated: false };
     let spawnError = null;
     let timedOut = false;
+    let lingeringProcesses = false;
     let cancellationSignal = null;
     let closed = null;
     let stopping = false;
+    let finished = false;
     let stopTimer;
     let closeTimer;
     const child = spawn(command, args, { cwd: root, shell: false, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -194,20 +210,21 @@ function runCommand(root, command, args, timeoutMs) {
     const interruptSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
     const interruptHandlers = new Map();
     const finish = () => {
-      if (!closed || stopping) return;
+      if (!closed || stopping || finished) return;
+      finished = true;
       clearTimeout(timer);
       clearTimeout(stopTimer);
       clearTimeout(closeTimer);
       for (const [signal, handler] of interruptHandlers) process.off(signal, handler);
       const { exitCode, signal } = closed;
       resolve({ exitCode, signal: signal ?? cancellationSignal,
-        runHealth: spawnError ? 'spawn_error' : timedOut ? 'timeout' : cancellationSignal || signal ? 'signal' : 'healthy',
+        runHealth: spawnError ? 'spawn_error' : timedOut ? 'timeout' : cancellationSignal || signal ? 'signal' : lingeringProcesses ? 'lingering_processes' : 'healthy',
         diagnostics: { ...chunks, ...(spawnError ? { code: spawnError } : {}) },
       });
     };
-    const interrupt = signal => {
+    const interrupt = (signal, cancelled = true) => {
       clearTimeout(timer);
-      cancellationSignal ??= signal;
+      if (cancelled) cancellationSignal ??= signal;
       stop(signal);
       if (stopping) return;
       stopping = true;
@@ -240,7 +257,17 @@ function runCommand(root, command, args, timeoutMs) {
       interrupt('SIGKILL');
     }, timeoutMs);
     child.on('close', (exitCode, signal) => {
+      if (finished) return;
       closed = { exitCode, signal };
+      if (!stopping && process.platform !== 'win32' && child.pid) {
+        // A child may close its stdio and outlive an otherwise successful
+        // command. Such a command has not finished checking stable inputs.
+        let groupExists = false;
+        try { process.kill(-child.pid, 0); groupExists = true; } catch (error) {
+          if (error.code !== 'ESRCH') { groupExists = true; spawnError ??= 'STOP_FAILED'; }
+        }
+        if (groupExists) { lingeringProcesses = true; interrupt('SIGTERM', false); }
+      }
       finish();
     });
   });

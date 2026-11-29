@@ -43,11 +43,34 @@ test('working bytes, file execution mode and tracked deletion affect evidence', 
   assert.notEqual((await fingerprintProject(root)).digest, initial.digest);
 });
 
+test('changing which permissions allow execution invalidates the fingerprint', async t => {
+  const root = await repository(t);
+  await chmod(path.join(root, 'code.mjs'), 0o754);
+  const before = await fingerprintProject(root);
+  await chmod(path.join(root, 'code.mjs'), 0o645);
+  assert.notEqual((await fingerprintProject(root)).digest, before.digest);
+});
+
 test('staging identical working bytes does not invalidate a runtime check', async t => {
   const root = await repository(t);
   const result = await check(root);
   await exec('git', ['-C', root, 'add', 'code.mjs']);
   assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+});
+
+test('staging and committing a checked deletion preserve evidence for the same working state', async t => {
+  const root = await repository(t);
+  const commit = message => exec('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', message]);
+  await exec('git', ['-C', root, 'add', 'code.mjs']);
+  await commit('Initial fixture');
+  const original = await check(root);
+  await rm(path.join(root, 'code.mjs'));
+  assert.equal((await verifyEvidence({ root, evidence: original, taskId: 'DEV-01' })).valid, false);
+  const deleted = await check(root);
+  await exec('git', ['-C', root, 'add', '-u']);
+  assert.equal((await verifyEvidence({ root, evidence: deleted, taskId: 'DEV-01' })).valid, true);
+  await commit('Delete fixture');
+  assert.equal((await verifyEvidence({ root, evidence: deleted, taskId: 'DEV-01' })).valid, true);
 });
 
 test('passed evidence reloads from disk and becomes stale after an untracked file appears', async t => {
@@ -83,6 +106,54 @@ test('a progress label inside a Markdown example cannot hide later acceptance cr
   const verified = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
   assert.equal(verified.valid, false);
   assert.match(verified.reason, /contract changed/u);
+});
+
+test('acceptance text following the progress list remains part of the task contract', async t => {
+  for (const useCard of [false, true]) {
+    const root = useCard ? await attachedRepository(t) : await repository(t);
+    const file = path.join(root, useCard ? '.ai-setup/TASK.md' : 'BACKLOG.md');
+    const content = (criterion, progress = 'Implementation ready.') => useCard
+      ? `${taskCard(undefined, progress)}\nГотово, когда: ${criterion}\n`
+      : backlog(undefined, progress).replace('\n## Далее', `\nГотово, когда: ${criterion}\n\n## Далее`);
+    await writeFile(file, content('An additional acceptance criterion.'));
+    const result = await check(root);
+    await writeFile(file, content('An additional acceptance criterion.', 'Checks passed.'));
+    assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+    await writeFile(file, content('A changed acceptance criterion.', 'Checks passed.'));
+    const changed = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+    assert.equal(changed.valid, false);
+    assert.match(changed.reason, /contract changed/u);
+  }
+});
+
+test('narrative progress and fenced logs stay editable until an explicit contract boundary', async t => {
+  for (const boundary of ['Result:', 'Acceptance criteria:', 'Approach:', '#### Acceptance']) {
+    const root = await attachedRepository(t);
+    const file = path.join(root, '.ai-setup/TASK.md');
+    const content = (criterion, progress) => `${taskCard()}\n${progress}\n\n\`\`\`md\nAcceptance criteria: This is an example in the journal.\n\`\`\`\n\n\`\`\`inline progress log\`\`\`\n\n${boundary}\n${criterion}\n`;
+    await writeFile(file, content('Original contract text.', 'First narrative update.'));
+    const result = await check(root);
+    await writeFile(file, content('Original contract text.', 'A later narrative update.'));
+    assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true, boundary);
+    await writeFile(file, content('Changed contract text.', 'A later narrative update.'));
+    const changed = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+    assert.equal(changed.valid, false, boundary);
+    assert.match(changed.reason, /contract changed/u);
+  }
+});
+
+test('explicit project rules and binding stay checked when Git ignores them', async t => {
+  const root = await attachedRepository(t);
+  await writeFile(path.join(root, '.gitignore'), '.ai-setup/\nlocal-rules.md\n');
+  await writeFile(path.join(root, 'local-rules.md'), 'Preserve the exported API.\n');
+  const binding = { schemaVersion: 1, instructions: ['local-rules.md'], task: { kind: 'file', path: '.ai-setup/TASK.md' } };
+  await writeFile(path.join(root, '.ai-setup/project.json'), JSON.stringify(binding));
+  const original = await check(root);
+  await writeFile(path.join(root, 'local-rules.md'), 'Change the exported API.\n');
+  assert.equal((await verifyEvidence({ root, evidence: original, taskId: 'DEV-01' })).valid, false);
+  const revised = await check(root);
+  await writeFile(path.join(root, '.ai-setup/project.json'), JSON.stringify({ ...binding, instructions: [] }));
+  assert.equal((await verifyEvidence({ root, evidence: revised, taskId: 'DEV-01' })).valid, false);
 });
 
 test('a command that changes code cannot produce passed evidence', async t => {
@@ -231,6 +302,25 @@ test('external cancellation stops the detached check group even when its command
   assert.equal(result.status, 'not_evaluated');
   assert.equal(result.runHealth, 'signal');
   await new Promise(resolve => setTimeout(resolve, 1000));
+  await assert.rejects(access(survived), { code: 'ENOENT' });
+});
+
+test('an exited check cannot pass while its process group continues running', { skip: process.platform === 'win32' }, async t => {
+  const root = await repository(t);
+  const signals = await mkdtemp(path.join(os.tmpdir(), 'ai-check-descendant-'));
+  t.after(() => rm(signals, { recursive: true, force: true }));
+  const started = path.join(signals, 'started');
+  const survived = path.join(signals, 'survived');
+  const childCode = `const fs = require('node:fs'); process.on('SIGTERM', () => {}); fs.writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => fs.writeFileSync(${JSON.stringify(survived)}, 'still running'), 1000);`;
+  t.after(async () => {
+    try { process.kill(Number(await readFile(started, 'utf8')), 'SIGKILL'); } catch { /* Already exited. */ }
+  });
+  const parentCode = `const fs = require('node:fs'); const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(childCode)}], {stdio: 'ignore'}); child.unref(); const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(started)})) clearInterval(timer); }, 10);`;
+  const result = await check(root, parentCode, { timeoutMs: 5000 });
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.status, 'not_evaluated');
+  assert.equal(result.runHealth, 'lingering_processes');
+  await new Promise(resolve => setTimeout(resolve, 1100));
   await assert.rejects(access(survived), { code: 'ENOENT' });
 });
 

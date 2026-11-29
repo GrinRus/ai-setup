@@ -20,9 +20,14 @@ const taskSourceOf = context => ({
 // Native task/eval emits this before the child's first prompt. The resulting
 // contract is also journalled in that child's session for cold revival.
 const childDispatches = new Map();
+const pendingChildDispatches = new Set();
 const liveBindings = new Set();
-const dispatchKey = event => typeof event.parentToolCallId === 'string'
-  ? `${event.parentToolCallId}:${event.itemIndex ?? event.index ?? 0}` : undefined;
+const toolDispatchKey = event => typeof event.parentToolCallId === 'string'
+  ? `tool:${event.parentToolCallId}:${event.itemIndex ?? event.index ?? 0}` : undefined;
+// Async tasks may reserve an id before this hook; sync tasks may supply only
+// a label or the tool/index tuple. This is a local key, never proof of an id.
+const dispatchKey = event => toolDispatchKey(event) && (typeof event.spawnKey === 'string'
+  ? `${toolDispatchKey(event)}:spawn:${event.spawnKey}` : toolDispatchKey(event));
 const childSessionKey = (file, id) => file ?? `agent:${id}`;
 
 /** A provider-level guard, not an exact credential pin. OAuth/key pool isolation
@@ -104,6 +109,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
   let billingEvidence = new Map();
   let childAllowed;
   let childContract;
+  let activeChildTurn = false;
+  let changingPhase = false;
   let stopped = false;
   let stopStatus;
   let ownedProject;
@@ -120,10 +127,27 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   const main = ctx => ctx.agent?.kind === 'main';
   const physical = model => typeof model.physicalModel === 'string' && model.physicalModel.trim() ? model.physicalModel : undefined;
-  const rememberAuthor = model => {
+  const addAuthor = model => {
     const identity = physical(model);
-    if (identity) authors.add(identity);
-    else authorProvenanceUnknown = true;
+    if (identity) {
+      if (authors.has(identity)) return false;
+      authors.add(identity);
+    } else {
+      if (authorProvenanceUnknown) return false;
+      authorProvenanceUnknown = true;
+    }
+    return true;
+  };
+  const rememberAuthor = model => {
+    addAuthor(model);
+    // A child's tools can write outside an implementation phase too. Keep
+    // the coordinator's journal authoritative for review and cold recovery.
+    if (!binding || binding.coordinator) return;
+    for (const owner of liveBindings) {
+      if (owner.coordinator && owner.group === binding.group && owner.project === binding.project && owner.taskId === binding.taskId) {
+        owner.recordAuthor(model);
+      }
+    }
   };
   const serial = operation => {
     const result = pending.then(operation);
@@ -183,13 +207,28 @@ export function registerFlowExtension(pi, dependencies = {}) {
   }
 
   const unsubscribeChildren = pi.events?.on?.('task:subagent:lifecycle', event => {
-    if (event?.status !== 'started') return;
-    const key = dispatchKey(event);
-    const dispatch = key && dispatches.get(key);
-    if (!dispatch) return;
-    childDispatches.set(childSessionKey(event.sessionFile, event.id), dispatch);
-    dispatches.delete(key);
+    if (!['started', 'completed', 'failed', 'aborted'].includes(event?.status)) return;
+    const sessionKey = childSessionKey(event.sessionFile, event.id);
+    const existing = event.status !== 'started' && childDispatches.get(sessionKey);
+    const group = childContract?.ownerGroup ?? ownerGroup;
+    const candidates = [...pendingChildDispatches].filter(item => item.contract.ownerGroup === group
+      && item.toolKey === toolDispatchKey(event));
+    const dispatch = existing ? candidates.find(item => item.contract === existing)
+      : candidates.length === 1 ? candidates[0] : undefined;
+    // Nested events also reach the root bus. Ambiguous session-local ids must
+    // never attach another parent's contract; the child will fail closed.
+    if (!dispatch || dispatches.get(dispatch.key) !== dispatch) return;
+    childDispatches.set(sessionKey, dispatch.contract);
+    if (event.status !== 'started') {
+      dispatches.delete(dispatch.key);
+      pendingChildDispatches.delete(dispatch);
+    }
   });
+
+  function clearDispatches() {
+    for (const dispatch of dispatches.values()) pendingChildDispatches.delete(dispatch);
+    dispatches.clear();
+  }
 
   function scopeFor(ctx) {
     const scope = getSettingsScope(ctx);
@@ -222,7 +261,18 @@ export function registerFlowExtension(pi, dependencies = {}) {
     settingBackups.clear();
   }
 
+  function protectPromptAdmission(ctx) {
+    // These native classifiers run before before_agent_start, so a later
+    // routing/configuration failure cannot prevent their auxiliary inference.
+    override(ctx, 'prewalk.auto', 'off');
+    override(ctx, 'task.autoParallel', 'off');
+    // The connect launcher starts with no skills and no eval tool, so no hint
+    // work is queued during construction. Keep namespace hints off thereafter.
+    if (connectOnly) override(ctx, 'mcp.evalNamespaces', false);
+  }
+
   function installChain(ctx, ids, config) {
+    protectPromptAdmission(ctx);
     const fallbackOn = config.omp?.fallbackOn ?? 'any';
     if (!['any', 'usage-limit', 'except-usage-limit'].includes(fallbackOn)) throw new Error('Invalid omp.fallbackOn setting.');
     override(ctx, 'retry.fallbackChains', nativeFallbackChains(ids));
@@ -309,7 +359,17 @@ export function registerFlowExtension(pi, dependencies = {}) {
       historyReconcile = true;
     }
     if (binding) liveBindings.delete(binding);
-    binding = { ctx, project: context.root, taskId, group: childContract?.ownerGroup ?? ownerGroup,
+    binding = { ctx, project: context.root, taskId, group: childContract?.ownerGroup ?? ownerGroup, coordinator: main(ctx),
+      isChangingPhase: () => changingPhase,
+      isStopped: () => stopped,
+      isActive: () => {
+        const jobs = ctx.getAsyncJobSnapshot?.();
+        return activeChildTurn || ctx.isIdle?.() === false || (jobs?.running?.length ?? 0) > 0
+          || (jobs?.recent ?? []).some(job => job.endTime == null);
+      },
+      recordAuthor: model => {
+        if (sameSession(ctx) && addAuthor(model) && last) checkpoint(ctx, last.config);
+      },
       stop: () => { stopped = true; stopStatus = 'stopping'; generation++; } };
     liveBindings.add(binding);
     if (!restoredStage && !STAGES.includes(initialStage)) throw new Error(`Invalid AI_SETUP_STAGE: ${initialStage}`);
@@ -384,6 +444,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       throw new Error('A child cannot change its assigned phase; ask the coordinator for a new assignment.');
     }
     if (!main(ctx)) {
+      const coordinator = [...liveBindings].find(item => item.coordinator && item.group === childContract.ownerGroup
+        && item.project === context.root && item.taskId === taskId);
+      if (coordinator?.isChangingPhase()) throw new Error('The coordinator is changing phase; wait for a new child assignment.');
       const state = lifecycle.readState ? await lifecycle.readState(ctx) : await readState();
       signal?.throwIfAborted();
       if (generation !== token || !sameSession(ctx)) throw new Error('Child session changed while checking its coordinator.');
@@ -391,6 +454,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       if (!owner || owner.taskId !== taskId || owner.ownerId !== childContract.ownerId || owner.pid !== process.pid
         || !['running', 'waiting'].includes(owner.status)) {
         throw new Error('The child assignment no longer has its live coordinator owner; reconcile through the coordinator.');
+      }
+      if (owner.stage !== childContract.stage) {
+        throw new Error('The coordinator changed phase; ask for a new child assignment before continuing.');
       }
     }
     const live = new Map(ctx.models.list().map(model => [selector(model), model]));
@@ -492,7 +558,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     stopped = true;
     stopStatus = 'stopping';
     generation++;
-    for (const dispatch of dispatches.values()) dispatch.cancelled = true;
+    for (const dispatch of dispatches.values()) dispatch.contract.cancelled = true;
     for (const dispatch of childDispatches.values()) if (dispatch.ownerGroup === ownerGroup) dispatch.cancelled = true;
     if (lifecycle.beginStop) await lifecycle.beginStop(ctx, details);
     else await beginStopProject(details);
@@ -504,6 +570,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (lifecycle.endStop) await lifecycle.endStop(ctx, details);
     else await finishStopProject(details);
     signal?.throwIfAborted();
+    clearDispatches();
     stopStatus = targetStatus;
     if (last) checkpoint(ctx, last.config);
   }
@@ -520,7 +587,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     sessionFile = undefined;
     last = undefined;
     preflightInterrupted = false;
-    dispatches.clear();
+    clearDispatches();
     generation++;
   }
 
@@ -565,47 +632,65 @@ export function registerFlowExtension(pi, dependencies = {}) {
     signal?.throwIfAborted();
     const evaluation = prepared ?? await evaluate(ctx, requestedStage, signal, { persistUsage: true });
     signal?.throwIfAborted();
+    if (requestedStage && requestedStage !== stage) {
+      const group = childContract?.ownerGroup ?? ownerGroup;
+      const hasLiveChild = [...liveBindings].some(item => !item.coordinator && item !== binding
+        && item.group === group && item.project === evaluation.context.root && item.taskId === taskId && !item.isStopped() && item.isActive());
+      if (dispatches.size || hasLiveChild) {
+        throw new Error('Wait for the current child assignments to settle before changing phase; use /flow-pause to stop and drain them.');
+      }
+    }
     if (main(ctx) && !evaluation.context.active) {
       ctx.abort();
       throw new Error(`No active task in ${taskSourceOf(evaluation.context).path}; agree and activate one before running the flow.`);
     }
-    const token = generation;
-    await own(ctx, evaluation, signal);
-    if (stopped || generation !== token || ctx.sessionManager.getSessionId() !== sessionId) throw new Error('Session changed while preparing routing.');
-    const { config, decision, live } = evaluation;
-    if (decision.status !== 'selected') {
-      // Persist the intended phase, including a waiting review/escalation. A
-      // restart must not silently fall back to the previous cheaper phase.
+    const phaseChange = Boolean(requestedStage && requestedStage !== stage);
+    if (phaseChange) changingPhase = true;
+    try {
+      const token = generation;
+      await own(ctx, evaluation, signal);
+      if (stopped || generation !== token || ctx.sessionManager.getSessionId() !== sessionId) throw new Error('Session changed while preparing routing.');
+      const { config, decision, live } = evaluation;
+      if (decision.status !== 'selected') {
+        // Persist the intended phase, including a waiting review/escalation. A
+        // restart must not silently fall back to the previous cheaper phase.
+        stage = requestedStage ?? stage;
+        installChain(ctx, [], config);
+        blockedReason = undefined;
+        preflightInterrupted = false;
+        checkpoint(ctx, config);
+        await transition(ctx, 'waiting', { reason: decision.reason }, signal);
+        ctx.abort();
+        return publicStatus(ctx, evaluation);
+      }
+      const ids = decision.candidates.map(candidate => candidate.model.id);
+      installChain(ctx, ids, config);
+      signal?.throwIfAborted();
+      const changed = await pi.setModel(live.get(decision.selected.id));
+      signal?.throwIfAborted();
+      if (generation !== token || ctx.sessionManager.getSessionId() !== sessionId) throw new Error('Session changed while selecting its model.');
+      if (changed !== true || selector(ctx.models.current()) !== decision.selected.id) {
+        ctx.abort();
+        throw new Error('OMP did not apply the requested model; routing was not committed.');
+      }
       stage = requestedStage ?? stage;
-      installChain(ctx, [], config);
       blockedReason = undefined;
       preflightInterrupted = false;
+      // Conservative attribution includes every native fallback that could write in this phase.
+      if (AUTHOR_STAGES.has(stage)) for (const candidate of decision.candidates) rememberAuthor(candidate.model);
       checkpoint(ctx, config);
-      await transition(ctx, 'waiting', { reason: decision.reason }, signal);
-      ctx.abort();
+      await transition(ctx, 'running', {}, signal);
       return publicStatus(ctx, evaluation);
+    } finally {
+      if (phaseChange) changingPhase = false;
     }
-    const ids = decision.candidates.map(candidate => candidate.model.id);
-    installChain(ctx, ids, config);
-    signal?.throwIfAborted();
-    const changed = await pi.setModel(live.get(decision.selected.id));
-    signal?.throwIfAborted();
-    if (generation !== token || ctx.sessionManager.getSessionId() !== sessionId) throw new Error('Session changed while selecting its model.');
-    if (changed !== true || selector(ctx.models.current()) !== decision.selected.id) {
-      ctx.abort();
-      throw new Error('OMP did not apply the requested model; routing was not committed.');
-    }
-    stage = requestedStage ?? stage;
-    blockedReason = undefined;
-    preflightInterrupted = false;
-    // Conservative attribution includes every native fallback that could write in this phase.
-    if (AUTHOR_STAGES.has(stage)) for (const candidate of decision.candidates) rememberAuthor(candidate.model);
-    checkpoint(ctx, config);
-    await transition(ctx, 'running', {}, signal);
-    return publicStatus(ctx, evaluation);
   }
 
   pi.setLabel?.('ai-setup');
+  pi.on('session_start', (_event, ctx) => {
+    try { protectPromptAdmission(ctx); }
+    catch (error) { failClosed(ctx, error); throw error; }
+  });
   pi.registerTool({
     name: 'flow_stage', label: 'Flow stage', loadMode: 'essential', approval: 'read',
     description: 'Select the next agreed work phase and a capable subscription model. Call alone before starting that phase. It installs native quality-filtered fallback; waiting/blocked is not permission to use a weaker model. Review excludes every possible author model. Subagents cannot broaden their dispatched model set.',
@@ -741,6 +826,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
 
   pi.on('before_agent_start', async (event, ctx) => {
+    if (!main(ctx)) activeChildTurn = true;
     try { return await bounded(ctx, async signal => {
       requireWorkMode(ctx);
       if (preflightInterrupted) throw new Error(interruptedReason);
@@ -756,6 +842,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         // sibling but must not resurrect a newly depleted primary.
         await applyStage(ctx, stage, signal, initial);
       }
+      if (!main(ctx) && initial.decision.status !== 'selected') activeChildTurn = false;
       const instructions = [
         initial.context.context,
         '# ai-setup flow',
@@ -768,11 +855,15 @@ export function registerFlowExtension(pi, dependencies = {}) {
       return { systemPrompt: [...event.systemPrompt, instructions] };
     });
     } catch (error) {
+      if (!main(ctx)) activeChildTurn = false;
       failClosed(ctx, error);
       notify(ctx, reason(error), 'error');
       return { systemPrompt: [...event.systemPrompt, `ai-setup blocked this run: ${reason(error)}`] };
     }
   });
+
+  pi.on('agent_start', (_event, ctx) => { if (!main(ctx)) activeChildTurn = true; });
+  pi.on('agent_end', (_event, ctx) => { if (!main(ctx)) activeChildTurn = false; });
 
   pi.on('before_subagent_spawn', async (event, ctx) => {
     try { return await bounded(ctx, async signal => {
@@ -789,16 +880,36 @@ export function registerFlowExtension(pi, dependencies = {}) {
       // Keep exact keys aligned with the same set before OMP creates a child overlay.
       installChain(ctx, models, evaluation.config);
       if (AUTHOR_STAGES.has(stage)) for (const candidate of evaluation.decision.candidates) rememberAuthor(candidate.model);
-      dispatches.set(key, {
+      if (dispatches.has(key)) throw new Error('A child dispatch with this native identity is already pending.');
+      const group = childContract?.ownerGroup ?? ownerGroup;
+      if ([...pendingChildDispatches].some(item => item.contract.ownerGroup === group && item.toolKey === toolDispatchKey(event))) {
+        // Lifecycle events lack the spawning parent's session identity, and
+        // spawnKey can be an unreserved, sanitized label. Reject ambiguity
+        // before admitting another child instead of guessing whose event won.
+        throw new Error('This native parent tool/index identity already has a pending child in the coordinator tree.');
+      }
+      const contract = {
         project: evaluation.context.root, taskId, stage, models, policyRevision: evaluation.config.revision,
-        ownerGroup: childContract?.ownerGroup ?? ownerGroup,
+        ownerGroup: group,
         ownerId: childContract?.ownerId ?? sessionId,
         authors: [...authors], authorProvenanceUnknown,
-      });
+      };
+      const dispatch = { key, toolKey: toolDispatchKey(event), spawnKey: event.spawnKey, contract };
+      dispatches.set(key, dispatch);
+      pendingChildDispatches.add(dispatch);
       checkpoint(ctx, evaluation.config);
       return { model: models, note: `ai-setup ${stage}: ${evaluation.decision.reason}` };
     });
     } catch (error) { failClosed(ctx, error); return { block: true, reason: reason(error) }; }
+  });
+
+  pi.on('assistant_message', (event, ctx) => {
+    const calls = event.message?.content?.filter(item => item.type === 'toolCall') ?? [];
+    if (calls.length > 1 && calls.some(call => call.name === 'flow_stage')) {
+      // Native tool_call hooks run during argument preparation. The finalized
+      // message hook is still before dispatch, so it can fence the whole batch.
+      failClosed(ctx, new Error('Call flow_stage alone before tools for the next phase; retry the phase switch in its own response.'));
+    }
   });
 
   pi.on('tool_call', (event, ctx) => {
@@ -843,6 +954,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   pi.on('session_switch', async (_event, ctx) => bounded(ctx, async signal => {
     forgetSession();
+    protectPromptAdmission(ctx);
     const context = await loadContext(ctx.cwd);
     signal.throwIfAborted();
     recover(ctx, context, { force: true });
@@ -855,6 +967,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       await stopFlow(ctx, 'paused', 'Session context changed', signal);
     }
     forgetSession();
+    protectPromptAdmission(ctx);
     const context = await loadContext(ctx.cwd);
     signal.throwIfAborted();
     recover(ctx, context, { force: true, retain });
@@ -877,6 +990,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       if (ownedProject && !stopped && sameSession(ctx)) await transition(ctx, 'needs_reconcile', { reason: 'Session closed; inspect its latest effects before resuming.' });
     } finally {
       if (binding) liveBindings.delete(binding);
+      clearDispatches();
       unsubscribeChildren?.();
       restoreSettings();
       await lifecycle.onShutdown?.(ctx);

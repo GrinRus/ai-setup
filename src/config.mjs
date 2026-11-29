@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
+import { usageBindingError } from './usage.mjs';
 
 const tiers = ['economy', 'standard', 'strong'];
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -38,7 +39,7 @@ export function validateConfig(input) {
     if (!tiers.includes(model.tier)) throw new Error(`Unknown tier for ${model.id}`);
     if (model.billing !== 'subscription') throw new Error(`Only subscription resources are allowed: ${model.id}`);
     if (typeof model.enabled !== 'boolean') throw new Error(`Model ${model.id} needs explicit enabled: true or false`);
-    if (!Array.isArray(model.capabilities) || model.capabilities.some(x => typeof x !== 'string' || !x)) {
+    if (!Array.isArray(model.capabilities) || model.capabilities.some(x => typeof x !== 'string' || !x.trim())) {
       throw new Error(`Model ${model.id} needs a capabilities array`);
     }
     if (model.contextTokens !== undefined && (!Number.isSafeInteger(model.contextTokens) || model.contextTokens <= 0)) {
@@ -72,6 +73,16 @@ export function validateConfig(input) {
   if (config.omp.waitForUsageReset !== undefined && typeof config.omp.waitForUsageReset !== 'boolean') throw new Error('waitForUsageReset must be a boolean');
   if (!Array.isArray(config.omp.trustedExtensions) || config.omp.trustedExtensions.some(value =>
     typeof value !== 'string' || !value.trim() || !isAbsolute(value))) throw new Error('trustedExtensions must contain absolute file paths');
+  if (config.omp.usageBindings !== undefined) {
+    if (!Array.isArray(config.omp.usageBindings)) throw new Error('OMP usage bindings must be an array');
+    const boundPools = new Set();
+    for (const binding of config.omp.usageBindings) {
+      const error = usageBindingError(binding, config.models.filter(model => model.poolId === binding?.poolId));
+      if (error) throw new Error(`Invalid OMP usage binding: ${error}`);
+      if (boundPools.has(binding.poolId)) throw new Error('OMP usage bindings must identify each pool only once');
+      boundPools.add(binding.poolId);
+    }
+  }
   delete config.revision;
   config.revision = createHash('sha256').update(JSON.stringify(config)).digest('hex');
   return config;

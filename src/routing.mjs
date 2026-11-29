@@ -12,7 +12,13 @@ const unique = values => [...new Set(values)];
 const iso = milliseconds => new Date(milliseconds).toISOString();
 
 function instant(value) {
-  if (!string(value) || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return undefined;
+  if (!string(value)) return undefined;
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!parts) return undefined;
+  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = parts.slice(1).map(value => Number(value ?? 0));
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (!days || day < 1 || day > days || hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return undefined;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
@@ -39,13 +45,14 @@ function requestError(request, policy, now) {
   return undefined;
 }
 
-function modelErrors(model, request, duplicateIds) {
+function modelErrors(model, request, duplicateIds, ambiguousPools) {
   if (!object(model)) return ['Model must be an object.'];
   const errors = [];
   for (const key of ['id', 'provider', 'modelId', 'accountId', 'poolId']) {
     if (!string(model[key])) errors.push(`Missing or invalid ${key}.`);
   }
   if (duplicateIds.has(model.id)) errors.push('Duplicate catalog ID; model identity is ambiguous.');
+  if (ambiguousPools.has(model.poolId)) errors.push('Shared pool mixes provider/account identities.');
   if (model.enabled !== true) errors.push('Model is not explicitly enabled.');
   if (model.billing !== 'subscription') errors.push('Only subscription billing is allowed.');
   if (!Object.hasOwn(TIERS, model.tier)) errors.push('Unknown model tier.');
@@ -166,11 +173,12 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
     const key = windowKey(window.id, window.modelIds);
     applicableKeys.push(key);
     const { fraction, errors } = remaining(window);
+    if (window.exhausted !== undefined && typeof window.exhausted !== 'boolean') errors.push('Invalid window exhaustion marker.');
     if (errors.length) {
       unknown = true;
       reasons.push(...errors.map(error => `${window.id}: ${error}`));
     }
-    if (fraction === 0) {
+    if (fraction === 0 || window.exhausted === true) {
       exhaustion(window.resetAt, window.id, key);
       continue;
     }
@@ -184,16 +192,16 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
       if (validObservation && observed < reset) expiredResets.push(reset);
       reasons.push(`${window.id}: reset time passed; a new observation is required.`);
     }
-    if (fraction === undefined) {
+    if (fraction === undefined && window.exhausted !== false) {
       unknown = true;
       reasons.push(`${window.id}: remaining quota is unknown.`);
-    } else if (fresh && !errors.length && (window.resetAt === undefined || (reset !== undefined && reset > now))) {
+    } else if (fraction !== undefined && fresh && !errors.length && (window.resetAt === undefined || (reset !== undefined && reset > now))) {
       knownWindows.push({ fraction, reset });
     }
     // A later authoritative observation supersedes an older exhaustion of this
     // exact window. Once that observation ages, availability becomes unknown;
     // the superseded exhaustion must not come back to life.
-    if (validObservation && string(snapshot.source) && fraction > 0 && !errors.length &&
+    if (validObservation && string(snapshot.source) && (fraction > 0 || window.exhausted === false) && !errors.length &&
         (window.resetAt === undefined || (reset !== undefined && reset > observed))) {
       positiveWindows.push({ key, observed });
     }
@@ -201,6 +209,10 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
   if (!applicable && snapshot.exhausted !== true) {
     unknown = true;
     reasons.push('No applicable hard quota windows are known.');
+  }
+  if (applicable && !blocked && !knownWindows.length && !unknown) {
+    unknown = true;
+    reasons.push('No numeric remaining capacity is known for the applicable quota gates.');
   }
   const fraction = knownWindows.length ? Math.min(...knownWindows.map(window => window.fraction)) : undefined;
   const bottlenecks = knownWindows.filter(window => window.fraction === fraction);
@@ -225,9 +237,20 @@ function quotaForModel(model, quotas, now, maxAge) {
   if (!valid.length) return { state: 'unknown', reasons: unique(reports.flatMap(report => report.reasons)) };
   const latestAt = Math.max(...valid.map(report => report.observed));
   const latest = valid.filter(report => report.observed === latestAt);
-  const recoveries = valid.flatMap(report => report.positiveWindows);
-  const unresolved = valid.flatMap(report => report.exhaustedWindows).filter(exhaustion =>
-    !recoveries.some(recovery => recovery.key === exhaustion.key && recovery.observed > exhaustion.observed));
+  const exhausted = valid.flatMap(report => report.exhaustedWindows);
+  const latestRecovery = new Map();
+  const latestExhaustion = new Map();
+  for (const recovery of valid.flatMap(report => report.positiveWindows)) {
+    latestRecovery.set(recovery.key, Math.max(latestRecovery.get(recovery.key) ?? -Infinity, recovery.observed));
+  }
+  for (const exhaustion of exhausted) {
+    latestExhaustion.set(exhaustion.key, Math.max(latestExhaustion.get(exhaustion.key) ?? -Infinity, exhaustion.observed));
+  }
+  const unresolved = exhausted.filter(exhaustion =>
+    !(latestRecovery.get(exhaustion.key) > exhaustion.observed) &&
+    // A later exhausted observation can refine a reset estimate too. Otherwise
+    // an initial missing deadline would survive every subsequent known reset.
+    latestExhaustion.get(exhaustion.key) === exhaustion.observed);
   const historyBlockers = unresolved.filter(window => !window.expired);
   if (historyBlockers.length) {
     const retry = historyBlockers.every(window => window.reset !== undefined)
@@ -274,12 +297,19 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
   if (!Array.isArray(models)) return fail('Models must be an explicit catalog array.');
   const ids = models.filter(object).map(model => model.id);
   const duplicateIds = new Set(ids.filter((id, index) => ids.indexOf(id) !== index));
+  const identities = new Map();
+  const ambiguousPools = new Set();
+  for (const model of models.filter(object)) {
+    const identity = JSON.stringify([model.provider, model.accountId]);
+    if (identities.has(model.poolId) && identities.get(model.poolId) !== identity) ambiguousPools.add(model.poolId);
+    identities.set(model.poolId, identity);
+  }
   const rejected = [];
   const candidates = [];
   const waiting = [];
   const maxAge = policy.maxQuotaAgeMs ?? DEFAULT_MAX_AGE_MS;
   for (const model of models) {
-    const errors = modelErrors(model, request, duplicateIds);
+    const errors = modelErrors(model, request, duplicateIds, ambiguousPools);
     if (errors.length) {
       rejected.push({ modelId: string(model?.id) ? model.id : '<invalid-model>', reasons: errors });
       continue;

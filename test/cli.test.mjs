@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -152,11 +153,13 @@ test('start blocks empty profiles and launches an existing executor with extensi
   assert.equal(invocation.args[0], '--trusted-extension');
   assert.ok(path.isAbsolute(invocation.args[1]));
   assert.match(invocation.args[1], /extensions\/omp\/index\.ts$/u);
-  assert.equal(invocation.args[2], '--fixture-flag');
+  assert.equal(invocation.args[2], '--no-title');
+  assert.equal(invocation.args[3], '--fixture-flag');
   assert.equal(invocation.cwd, root);
   assert.equal(invocation.config, profile);
   assert.equal(invocation.stage, 'implement');
   assert.equal(invocation.connectOnly, '0');
+  assert.ok(!invocation.args.includes('--max-cost'));
 });
 
 test('start includes explicit observer files and rejects extension flag conflicts before launching', async t => {
@@ -189,6 +192,43 @@ test('start refuses an incompatible native version before starting an agent', as
   assert.match(result.stderr, /requires the verified OMP 19.3.0/u);
   await assert.rejects(access(marker), { code: 'ENOENT' });
 });
+
+for (const [signal, expectedCode] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+  test(`a non-interactive launcher forwards ${signal} to its owned executor`, { skip: process.platform === 'win32' }, async t => {
+    const { root, base, profile } = await fixture(t);
+    await activeProject(root);
+    const bin = path.join(base, 'bin');
+    await mkdir(bin);
+    const marker = path.join(base, 'signal');
+    const fake = `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);}\nfor(const [signal,code] of [['SIGINT',130],['SIGTERM',143],['SIGHUP',129]])process.on(signal,()=>{require('node:fs').writeFileSync(${JSON.stringify(marker)},signal);process.exit(code);});\nsetTimeout(()=>process.exit(99),10000);\nconsole.log(process.pid);\n`;
+    await writeFile(path.join(bin, 'omp'), fake, { mode: 0o755 });
+    const child = spawn(process.execPath, [cli, 'start', root, '--config', profile, '--stage', 'implement'], {
+      stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    });
+    let executorPid;
+    let stderr = '';
+    child.stderr.on('data', data => { stderr += data; });
+    const closed = new Promise(resolve => child.once('close', (code, exitSignal) => resolve({ code, signal: exitSignal })));
+    t.after(async () => {
+      if (executorPid) { try { process.kill(executorPid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; } }
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await closed;
+    });
+    const [ready] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+    executorPid = Number(ready.toString().trim());
+    assert.ok(Number.isSafeInteger(executorPid) && executorPid > 0, stderr);
+    child.kill(signal);
+    let timer;
+    const result = await Promise.race([
+      closed,
+      new Promise(resolve => { timer = setTimeout(() => resolve({ code: 'still_running' }), 2000); }),
+    ]);
+    clearTimeout(timer);
+    assert.equal(result.code, expectedCode, `Executor must finish after wrapper receives ${signal}; ${stderr}`);
+    assert.equal(await readFile(marker, 'utf8'), signal);
+    executorPid = undefined;
+  });
+}
 
 test('state inspection explicitly does not dispatch recovery', async t => {
   const { base } = await fixture(t);
@@ -256,6 +296,7 @@ test('connect launches the required policy in diagnostic mode before a task or m
   assert.equal(connected.code, 0, connected.stderr);
   const invocation = JSON.parse(connected.stdout);
   assert.equal(invocation.args[0], '--trusted-extension');
+  assert.deepEqual(invocation.args.slice(2), ['--no-skills', '--tools', 'read', '--no-title']);
   assert.equal(invocation.connectOnly, '1');
   assert.equal(invocation.config, profile);
   await assert.rejects(access(path.join(root, 'AGENTS.md')), { code: 'ENOENT' });
@@ -310,7 +351,7 @@ test('attach previews an existing project without changes, then applies the non-
 test('version and portable agent guide are available without a configured profile', async () => {
   const version = await run(['--version']);
   assert.equal(version.code, 0, version.stderr);
-  assert.equal(version.stdout.trim(), 'ai-setup/0.2.0');
+  assert.equal(version.stdout.trim(), 'ai-setup/0.2.1');
   const location = await run(['guide', '--path']);
   assert.equal(location.code, 0, location.stderr);
   assert.ok(path.isAbsolute(location.stdout.trim()));

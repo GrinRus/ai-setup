@@ -64,6 +64,13 @@ test('fenced examples do not become tasks or sections', () => {
   assert.match(parsed.active.body, /DEV-02/u);
 });
 
+test('inline triple-backtick code cannot hide a second active task', () => {
+  const tasks = '# DEV-01 — First task\n\n```inline code```\n\n# DEV-02 — Second task\n';
+  assert.throws(() => parseTaskFile(tasks), { code: 'MULTIPLE_ACTIVE_TASKS' });
+  const currentLast = '## Далее\n\n## Идеи\n\n## Готово\n\n## Сейчас\n\n';
+  assert.throws(() => parseBacklog(`${currentLast}${tasks.replaceAll('# DEV-', '### DEV-')}`), { code: 'MULTIPLE_ACTIVE_TASKS' });
+});
+
 test('loading refuses instructions that resolve outside the project', async t => {
   const root = await temporary(t);
   const outside = await temporary(t);

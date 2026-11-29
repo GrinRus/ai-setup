@@ -225,25 +225,35 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
   if (installed !== pinned.packageVersion) {
     throw new Error(`This adapter requires the verified OMP ${pinned.packageVersion}; detected ${installed ?? 'an unrecognized version'}.`);
   }
+  // Diagnostic setup needs login/catalog commands only. Empty skills and no
+  // active eval tool remove the native skill/MCP hint-compression entry points;
+  // the policy still blocks foreground prompts and tool calls. Working sessions
+  // retain their normal skills/tools. No monetary cap is applied.
+  const diagnosticArguments = connectOnly ? ['--no-skills', '--tools', 'read'] : [];
   return new Promise((resolve, reject) => {
-    const child = spawn(ompPath, [...extensionArguments, ...extraArguments], {
+    // Native title generation selects a helper model outside phase routing.
+    const child = spawn(ompPath, [...extensionArguments, ...diagnosticArguments, '--no-title', ...extraArguments], {
       cwd: root, stdio: 'inherit', shell: false,
       env: { ...process.env, AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0' },
     });
-    // The interactive child shares the terminal's process group. Do not send a
-    // second SIGINT after the terminal already delivered it to the child.
-    const onInterrupt = () => {};
+    // With a terminal the child receives the foreground group's Ctrl-C too.
+    // A pipe/RPC launcher instead receives targeted signals from its caller;
+    // those must reach OMP so it can drain tools and persist its session.
+    const onInterrupt = () => { if (!process.stdin.isTTY) child.kill('SIGINT'); };
     const onTerminate = () => child.kill('SIGTERM');
+    const onHangup = () => child.kill('SIGHUP');
     process.on('SIGINT', onInterrupt);
     process.on('SIGTERM', onTerminate);
+    process.on('SIGHUP', onHangup);
     const cleanup = () => {
       process.off('SIGINT', onInterrupt);
       process.off('SIGTERM', onTerminate);
+      process.off('SIGHUP', onHangup);
     };
     child.once('error', error => { cleanup(); reject(error); });
     child.once('close', (code, signal) => {
       cleanup();
-      resolve(code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1));
+      resolve(code ?? ({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[signal] ?? 1));
     });
   });
 }

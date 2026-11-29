@@ -279,3 +279,32 @@ test('routing does not mutate inputs and results are JSON serializable', () => {
   const known = result.candidates.find(candidate => candidate.model.id === 'example/a');
   assert.equal(known.resetAt, at(2 * HOUR));
 });
+
+test('a newer observation of the same exhausted cap updates its reset without requiring a refill first', () => {
+  const models = [model('a')];
+  const undated = quota('pool-a', [{ id: 'month', remainingFraction: 0 }], { observedAt: at(-4 * MINUTE) });
+  const learnedReset = quota('pool-a', [window('month', 0, -MINUTE)], { observedAt: at(-2 * MINUTE) });
+  for (const observations of [[undated, learnedReset], [learnedReset, undated]]) {
+    const decision = route(models, observations);
+    assert.equal(decision.status, 'selected');
+    assert.equal(decision.candidates[0].quotaStatus, 'unknown');
+  }
+  const upcomingReset = quota('pool-a', [window('month', 0, HOUR)]);
+  assert.equal(route(models, [undated, upcomingReset]).retryAt, at(HOUR));
+  const anotherCap = quota('pool-a', [{ id: 'week', remainingFraction: 0 }]);
+  assert.equal(route(models, [undated, learnedReset, anotherCap]).status, 'waiting');
+});
+
+test('an impossible calendar date cannot be accepted as a recovery observation', () => {
+  const models = [model('a')];
+  const invalid = quota('pool-a', [window('month', 0.9)], { observedAt: '2026-02-30T12:00:00Z' });
+  assert.equal(route(models, [invalid], {}, { maxQuotaAgeMs: 365 * 24 * HOUR }).candidates[0].quotaStatus, 'unknown');
+});
+
+test('a shared pool cannot borrow capacity across conflicting configured accounts', () => {
+  const models = [model('a', { poolId: 'shared' }), model('b', { poolId: 'shared', accountId: 'different-account' })];
+  const decision = route(models, [quota('shared', [window('month', 0.9)])]);
+  assert.equal(decision.status, 'blocked');
+  assert.equal(decision.candidates.length, 0);
+  assert.ok(decision.rejected.every(item => item.reasons.some(reason => /identit/.test(reason))));
+});

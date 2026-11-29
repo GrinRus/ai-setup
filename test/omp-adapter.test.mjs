@@ -100,10 +100,14 @@ function host(options = {}) {
   const adapter = registerFlowExtension(pi, {
     lookup, getSettingsScope: () => scope, now: () => clock,
     initialStage: options.initialStage ?? 'plan',
+    connectOnly: options.connectOnly ?? false,
     drainTimeoutMs: options.drainTimeoutMs ?? 100,
     preflightTimeoutMs: options.preflightTimeoutMs ?? 10_000,
     loadConfig: async () => { configReads++; await options.beforeLoadConfig?.(); return config; },
-    loadContext: async () => ({ root: '/project', active: activeId ? { id: activeId } : null, context: 'ACTIVE BACKLOG APPROACH' }),
+    loadContext: async () => ({ root: '/project', active: activeId ? { id: activeId } : null,
+      context: options.contextText ?? 'ACTIVE BACKLOG APPROACH',
+      ...(options.taskSource ? { taskSource: options.taskSource } : {}),
+    }),
     readUsage: async (_ctx, details) => {
       await options.beforeReadUsage?.(details);
       return { quotas: structuredClone(quotas), billingEvidence: structuredClone(billingEvidence), diagnostics: options.usageDiagnostics ?? (quotas.length ? [] : [{ code: 'usage-unknown' }]) };
@@ -195,11 +199,30 @@ test('context is read into the real start hook; normal children preserve dispatc
   h.scope.values.set('retry.fallbackChains', { value: { 'subagent:0-Task': ['subscription/worker-2'], default: ['subscription/strong'] }, provenance: 'runtime' });
   const result = await h.events.get('before_agent_start')({ systemPrompt: ['native'] }, h.ctx);
   assert.ok(result.systemPrompt.join('\n').includes('ACTIVE BACKLOG APPROACH'));
+  assert.deepEqual(h.adapter.status(h.ctx).taskSource, { kind: 'backlog', path: 'BACKLOG.md' });
   assert.equal(h.switched.length, 1);
   assert.equal(h.ctx.models.current().id, 'worker');
   assert.equal(h.claims(), 0);
   assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope).default, ['subscription/worker', 'subscription/worker-2']);
   await assert.rejects(h.adapter.applyStage(h.ctx, 'escalate'), /cannot change its assigned phase/);
+});
+
+test('an attached task source directs coordinator context and completion without requiring backlog migration', async () => {
+  const source = { kind: 'file', path: '.ai-setup/TASK.md' };
+  const h = host({ taskSource: source, contextText: 'EXISTING PROJECT RULES\n\nSELECTED TASK CONTRACT' });
+  const result = await h.events.get('before_agent_start')({ systemPrompt: ['native'] }, h.ctx);
+  const prompt = result.systemPrompt.join('\n');
+  assert.match(prompt, /EXISTING PROJECT RULES/);
+  assert.match(prompt, /SELECTED TASK CONTRACT/);
+  assert.match(prompt, /Keep the active approach and progress in \.ai-setup\/TASK\.md/);
+  assert.doesNotMatch(prompt, /progress in BACKLOG\.md/);
+  assert.match(prompt, /Preserve existing project instructions and backlog organization/);
+  assert.match(prompt, /policy selects its capable subscription model and native fallback/);
+  assert.deepEqual(h.adapter.status(h.ctx).taskSource, source);
+  assert.equal(h.adapter.status(h.ctx).status, 'selected');
+  await h.commands.get('flow-finish').handler('', h.ctx);
+  assert.match(h.notices.at(-1).message, /\.ai-setup\/TASK\.md/);
+  assert.equal(h.transitions.at(-1).status, 'completed');
 });
 
 test('spawn uses the same permitted chain and review excludes all physical author aliases', async () => {
@@ -302,6 +325,57 @@ test('main inference and delegation require an active backlog item', async () =>
   assert.equal(spawn.block, true);
   assert.equal(h.switched.length, 0);
   assert.equal(h.claims(), 0);
+});
+
+test('connection discovery remains available with an empty profile while an unattached task cannot dispatch', async () => {
+  const h = host({ noActive: true, models: [], taskSource: { kind: 'file', path: '.ai-setup/TASK.md' } });
+  await h.commands.get('flow-catalog').handler('', h.ctx);
+  assert.deepEqual(JSON.parse(h.notices.at(-1).message).models, []);
+  assert.equal(h.configReads(), 0);
+  assert.equal(h.claims(), 0);
+  const result = await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  assert.match(result.systemPrompt.join('\n'), /No active task in \.ai-setup\/TASK\.md/);
+  assert.ok(h.aborted() > 0);
+  assert.equal(h.switched.length, 0);
+  assert.equal(h.claims(), 0);
+  const spawn = await h.events.get('before_subagent_spawn')({}, h.ctx);
+  assert.equal(spawn.block, true);
+  assert.match(spawn.reason, /\.ai-setup\/TASK\.md/);
+  await h.commands.get('flow-resume').handler('', h.ctx);
+  assert.match(h.notices.at(-1).message, /No active task in \.ai-setup\/TASK\.md/);
+});
+
+test('connect-only mode cannot run or acquire a ready task through prompts, phase tools, delegation or lifecycle commands', async () => {
+  const h = host({ connectOnly: true });
+  await h.commands.get('flow-catalog').handler('', h.ctx);
+  assert.equal(JSON.parse(h.notices.at(-1).message).models.length, 5);
+  await h.commands.get('flow-status').handler('', h.ctx);
+  const status = JSON.parse(h.notices.at(-1).message);
+  assert.equal(status.mode, 'connect');
+  assert.equal(status.status, 'diagnostic');
+  assert.equal(status.selected, null);
+  assert.match(status.reason, /ai-setup start/);
+
+  const prompt = await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  assert.match(prompt.systemPrompt.join('\n'), /Connection mode is diagnostic only/);
+  const stage = await h.tools.get('flow_stage').execute('call', { stage: 'implement' }, undefined, undefined, h.ctx);
+  assert.equal(stage.isError, true);
+  await h.commands.get('flow-stage').handler('implement', h.ctx);
+  assert.match(h.notices.at(-1).message, /ai-setup start/);
+  const spawn = await h.events.get('before_subagent_spawn')({ parentToolCallId: 'task', itemIndex: 0 }, h.ctx);
+  assert.equal(spawn.block, true);
+  assert.match(spawn.reason, /diagnostic only/);
+  assert.equal(h.events.get('tool_call')({ toolName: 'write' }, h.ctx).block, true);
+  for (const command of ['flow-pause', 'flow-cancel', 'flow-finish', 'flow-resume']) {
+    await h.commands.get(command).handler('--revision 0', h.ctx);
+    assert.match(h.notices.at(-1).message, /ai-setup start/);
+  }
+  assert.equal(h.claims(), 0);
+  assert.equal(h.switched.length, 0);
+  assert.equal(h.transitions.length, 0);
+  assert.equal(h.runtimeState.revision, 0);
+  assert.ok(h.aborted() > 0);
+  assert.equal(h.adapter.status(h.ctx).status, 'diagnostic');
 });
 
 test('policy revision changes block main and child routing until reconciliation', async () => {

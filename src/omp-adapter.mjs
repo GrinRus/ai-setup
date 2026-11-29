@@ -10,6 +10,13 @@ const STAGES = ['plan', 'research', 'routine', 'implement', 'verify', 'review', 
 const AUTHOR_STAGES = new Set(['routine', 'implement', 'escalate']);
 const selector = model => model ? `${model.provider}/${model.id}` : undefined;
 const clone = value => structuredClone(value);
+// Older callers have no binding metadata and retain the conventional backlog.
+// The project resolver validates configured sources before they reach the host.
+const taskSourceOf = context => ({
+  kind: context?.taskSource?.kind === 'file' ? 'file' : 'backlog',
+  path: typeof context?.taskSource?.path === 'string' && context.taskSource.path.trim()
+    ? context.taskSource.path : 'BACKLOG.md',
+});
 // Native task/eval emits this before the child's first prompt. The resulting
 // contract is also journalled in that child's session for cold revival.
 const childDispatches = new Map();
@@ -68,6 +75,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     now = Date.now,
     lifecycle = {},
     initialStage = process.env.AI_SETUP_STAGE ?? 'plan',
+    connectOnly = process.env.AI_SETUP_CONNECT_ONLY === '1',
     drainTimeoutMs = 5_000,
     preflightTimeoutMs = 10_000,
   } = dependencies;
@@ -123,6 +131,12 @@ export function registerFlowExtension(pi, dependencies = {}) {
     return result;
   };
   const notify = (ctx, message, level = 'info') => ctx.ui?.notify?.(message, level);
+  const connectReason = 'Connection mode is diagnostic only. Close this session and run ai-setup start to work on a task.';
+  const requireWorkMode = ctx => {
+    if (!connectOnly) return;
+    ctx.abort();
+    throw new Error(connectReason);
+  };
   const reason = error => error instanceof Error ? error.message : 'Flow operation failed.';
   const sameSession = ctx => sessionId === ctx.sessionManager.getSessionId()
     && sessionFile === ctx.sessionManager.getSessionFile?.();
@@ -525,15 +539,17 @@ export function registerFlowExtension(pi, dependencies = {}) {
       });
     }
     return {
+      mode: connectOnly ? 'connect' : 'work',
       stage: evaluation?.requestedStage ?? stage, taskId, currentModel: selector(ctx.models.current()),
-      status: stopped ? stopStatus ?? 'paused-or-cancelled' : blockedReason || preflightInterrupted ? 'blocked' : evaluation?.decision.status ?? 'not-routed',
-      selected: evaluation?.decision.selected?.id ?? null,
+      ...(evaluation?.context ? { taskSource: taskSourceOf(evaluation.context) } : {}),
+      status: connectOnly ? 'diagnostic' : stopped ? stopStatus ?? 'paused-or-cancelled' : blockedReason || preflightInterrupted ? 'blocked' : evaluation?.decision.status ?? 'not-routed',
+      selected: connectOnly ? null : evaluation?.decision.selected?.id ?? null,
       fallback: evaluation?.decision.candidates.map(candidate => ({
         id: candidate.model.id, quota: candidate.quotaStatus,
         ...(candidate.remainingFraction !== undefined ? { remainingFraction: candidate.remainingFraction } : {}),
         ...(candidate.resetAt ? { resetAt: candidate.resetAt } : {}),
       })) ?? [],
-      reason: blockedReason ?? (preflightInterrupted ? interruptedReason : evaluation?.decision.reason),
+      reason: connectOnly ? connectReason : blockedReason ?? (preflightInterrupted ? interruptedReason : evaluation?.decision.reason),
       rejected: evaluation?.decision.rejected ?? [],
       usageDiagnostics: evaluation?.diagnostics ?? [],
       resources,
@@ -545,12 +561,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
   }
 
   async function applyStage(ctx, requestedStage, signal, prepared) {
+    requireWorkMode(ctx);
     signal?.throwIfAborted();
     const evaluation = prepared ?? await evaluate(ctx, requestedStage, signal, { persistUsage: true });
     signal?.throwIfAborted();
     if (main(ctx) && !evaluation.context.active) {
       ctx.abort();
-      throw new Error('No active task in BACKLOG.md; agree and activate one before running the flow.');
+      throw new Error(`No active task in ${taskSourceOf(evaluation.context).path}; agree and activate one before running the flow.`);
     }
     const token = generation;
     await own(ctx, evaluation, signal);
@@ -620,7 +637,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
     handler: async (_args, ctx) => {
       try { notify(ctx, JSON.stringify(await bounded(ctx, async signal => publicStatus(ctx, await evaluate(ctx, undefined, signal))), null, 2)); }
       catch (error) {
-        if (stopped) notify(ctx, JSON.stringify(publicStatus(ctx), null, 2));
+        if (connectOnly) notify(ctx, JSON.stringify({ ...publicStatus(ctx), diagnosticIssue: reason(error) }, null, 2));
+        else if (stopped) notify(ctx, JSON.stringify(publicStatus(ctx), null, 2));
         else notify(ctx, reason(error), 'error');
       }
     },
@@ -648,6 +666,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       description: status === 'completed' ? 'Confirm the checked diff and report, release this task, and stop. Does not advance the backlog.'
         : `${status === 'paused' ? 'Pause' : 'Cancel'} this flow; it will not resume implicitly.`,
       handler: async (_args, ctx) => {
+        if (connectOnly) { ctx.abort(); notify(ctx, connectReason, 'error'); return; }
         if (!main(ctx)) { notify(ctx, 'Only the coordinator owns project lifecycle commands.', 'error'); return; }
         // Invalidate any stage switch already awaiting the host before waiting
         // for the serialized state write. Native abort fences prompt setup too.
@@ -658,7 +677,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         try {
           await bounded(ctx, async signal => {
             await stopFlow(ctx, status, `Explicit ${command}`, signal);
-            notify(ctx, status === 'completed' ? 'Flow completed. Move the checked task in BACKLOG.md; select the next task explicitly.'
+            notify(ctx, status === 'completed' ? `Flow completed. Record the checked result in ${taskSourceOf(last?.context).path} and its original planning source if applicable; select the next task explicitly.`
               : `Flow ${status}. Inspect /flow-resume before explicitly resuming.`);
           });
         } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }
@@ -670,6 +689,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     description: 'Inspect saved ownership, then resume with --revision N; add --reconciled after inspecting uncertain effects/history.',
     handler: async (args, ctx) => {
       try {
+        requireWorkMode(ctx);
         if (!main(ctx)) throw new Error('Only the coordinator can resume project ownership.');
         await ctx.waitForIdle?.();
         await bounded(ctx, async signal => {
@@ -678,7 +698,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
           ]);
           signal.throwIfAborted();
           recover(ctx, context);
-          if (!context.active) throw new Error('No active task in BACKLOG.md.');
+          if (!context.active) throw new Error(`No active task in ${taskSourceOf(context).path}.`);
           const saved = state.projects[context.root];
           if (!saved || saved.taskId !== context.active.id) throw new Error('No saved owner for the current active task.');
           const trimmed = args.trim();
@@ -722,6 +742,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   pi.on('before_agent_start', async (event, ctx) => {
     try { return await bounded(ctx, async signal => {
+      requireWorkMode(ctx);
       if (preflightInterrupted) throw new Error(interruptedReason);
       if (!main(ctx) && event.reason === 'revive') {
         const context = await loadContext(ctx.cwd);
@@ -738,8 +759,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const instructions = [
         initial.context.context,
         '# ai-setup flow',
-        'Agree the approach once, then implement and verify it. Research consequential unknowns only. Keep the active approach and progress in BACKLOG.md.',
-        'Use flow_stage alone at each phase boundary. Defer a blocked demanding phase; do not silently lower its quality floor. Use independent review for substantial or risky changes.',
+        `Agree the approach once, then implement and verify it. Research consequential unknowns only. Keep the active approach and progress in ${taskSourceOf(initial.context).path}. Preserve existing project instructions and backlog organization.`,
+        'Choose the work phase and call flow_stage alone at each phase boundary; the policy selects its capable subscription model and native fallback. Use plan for agreement, research for consequential unknowns, routine for small mechanical work, implement for the agreed change, verify for checks, review for independent review, and escalate when engineering progress stalls.',
+        'Defer a blocked demanding phase; do not silently lower its quality floor. Use independent review for substantial or risky changes. A skill or written plan does not enforce model routing; only the loaded runtime policy does.',
         'A successful finish means a checked diff and report. Do not start the next backlog item automatically.',
         main(ctx) ? '' : 'You are a bounded child task. Preserve the assigned scope; ask the coordinator if it requires another model set.',
       ].filter(Boolean).join('\n\n');
@@ -754,9 +776,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   pi.on('before_subagent_spawn', async (event, ctx) => {
     try { return await bounded(ctx, async signal => {
+      requireWorkMode(ctx);
       if (preflightInterrupted) throw new Error(interruptedReason);
       const evaluation = await evaluate(ctx, stage, signal, { persistUsage: true });
-      if (main(ctx) && !evaluation.context.active) return { block: true, reason: 'No active task in BACKLOG.md.' };
+      if (main(ctx) && !evaluation.context.active) return { block: true, reason: `No active task in ${taskSourceOf(evaluation.context).path}.` };
       if (evaluation.decision.status !== 'selected') return { block: true, reason: evaluation.decision.reason };
       await own(ctx, evaluation, signal);
       signal.throwIfAborted();
@@ -779,6 +802,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
 
   pi.on('tool_call', (event, ctx) => {
+    if (connectOnly) return { block: true, reason: connectReason };
     if (!sameSession(ctx) || stopped || blockedReason || preflightInterrupted || historyReconcile) {
       return { block: true, reason: blockedReason ?? 'The flow is stopped or its session changed; resume it at a controlled boundary.' };
     }

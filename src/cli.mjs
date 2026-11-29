@@ -1,21 +1,27 @@
 #!/usr/bin/env node
-import { constants } from 'node:fs';
-import { access, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { initProject, loadProjectContext } from './project.mjs';
+import { initProject, loadProjectContext, attachProject } from './project.mjs';
 import { runCheck, verifyEvidence } from './evidence.mjs';
 import { buildRequest, loadConfig } from './config.mjs';
 import { selectModel } from './routing.mjs';
 import { readState, recoveryCandidates } from './state.mjs';
+import { findExecutable, inspectInstallation, resolveProfilePath, runtimeInstallAction, setupProfile } from './installation.mjs';
 
 const exec = promisify(execFile);
 const extension = fileURLToPath(new URL('../extensions/omp/index.ts', import.meta.url));
 const profileExample = new URL('../config/profile.example.json', import.meta.url);
 const upstreamFile = new URL('../config/upstream.json', import.meta.url);
+const packageFile = new URL('../package.json', import.meta.url);
+const guideFile = fileURLToPath(new URL('../skills/ai-setup/SKILL.md', import.meta.url));
 const schemas = {
+  setup: { positionals: 0, flags: { config: 'value' } },
+  attach: { positionals: 1, flags: { apply: 'boolean' } },
+  connect: { positionals: 1, flags: { config: 'value', 'dry-run': 'boolean' } },
+  guide: { positionals: 0, flags: { path: 'boolean' } },
   init: { positionals: 1, flags: {} },
   context: { positionals: 1, flags: {} },
   doctor: { positionals: 1, flags: { config: 'value' } },
@@ -30,17 +36,29 @@ const schemas = {
 const help = `ai-setup — local subscription workflow
 
 Usage:
+  ai-setup --version
+  ai-setup setup [--config profile.json]
+  ai-setup attach [project] [--apply]
+  ai-setup connect [project] [--config profile.json] [--dry-run]
+  ai-setup guide [--path]
   ai-setup init [project]
   ai-setup context [project]
   ai-setup doctor [project] [--config profile.json]
   ai-setup profile-init <profile.json>
-  ai-setup route --config profile.json [--quotas quotas.json] [--stage implement] [--previous provider/model]
+  ai-setup route [--config profile.json] [--quotas quotas.json] [--stage implement] [--previous provider/model]
   ai-setup check [project] [--task ID] [--timeout milliseconds] -- <executable> [args...]
   ai-setup verify [project] --evidence report.json [--task ID]
   ai-setup state [--directory path]
-  ai-setup start [project] --config profile.json [--stage plan] [--dry-run] [-- <omp args...>]
+  ai-setup start [project] [--config profile.json] [--stage plan] [--dry-run] [-- <omp args...>]
 
-Project defaults to the current directory. Configuration can also come from AI_SETUP_CONFIG.
+Project defaults to the current directory. Profile order: --config, AI_SETUP_CONFIG,
+then XDG_CONFIG_HOME/ai-setup/profile.json or ~/.config/ai-setup/profile.json.
+setup creates a missing private profile once; it never installs dependencies or replaces a profile.
+attach previews changes; --apply creates the proposed files and preserves existing project documents.
+connect opens a guarded login/catalog session; it cannot execute a development prompt.
+guide prints the portable agent instructions; --path prints their installed location.
+doctor probes local version commands and reports installation, profile, project and task readiness.
+init is the legacy command for creating root AGENTS.md/BACKLOG.md in a new project.
 route is always an offline dry run; quota files contain a JSON array of normalized snapshots.
 check executes an explicitly supplied command without a shell. verify checks saved evidence freshness.
 start checks the pinned OMP version and requires this policy extension to load successfully.
@@ -52,6 +70,7 @@ check runs the executable you supply; its own behavior and external calls remain
 
 function parse(argv) {
   if (!argv.length || ['--help', '-h', 'help'].includes(argv[0])) return { help: true };
+  if (argv.length === 1 && ['--version', '-v', 'version'].includes(argv[0])) return { version: true };
   const command = argv[0];
   const schema = Object.hasOwn(schemas, command) ? schemas[command] : null;
   if (!schema) throw new Error(`Unknown command: ${command}. Use --help.`);
@@ -91,27 +110,13 @@ function parse(argv) {
 const print = value => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 const errorText = error => error instanceof SyntaxError ? 'Invalid JSON input.' : error.message;
 
-async function executable(name) {
-  for (const directory of (process.env.PATH ?? '').split(path.delimiter)) {
-    if (!directory) continue;
-    const candidate = path.resolve(directory, name);
-    try {
-      await access(candidate, constants.X_OK);
-      if ((await stat(candidate)).isFile()) return candidate;
-    } catch { /* Continue through PATH without launching a program. */ }
-  }
-  return null;
-}
-
 function configPath(flags) {
-  const configured = flags.config ?? process.env.AI_SETUP_CONFIG;
-  if (!configured) throw new Error('Provide --config or AI_SETUP_CONFIG; create a local profile with profile-init first.');
-  return path.resolve(configured);
+  return resolveProfilePath(flags.config);
 }
 
 async function currentTask(root, requestedTask) {
   const context = await loadProjectContext(root);
-  if (!context.active) throw new Error('No active backlog task. Agree and expand one task in Сейчас first.');
+  if (!context.active) throw new Error(`No active task in ${context.taskSource?.path ?? 'BACKLOG.md'}. Agree one task before starting work; ai-setup guide explains the format.`);
   if (requestedTask && requestedTask !== context.active.id) throw new Error(`Task ${requestedTask} is not the active task ${context.active.id}.`);
   return context;
 }
@@ -121,35 +126,76 @@ function displayModel(model) {
   return { id: model.id, provider: model.provider, modelId: model.modelId, poolId: model.poolId, tier: model.tier, capabilities: model.capabilities };
 }
 
-async function doctor(root, flags) {
-  const result = {
-    status: 'ready_for_local_start',
-    runtime: { node: process.versions.node, nodeSupported: Number(process.versions.node.split('.')[0]) >= 22 },
-    project: {}, config: {}, limitations: ['No account access or live provider verification was performed.'],
-  };
-  const [gitPath, ompPath] = await Promise.all([executable('git'), executable('omp')]);
-  result.runtime.gitAvailable = Boolean(gitPath);
-  result.runtime.ompAvailable = Boolean(ompPath);
-  if (gitPath) {
-    try { result.runtime.gitVersion = (await exec(gitPath, ['--version'], { timeout: 5000, maxBuffer: 4096 })).stdout.trim(); }
-    catch { result.runtime.gitVersion = 'unavailable'; }
+async function inspectProfile(target) {
+  let config;
+  try {
+    config = await loadConfig(target);
+  } catch (error) {
+    return { path: target, status: error.code === 'ENOENT' ? 'missing' : 'invalid', valid: false, issue: errorText(error) };
   }
   try {
-    const context = await loadProjectContext(root);
-    result.project = { baselineAvailable: true, activeTaskId: context.active?.id ?? null };
-  } catch (error) { result.project = { baselineAvailable: false, issue: errorText(error) }; }
-  try {
-    const config = await loadConfig(configPath(flags));
-    result.config = {
-      valid: true, revision: config.revision, models: config.models.length,
-      enabledModels: config.models.filter(model => model.enabled).length,
+    await trustedExtensionArguments(config, []);
+    const enabledModels = config.models.filter(model => model.enabled).length;
+    const plan = selectModel({ models: config.models, quotas: [], request: buildRequest(config, 'plan'),
+      policy: { ...config.routing, allowUnknown: true } });
+    return {
+      path: target, status: enabledModels ? 'configured' : 'needs_models', valid: true,
+      revision: config.revision, models: config.models.length, enabledModels,
       pools: new Set(config.models.map(model => model.poolId)).size,
-      stages: Object.keys(config.stages),
+      stages: Object.keys(config.stages), planModelAvailable: plan.status === 'selected',
     };
-  } catch (error) { result.config = { valid: false, issue: errorText(error) }; }
-  const ready = result.runtime.nodeSupported && result.runtime.gitAvailable && result.runtime.ompAvailable
-    && result.project.baselineAvailable && result.project.activeTaskId && result.config.valid && result.config.enabledModels;
-  if (!ready) result.status = 'needs_setup';
+  } catch (error) {
+    return { path: target, status: 'invalid', valid: false, issue: errorText(error) };
+  }
+}
+
+function setupActions(installation, profile, root) {
+  const actions = [];
+  if (!installation.node.supported) actions.push({ reason: 'Use Node.js 22 or newer before running this CLI.' });
+  if (!installation.git.version) actions.push({ reason: 'Install Git or repair its local command before checking project files.' });
+  if (!installation.bun.supported || !installation.omp.supported) actions.push(runtimeInstallAction(installation));
+  if (profile.status === 'missing') actions.push({ command: 'ai-setup', args: ['setup', '--config', profile.path], reason: 'Create the private machine profile.' });
+  else if (!profile.valid) actions.push({ command: 'ai-setup', args: ['guide'], reason: 'Repair the existing profile; setup will preserve it.' });
+  else if (!profile.planModelAvailable) actions.push({
+    command: 'ai-setup', args: ['connect', root, '--config', profile.path],
+    reason: 'Use native login and /flow-catalog, then configure verified subscription models including the plan stage.',
+  });
+  return actions;
+}
+
+async function setup(flags) {
+  const created = await setupProfile(configPath(flags));
+  const [installation, profile] = await Promise.all([inspectInstallation(), inspectProfile(created.path)]);
+  print({
+    status: created.action === 'created' ? 'profile_created' : 'profile_preserved',
+    profile: { ...profile, action: created.action }, installation,
+    nextActions: setupActions(installation, profile, process.cwd()),
+    note: 'No runtime was installed, no account was accessed, and no project files were changed.',
+  });
+  return profile.valid ? 0 : 2;
+}
+
+async function doctor(root, flags) {
+  const [installation, profile] = await Promise.all([inspectInstallation(), inspectProfile(configPath(flags))]);
+  const result = {
+    status: 'needs_setup', installation, profile, project: {}, task: {},
+    nextActions: setupActions(installation, profile, root),
+    limitations: ['Only local commands and files were inspected; account access, live usage and provider routing remain unverified.'],
+  };
+  try {
+    const context = await loadProjectContext(root);
+    result.project = { status: 'ready', root: context.root, sources: context.sources ?? { instructions: ['AGENTS.md'], task: 'BACKLOG.md' } };
+    result.task = { status: context.active ? 'ready' : 'needs_task', activeTaskId: context.active?.id ?? null,
+      source: context.taskSource ?? { kind: 'backlog', path: 'BACKLOG.md' } };
+    if (!context.active) result.nextActions.push({ command: 'ai-setup', args: ['guide'],
+      reason: `Agree one active task in ${result.task.source.path}; the CLI installation itself is independent of a task.` });
+  } catch (error) {
+    result.project = { status: 'needs_attention', root, issue: errorText(error) };
+    result.task = { status: 'unavailable', activeTaskId: null };
+    result.nextActions.push({ command: 'ai-setup', args: ['attach', root], reason: 'Preview the project binding without modifying existing documents.' });
+  }
+  const ready = installation.status === 'ready' && profile.planModelAvailable && result.project.status === 'ready' && result.task.status === 'ready';
+  if (ready) result.status = 'ready_for_local_start';
   print(result);
   return ready ? 0 : 2;
 }
@@ -170,8 +216,8 @@ async function trustedExtensionArguments(config, extraArguments) {
   return paths.flatMap(file => ['--trusted-extension', file]);
 }
 
-async function launchOmp(root, profile, stage, extensionArguments, extraArguments) {
-  const ompPath = await executable('omp');
+async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false } = {}) {
+  const ompPath = await findExecutable('omp');
   if (!ompPath) throw new Error('omp is not installed or is not on PATH. Install the pinned executor before live start.');
   const { omp: pinned } = JSON.parse(await readFile(upstreamFile, 'utf8'));
   const { stdout } = await exec(ompPath, ['--version'], { cwd: root, timeout: 5000, maxBuffer: 4096 });
@@ -182,7 +228,7 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
   return new Promise((resolve, reject) => {
     const child = spawn(ompPath, [...extensionArguments, ...extraArguments], {
       cwd: root, stdio: 'inherit', shell: false,
-      env: { ...process.env, AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage },
+      env: { ...process.env, AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0' },
     });
     // The interactive child shares the terminal's process group. Do not send a
     // second SIGINT after the terminal already delivered it to the child.
@@ -205,8 +251,31 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
 async function main(argv) {
   const parsed = parse(argv);
   if (parsed.help) { process.stdout.write(help); return 0; }
+  if (parsed.version) { process.stdout.write(`ai-setup/${JSON.parse(await readFile(packageFile, 'utf8')).version}\n`); return 0; }
   const { command, flags, positionals, passthrough } = parsed;
   const root = path.resolve(positionals[0] ?? '.');
+  if (command === 'setup') return setup(flags);
+  if (command === 'attach') { print(await attachProject(root, { apply: flags.apply === true })); return 0; }
+  if (command === 'guide') {
+    if (flags.path) process.stdout.write(`${await realpath(guideFile)}\n`);
+    else process.stdout.write(await readFile(guideFile, 'utf8'));
+    return 0;
+  }
+  if (command === 'connect') {
+    const projectRoot = await realpath(root);
+    if (!(await stat(projectRoot)).isDirectory()) throw new Error('Project root must be a directory.');
+    const profile = configPath(flags);
+    const config = await loadConfig(profile);
+    const extensionArguments = await trustedExtensionArguments(config, []);
+    if (flags['dry-run']) {
+      print({ mode: 'dry-run', status: 'configuration_session_ready', project: projectRoot, config: profile,
+        extension, trustedExtensionCount: extensionArguments.length / 2, inferenceAllowed: false,
+        note: 'No process was started. Native login and /flow-catalog are available in a live connect session.' });
+      return 0;
+    }
+    process.stderr.write('Configuration session: use native OMP login and /flow-catalog, then edit your local profile. Development prompts are blocked in this session.\n');
+    return launchOmp(projectRoot, profile, 'plan', extensionArguments, [], { connectOnly: true });
+  }
   if (command === 'init') { print(await initProject(root)); return 0; }
   if (command === 'context') { process.stdout.write(`${(await loadProjectContext(root)).context}\n`); return 0; }
   if (command === 'doctor') return doctor(root, flags);

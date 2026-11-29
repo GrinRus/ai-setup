@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+// Exercise the installed package, not a symlink to this source checkout.
+// npm operates only on a local tarball and an isolated temporary prefix.
+const exec = promisify(execFile);
+const source = fileURLToPath(new URL('../', import.meta.url));
+const temporary = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ai-setup-package-')));
+const prefix = path.join(temporary, 'prefix');
+const project = path.join(temporary, 'existing-project');
+const env = { ...process.env, XDG_CONFIG_HOME: path.join(temporary, 'config'), AI_SETUP_CONFIG: '' };
+const call = (command, args, cwd = project) => exec(command, args, { cwd, env, timeout: 60_000, maxBuffer: 2 * 1024 * 1024 });
+
+try {
+  await mkdir(project);
+  const packed = JSON.parse((await call('npm', ['pack', '--json', '--pack-destination', temporary], source)).stdout)[0];
+  const files = packed.files.map(file => file.path);
+  for (const required of ['src/cli.mjs', 'extensions/omp/index.ts', 'config/upstream.json', 'templates/project/AGENTS.md',
+    'skills/ai-setup/SKILL.md', 'docs/configuration.md']) assert.ok(files.includes(required), `Package includes ${required}`);
+  assert.ok(files.every(file => !/^(?:AGENTS\.md$|BACKLOG\.md$|\.github\/|test\/|scripts\/|docs\/development\/)/u.test(file)), 'Maintainer-only files are not installed');
+  await call('npm', ['install', '--global', '--prefix', prefix, '--ignore-scripts', '--no-audit', '--no-fund', path.join(temporary, packed.filename)]);
+  const binary = path.join(prefix, 'bin', 'ai-setup');
+  const run = async args => (await call(binary, args)).stdout;
+  const json = async args => JSON.parse(await run(args));
+  const version = (await run(['--version'])).trim();
+  assert.equal(version, `ai-setup/${packed.version}`);
+  const setup = await json(['setup']);
+  assert.equal(setup.profile.action, 'created');
+  assert.equal(setup.profile.path, path.join(env.XDG_CONFIG_HOME, 'ai-setup', 'profile.json'));
+  assert.equal((await stat(setup.profile.path)).mode & 0o777, 0o600);
+  assert.equal((await json(['setup'])).profile.action, 'preserved');
+
+  const rules = '# Existing team rules\n\nKeep the project conventions.\n';
+  const backlog = '# Existing roadmap\n\n- Keep our own backlog format.\n';
+  await call('git', ['init', '-q', project], temporary);
+  await writeFile(path.join(project, 'AGENTS.md'), rules);
+  await writeFile(path.join(project, 'BACKLOG.md'), backlog);
+  assert.equal((await json(['attach'])).mode, 'preview');
+  assert.equal((await json(['attach', '--apply'])).mode, 'apply');
+  assert.equal(await readFile(path.join(project, 'AGENTS.md'), 'utf8'), rules);
+  assert.equal(await readFile(path.join(project, 'BACKLOG.md'), 'utf8'), backlog);
+  assert.equal((await json(['connect', '--dry-run'])).inferenceAllowed, false);
+  const guidePath = (await run(['guide', '--path'])).trim();
+  assert.ok(guidePath.startsWith(`${prefix}${path.sep}`), 'Guide is resolved from the installed package');
+  assert.equal(await run(['guide']), await readFile(guidePath, 'utf8'));
+
+  await writeFile(path.join(project, '.ai-setup', 'TASK.md'), '# PACK-1 — Installed CLI smoke\n\nРезультат: source resources resolve from the installed package.\n\nГотово, когда: the local check passes.\n\nПодход согласован: verify the packed CLI without providers.\n\nПрогресс:\n- Проверяем установленную команду.\n');
+  await writeFile(path.join(project, 'feature.txt'), 'checked input\n');
+  const context = await run(['context']);
+  assert.match(context, /Existing team rules/u);
+  assert.match(context, /PACK-1/u);
+  const check = await json(['check', '--', process.execPath, '-e', 'require("node:assert/strict").equal(require("node:fs").readFileSync("feature.txt","utf8"),"checked input\\n")']);
+  assert.equal(check.status, 'passed');
+  assert.equal((await json(['verify', '--evidence', check.reportPath])).valid, true);
+
+  await writeFile(setup.profile.path, JSON.stringify({ schemaVersion: 1, models: [{
+    id: 'fixture/strong', provider: 'fixture', modelId: 'strong', accountId: 'fixture-account',
+    poolId: 'fixture-pool', physicalModel: 'fixture-model', tier: 'strong', capabilities: ['code', 'tools'],
+    billing: 'subscription', enabled: true,
+  }] }));
+  const start = await json(['start', '--dry-run']);
+  assert.equal(start.status, 'launch_ready');
+  assert.ok(start.extension.startsWith(`${prefix}${path.sep}`), 'Policy is resolved from the installed package');
+  assert.equal(env.HOME, process.env.HOME, 'The user HOME was not replaced');
+  process.stdout.write(`${JSON.stringify({ status: 'passed', version, packageFiles: files.length,
+    tested: ['installed executable', 'setup idempotency', 'attachment preview/apply', 'preserved project files',
+      'diagnostic connect', 'portable guide', 'task context', 'check/verify', 'start dry run'], providerCalls: 0 })}\n`);
+} catch (error) {
+  process.stderr.write(`${error.message}\n`);
+  process.exitCode = 1;
+} finally {
+  await rm(temporary, { recursive: true, force: true });
+}

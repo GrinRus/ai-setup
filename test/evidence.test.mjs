@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fingerprintProject, runCheck, verifyEvidence } from '../src/evidence.mjs';
+import { attachProject } from '../src/project.mjs';
 
 const exec = promisify(execFile);
 const backlog = (criterion = 'Returns the expected result.', progress = 'Implementation ready.') => `# Backlog\n\n## Сейчас\n\n### DEV-01 — Feature\n\nГотово, когда: ${criterion}\n\nПодход: small change.\n\nПрогресс:\n- ${progress}\n\n## Далее\n\n## Идеи\n\n## Готово\n`;
@@ -260,4 +261,58 @@ test('linked worktrees use the Git-selected common exclude file outside the work
   assert.match(await readFile(path.join(root, '.git', 'info', 'exclude'), 'utf8'), /\/\.agent-flow\//u);
   const visible = (await exec('git', ['-C', worktree, 'ls-files', '--others', '--exclude-standard', '-z'])).stdout;
   assert.ok(!visible.includes('.agent-flow/'));
+});
+
+const taskCard = (criterion = 'Returns the expected result.', progress = 'Implementation ready.') =>
+  `# DEV-01 — Feature\n\nГотово, когда: ${criterion}\n\nПодход согласован: small change.\n\nПрогресс:\n- ${progress}\n`;
+
+async function attachedRepository(t) {
+  const root = await repository(t);
+  await writeFile(path.join(root, 'BACKLOG.md'), '# Our existing roadmap\n- Keep this format.\n');
+  await attachProject(root, { apply: true });
+  await writeFile(path.join(root, '.ai-setup/TASK.md'), taskCard());
+  return root;
+}
+
+test('attached task progress preserves evidence while its acceptance criteria invalidate it', async t => {
+  const root = await attachedRepository(t);
+  const result = await check(root);
+  assert.equal(result.status, 'passed');
+  assert.ok(result.before.excludedPaths.includes('.ai-setup/TASK.md'));
+  assert.ok(!result.before.excludedPaths.includes('BACKLOG.md'));
+  await writeFile(path.join(root, '.ai-setup/TASK.md'), taskCard(undefined, 'Checks passed.'));
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+  await writeFile(path.join(root, '.ai-setup/TASK.md'), taskCard('Handles another case.', 'Checks passed.'));
+  const changed = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+  assert.equal(changed.valid, false);
+  assert.match(changed.reason, /contract changed/u);
+});
+
+test('an unrelated root backlog remains a checked input when the active task lives elsewhere', async t => {
+  const root = await attachedRepository(t);
+  const result = await check(root);
+  await writeFile(path.join(root, 'BACKLOG.md'), '# Updated project plan\n- Different requirements.\n');
+  const verified = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+  assert.equal(verified.valid, false);
+  assert.match(verified.reason, /inputs changed/u);
+});
+
+test('changing the selected task source invalidates evidence even when its task text is identical', async t => {
+  const root = await attachedRepository(t);
+  await writeFile(path.join(root, '.ai-setup/other-task.md'), taskCard());
+  const result = await check(root);
+  await writeFile(path.join(root, '.ai-setup/project.json'), JSON.stringify({
+    schemaVersion: 1, instructions: [], task: { kind: 'file', path: '.ai-setup/other-task.md' },
+  }));
+  const verified = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+  assert.equal(verified.valid, false);
+  assert.match(verified.reason, /contract changed/u);
+});
+
+test('configured task-file removal cannot turn a required contract into an optional legacy check', async t => {
+  const root = await attachedRepository(t);
+  const result = await check(root);
+  await rm(path.join(root, '.ai-setup/TASK.md'));
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, false);
+  await assert.rejects(check(root), { code: 'ENOENT' });
 });

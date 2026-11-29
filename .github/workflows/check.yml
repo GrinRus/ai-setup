@@ -26,3 +26,5 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Syntax and behavioral checks
         run: npm run check
+      - name: Installed package onboarding
+        run: npm run check:package

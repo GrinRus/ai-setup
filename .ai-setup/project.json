@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "instructions": ["AGENTS.md"],
+  "task": {
+    "kind": "backlog",
+    "path": "docs/development/BACKLOG.md"
+  }
+}

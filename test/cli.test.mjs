@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,23 +108,29 @@ test('unknown flags and missing delimiter are rejected before executing a check'
   assert.equal((await run(['check', root, '--task', 'OTHER-02', '--', process.execPath, '-e', 'process.exit(0)'])).code, 2);
 });
 
-test('doctor and start dry run never execute the OMP binary', async t => {
+test('doctor probes only local versions and start dry run does not execute OMP', async t => {
   const { root, base, profile } = await fixture(t);
   await activeProject(root);
   const bin = path.join(base, 'bin');
   await mkdir(bin);
   const marker = path.join(base, 'launched');
-  const fake = `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, 'called');\n`;
+  const versions = path.join(base, 'versions');
+  const fake = `#!${process.execPath}\nif(process.argv.slice(2).join(' ') === '--version'){require('node:fs').appendFileSync(${JSON.stringify(versions)}, 'omp-version\\n');console.log('omp/19.3.0');process.exit(0);} require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'called');\n`;
   await writeFile(path.join(bin, 'omp'), fake, { mode: 0o755 });
+  await writeFile(path.join(bin, 'bun'), `#!${process.execPath}\nconsole.log('1.4.4');\n`, { mode: 0o755 });
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [model, { ...model, id: 'fixture/strong', modelId: 'strong', tier: 'strong' }] }));
   const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const doctor = await run(['doctor', root, '--config', profile], { env });
   assert.equal(doctor.code, 0, doctor.stderr);
-  assert.equal(JSON.parse(doctor.stdout).runtime.ompAvailable, true);
+  assert.equal(JSON.parse(doctor.stdout).installation.omp.supported, true);
+  assert.equal(JSON.parse(doctor.stdout).installation.bun.supported, true);
+  assert.equal(JSON.parse(doctor.stdout).task.status, 'ready');
   assert.ok(!doctor.stdout.includes('private-fixture-account'));
   const start = await run(['start', root, '--config', profile, '--stage', 'implement', '--dry-run', '--', '--arbitrary-forwarded-option', 'private-value'], { env });
   assert.equal(start.code, 0, start.stderr);
   assert.equal(JSON.parse(start.stdout).mode, 'dry-run');
   assert.ok(!start.stdout.includes('private-value'));
+  assert.equal(await readFile(versions, 'utf8'), 'omp-version\n');
   await assert.rejects(access(marker), { code: 'ENOENT' });
 });
 
@@ -138,9 +144,9 @@ test('start blocks empty profiles and launches an existing executor with extensi
   assert.equal(JSON.parse(blocked.stdout).status, 'blocked');
   const bin = path.join(base, 'bin');
   await mkdir(bin);
-  const fake = `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);} process.stdout.write(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),config:process.env.AI_SETUP_CONFIG,stage:process.env.AI_SETUP_STAGE}));\n`;
+  const fake = `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);} process.stdout.write(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),config:process.env.AI_SETUP_CONFIG,stage:process.env.AI_SETUP_STAGE,connectOnly:process.env.AI_SETUP_CONNECT_ONLY}));\n`;
   await writeFile(path.join(bin, 'omp'), fake, { mode: 0o755 });
-  const launched = await run(['start', root, '--config', profile, '--stage', 'implement', '--', '--fixture-flag'], { env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  const launched = await run(['start', root, '--config', profile, '--stage', 'implement', '--', '--fixture-flag'], { env: { ...process.env, AI_SETUP_CONNECT_ONLY: '1', PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
   assert.equal(launched.code, 0, launched.stderr);
   const invocation = JSON.parse(launched.stdout);
   assert.equal(invocation.args[0], '--trusted-extension');
@@ -150,6 +156,7 @@ test('start blocks empty profiles and launches an existing executor with extensi
   assert.equal(invocation.cwd, root);
   assert.equal(invocation.config, profile);
   assert.equal(invocation.stage, 'implement');
+  assert.equal(invocation.connectOnly, '0');
 });
 
 test('start includes explicit observer files and rejects extension flag conflicts before launching', async t => {
@@ -190,4 +197,125 @@ test('state inspection explicitly does not dispatch recovery', async t => {
   const state = JSON.parse(result.stdout);
   assert.equal(state.dispatcher, 'not_implemented');
   assert.deepEqual(state.recoveryCandidates, []);
+});
+
+test('setup creates the default private profile and preserves existing bytes on repeat', async t => {
+  const { base, root } = await fixture(t);
+  const env = { ...process.env, XDG_CONFIG_HOME: path.join(base, 'config'), AI_SETUP_CONFIG: '' };
+  const before = await readdir(root);
+  const first = await run(['setup'], { env, cwd: root });
+  assert.equal(first.code, 0, first.stderr);
+  const created = JSON.parse(first.stdout);
+  const target = path.join(base, 'config', 'ai-setup', 'profile.json');
+  assert.equal(created.profile.path, target);
+  assert.equal(created.profile.action, 'created');
+  assert.equal(created.profile.status, 'needs_models');
+  assert.equal((await stat(target)).mode & 0o777, 0o600);
+  const edited = JSON.stringify({ schemaVersion: 1, models: [model], note: 'keep my profile' }, null, 4);
+  await writeFile(target, edited);
+  const second = await run(['setup'], { env, cwd: root });
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(JSON.parse(second.stdout).profile.action, 'preserved');
+  assert.equal(await readFile(target, 'utf8'), edited);
+  assert.deepEqual(await readdir(root), before);
+  assert.equal(env.HOME, process.env.HOME);
+});
+
+test('profile selection is explicit flag then environment then the XDG default', async t => {
+  const { base, profile } = await fixture(t);
+  const xdg = path.join(base, 'xdg');
+  const defaultProfile = path.join(xdg, 'ai-setup', 'profile.json');
+  await mkdir(path.dirname(defaultProfile), { recursive: true });
+  await writeFile(defaultProfile, JSON.stringify({ schemaVersion: 1, models: [{ ...model, id: 'fixture/default', modelId: 'default' }] }));
+  const explicit = path.join(base, 'explicit.json');
+  await writeFile(explicit, JSON.stringify({ schemaVersion: 1, models: [{ ...model, id: 'fixture/explicit', modelId: 'explicit' }] }));
+  const env = { ...process.env, XDG_CONFIG_HOME: xdg, AI_SETUP_CONFIG: profile };
+  const selected = async (args, environment) => {
+    const output = await run(['route', ...args], { env: environment });
+    assert.equal(output.code, 0, output.stderr);
+    return JSON.parse(output.stdout).selected.id;
+  };
+  assert.equal(await selected(['--config', explicit], env), 'fixture/explicit');
+  assert.equal(await selected([], env), 'fixture/standard');
+  assert.equal(await selected([], { ...env, AI_SETUP_CONFIG: '' }), 'fixture/default');
+});
+
+test('connect launches the required policy in diagnostic mode before a task or models exist', async t => {
+  const { base, root, profile } = await fixture(t);
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [] }));
+  const bin = path.join(base, 'bin');
+  await mkdir(bin);
+  const marker = path.join(base, 'called');
+  await writeFile(path.join(bin, 'omp'), `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(marker)}, 'called\\n');if(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);}console.log(JSON.stringify({args:process.argv.slice(2),config:process.env.AI_SETUP_CONFIG,connectOnly:process.env.AI_SETUP_CONNECT_ONLY}));\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const preview = await run(['connect', root, '--config', profile, '--dry-run'], { env });
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).inferenceAllowed, false);
+  await assert.rejects(access(marker), { code: 'ENOENT' });
+  const connected = await run(['connect', root, '--config', profile], { env });
+  assert.equal(connected.code, 0, connected.stderr);
+  const invocation = JSON.parse(connected.stdout);
+  assert.equal(invocation.args[0], '--trusted-extension');
+  assert.equal(invocation.connectOnly, '1');
+  assert.equal(invocation.config, profile);
+  await assert.rejects(access(path.join(root, 'AGENTS.md')), { code: 'ENOENT' });
+  assert.equal((await run(['start', root, '--config', profile, '--dry-run'])).code, 2);
+});
+
+test('doctor separates an installed runtime, an empty profile and a project without an active task', async t => {
+  const { base, root, profile } = await fixture(t);
+  await run(['init', root]);
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [] }));
+  const bin = path.join(base, 'bin');
+  await mkdir(bin);
+  await writeFile(path.join(bin, 'omp'), `#!${process.execPath}\nconsole.log('omp/19.3.0');\n`, { mode: 0o755 });
+  await writeFile(path.join(bin, 'bun'), `#!${process.execPath}\nconsole.log('1.4.4');\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const result = await run(['doctor', root, '--config', profile], { env });
+  assert.equal(result.code, 2);
+  const status = JSON.parse(result.stdout);
+  assert.equal(status.installation.status, 'ready');
+  assert.equal(status.profile.status, 'needs_models');
+  assert.equal(status.project.status, 'ready');
+  assert.equal(status.task.status, 'needs_task');
+  assert.ok(status.nextActions.some(action => action.args?.[0] === 'connect'));
+  await writeFile(path.join(bin, 'omp'), `#!${process.execPath}\nconsole.log('omp/19.2.0');\n`, { mode: 0o755 });
+  const incompatible = JSON.parse((await run(['doctor', root, '--config', profile], { env })).stdout);
+  assert.equal(incompatible.installation.status, 'needs_setup');
+  assert.equal(incompatible.installation.omp.supported, false);
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [], omp: { trustedExtensions: [path.join(base, 'missing-observer.ts')] } }));
+  const missingObserver = JSON.parse((await run(['doctor', root, '--config', profile], { env })).stdout);
+  assert.equal(missingObserver.profile.status, 'invalid');
+  assert.equal(missingObserver.profile.valid, false);
+});
+
+test('attach previews an existing project without changes, then applies the non-destructive binding', async t => {
+  const { root } = await fixture(t);
+  const rules = '# Existing repository rules\n';
+  const ownBacklog = '# Our backlog\n\n- Existing feature\n';
+  await writeFile(path.join(root, 'AGENTS.md'), rules);
+  await writeFile(path.join(root, 'BACKLOG.md'), ownBacklog);
+  const preview = await run(['attach', root]);
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).mode, 'preview');
+  await assert.rejects(access(path.join(root, '.ai-setup')), { code: 'ENOENT' });
+  const applied = await run(['attach', root, '--apply']);
+  assert.equal(applied.code, 0, applied.stderr);
+  assert.equal(JSON.parse(applied.stdout).mode, 'apply');
+  assert.equal(await readFile(path.join(root, 'AGENTS.md'), 'utf8'), rules);
+  assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), ownBacklog);
+  assert.equal((await run(['attach', root, '--apply'])).code, 0);
+});
+
+test('version and portable agent guide are available without a configured profile', async () => {
+  const version = await run(['--version']);
+  assert.equal(version.code, 0, version.stderr);
+  assert.equal(version.stdout.trim(), 'ai-setup/0.2.0');
+  const location = await run(['guide', '--path']);
+  assert.equal(location.code, 0, location.stderr);
+  assert.ok(path.isAbsolute(location.stdout.trim()));
+  const guide = await run(['guide']);
+  assert.equal(guide.code, 0, guide.stderr);
+  assert.equal(guide.stdout, await readFile(location.stdout.trim(), 'utf8'));
+  assert.match(guide.stdout, /name: ai-setup/u);
 });

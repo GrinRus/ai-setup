@@ -1,12 +1,12 @@
-# ai-setup
+# Разработка самого ai-setup
 
-Personal agent setup for local macOS projects, built around existing subscriptions and a lightweight file backlog.
+These instructions are for contributors to this repository. They are not installed into user projects. User onboarding starts in README.md; the portable setup guide is skills/ai-setup/SKILL.md.
 
 ## Work
 
-- Read the active item in `BACKLOG.md`. Agree the approach, then implement and check the agreed task autonomously.
+- Read the active item in `docs/development/BACKLOG.md`, selected by this repository's `.ai-setup/project.json`. Agree the approach, then implement and check the agreed task autonomously.
 - Keep one main task per project. Delegate bounded independent work; avoid competing edits to the same files.
-- Use `AGENTS.md` and `BACKLOG.md` in each project. Keep the active plan and progress in the backlog, without a mandatory separate task/spec/research document.
+- Preserve each project's existing rules and backlog organization. Reuse a compatible task source; otherwise keep only the selected task contract in a small project-local card. Do not impose the template or migrate an existing backlog automatically.
 - Research only a consequential unknown. Preserve useful findings briefly; independent improvements become backlog items.
 - Use subscription resources only. Capability requirements precede quota ranking. Unknown usage must stay visibly unknown.
 - Treat cancellation, quota exhaustion, authentication, runner failure, and lack of engineering progress as different conditions.
@@ -17,7 +17,7 @@ Personal agent setup for local macOS projects, built around existing subscriptio
 
 - `npm test` — behavioral tests, with no provider calls.
 - `npm run check` — syntax and behavioral checks.
-- `node src/cli.mjs --help` — local setup and inspection commands.
+- `node src/cli.mjs --help` — commands while developing this repository; installed users run `ai-setup`.
 
 ## Change boundaries
 
@@ -26,3 +26,4 @@ Personal agent setup for local macOS projects, built around existing subscriptio
 - Do not store credentials, cookies, raw provider responses, personal paths, or transient session evidence in Git.
 - Tests should cover real risks: shared quotas, all applicable windows, stale evidence, repeated side effects, concurrent ownership, and cancellation.
 - Explicitly distinguish implemented behavior, mocked verification, and outstanding live acceptance.
+- Keep user installation/usage separate from maintainer audits, backlog, and acceptance. The npm package must exclude maintainer material.

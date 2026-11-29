@@ -23,7 +23,7 @@ registerMockApi();
 const cwd = await mkdtemp(join(tmpdir(), 'omp-policy-smoke-'));
 
 try {
-  for (const scenario of ['control', 'config-error', 'no-active', 'hanging-config']) {
+  for (const scenario of ['control', 'config-error', 'no-active', 'hanging-config', 'connect-only']) {
     const authStorage = await AuthStorage.create(':memory:');
     authStorage.keys.setRuntime('mock', 'mock-not-a-credential');
     const settings = Settings.isolated({ 'retry.modelFallback': false, 'lsp.enabled': false,
@@ -40,6 +40,7 @@ try {
       registerFlowExtension(pi, {
         lookup, getSettingsScope: () => findScopedSettings(),
         preflightTimeoutMs: 50,
+        connectOnly: scenario === 'connect-only',
         loadConfig: async () => {
           hookCalls++;
           if (scenario === 'config-error') throw new Error('Deliberate policy configuration failure');
@@ -79,7 +80,8 @@ try {
       }
       assert.equal(dispatches, scenario === 'control' ? 1 : 0);
       assert.equal(model.calls.length, scenario === 'control' ? 1 : 0);
-      if (scenario !== 'control') assert.ok(hookCalls > 0);
+      if (scenario === 'connect-only') assert.equal(hookCalls, 0);
+      else if (scenario !== 'control') assert.ok(hookCalls > 0);
       console.log(JSON.stringify({ scenario, hookCalls, dispatches, modelCalls: model.calls.length, networkAttempts }));
     } finally {
       await session.dispose();

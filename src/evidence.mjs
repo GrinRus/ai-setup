@@ -4,10 +4,10 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, readlink, realpath, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { parseBacklog } from './project.mjs';
+import { loadTaskContext } from './project.mjs';
 
 const exec = promisify(execFile);
-const defaultExcludes = ['.agent-flow', '.ai-setup-local', 'BACKLOG.md'];
+const defaultExcludes = ['.agent-flow', '.ai-setup-local'];
 const hash = value => createHash('sha256').update(value).digest('hex');
 
 function fail(message, code = 'INVALID_EVIDENCE') {
@@ -36,14 +36,15 @@ async function git(root, args) {
 }
 
 /** Hash Git-visible working files, including untracked files and tracked deletions.
- * Ignored build/dependency files are outside this scope. BACKLOG is checked separately as a task contract.
+ * Ignored build/dependency files are outside this scope. The selected task source is checked separately as a contract.
  * Index staging alone does not invalidate a check of identical working bytes.
  */
 export async function fingerprintProject(root, { excludePaths = [] } = {}) {
   const projectRoot = await realpath(root);
   const gitRoot = await realpath((await git(projectRoot, ['rev-parse', '--show-toplevel'])).trim());
   if (gitRoot !== projectRoot) fail('Checks must use the Git repository root.', 'INVALID_PROJECT_ROOT');
-  const ignored = exclusions(excludePaths);
+  const task = await loadTaskContext(projectRoot, { allowMissingLegacy: true });
+  const ignored = exclusions([...excludePaths, ...task.taskPaths]);
   const names = [...new Set((await git(projectRoot, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean))].sort();
   let head = null;
   try { head = (await git(projectRoot, ['rev-parse', '--verify', 'HEAD'])).trim(); } catch { /* An unborn repository is supported. */ }
@@ -86,17 +87,10 @@ export async function fingerprintProject(root, { excludePaths = [] } = {}) {
 }
 
 async function taskContract(root, taskId) {
-  let content;
-  try {
-    const resolved = await realpath(path.join(root, 'BACKLOG.md'));
-    if (!inside(root, resolved)) fail('BACKLOG.md points outside the project.', 'UNSAFE_PROJECT_PATH');
-    content = await readFile(resolved, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  }
-  const { active } = parseBacklog(content);
-  if (active?.id !== taskId) fail(`Check task ${taskId} is not the active backlog task.`, 'TASK_MISMATCH');
+  const selected = await loadTaskContext(root, { allowMissingLegacy: true });
+  if (selected.taskText === null) return null;
+  const { active } = selected;
+  if (active?.id !== taskId) fail(`Check task ${taskId} is not the active task in ${selected.taskSource.path}.`, 'TASK_MISMATCH');
   // A Markdown example can contain the same label as the real progress section.
   // Only a top-level, non-fenced marker ends the agreed task contract.
   const lines = active.body.split(/\r?\n/u);
@@ -113,7 +107,7 @@ async function taskContract(root, taskId) {
     if (/^ {0,3}(?:#{4,6}[ \t]+)?Прогресс:[ \t]*$/u.test(line)) { end = index; break; }
   }
   const contract = lines.slice(0, end).join('\n').trim();
-  return hash(contract);
+  return hash(JSON.stringify({ source: selected.taskSource, canonicalSource: selected.canonicalTaskPath, contract }));
 }
 
 async function ensureSafeDirectory(root, directory) {

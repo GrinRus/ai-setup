@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { initProject, loadProjectContext, parseBacklog } from '../src/project.mjs';
+import { attachProject, initProject, loadProjectContext, parseBacklog, parseTaskFile } from '../src/project.mjs';
 
 const backlog = (current = '', later = '') => `# Backlog\n\n## Сейчас\n\n${current}\n\n## Далее\n\n${later}\n\n## Идеи\n\n## Готово\n`;
 
@@ -70,5 +70,115 @@ test('loading refuses instructions that resolve outside the project', async t =>
   await writeFile(path.join(outside, 'rules.md'), '# External');
   await symlink(path.join(outside, 'rules.md'), path.join(root, 'AGENTS.md'));
   await initProject(root);
+  await assert.rejects(loadProjectContext(root), { code: 'UNSAFE_PROJECT_PATH' });
+});
+
+test('attach preview is read-only and plans a single task card for an arbitrary existing backlog', async t => {
+  const root = await temporary(t);
+  const rules = '# Our existing rules\nUse our build pipeline.\n';
+  const planning = '# Roadmap\n- Keep the current backlog format\n';
+  await writeFile(path.join(root, 'AGENTS.md'), rules);
+  await writeFile(path.join(root, 'BACKLOG.md'), planning);
+  const plan = await attachProject(root);
+  assert.equal(plan.mode, 'preview');
+  assert.equal(plan.status, 'ready_to_attach');
+  assert.deepEqual(plan.instructions, ['AGENTS.md']);
+  assert.deepEqual(plan.taskSource, { kind: 'file', path: '.ai-setup/TASK.md' });
+  assert.deepEqual(plan.planned.filter(file => file.action === 'create').map(file => file.path), ['.ai-setup/TASK.md', '.ai-setup/project.json']);
+  assert.deepEqual((await readdir(root)).sort(), ['AGENTS.md', 'BACKLOG.md']);
+  assert.equal(await readFile(path.join(root, 'AGENTS.md'), 'utf8'), rules);
+  assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), planning);
+});
+
+test('attach apply preserves existing files, remains idempotent, and leaves the generated task inactive', async t => {
+  const root = await temporary(t);
+  const rules = '# Project rules\nKeep the deployment conventions.\n';
+  const planning = '# Project TODO\n- Our release tasks\n';
+  await writeFile(path.join(root, 'CLAUDE.md'), rules);
+  await writeFile(path.join(root, 'BACKLOG.md'), planning);
+  const first = await attachProject(root, { apply: true });
+  assert.deepEqual(first.created, ['.ai-setup/TASK.md', '.ai-setup/project.json']);
+  assert.deepEqual(first.instructions, ['CLAUDE.md']);
+  const saved = await readFile(path.join(root, '.ai-setup/project.json'), 'utf8');
+  assert.deepEqual(JSON.parse(saved), { schemaVersion: 1, instructions: ['CLAUDE.md'], task: { kind: 'file', path: '.ai-setup/TASK.md' } });
+  const context = await loadProjectContext(root);
+  assert.equal(context.active, null);
+  assert.match(context.context, /Keep the deployment conventions/u);
+  assert.match(context.context, /\.ai-setup\/TASK\.md/u);
+  const second = await attachProject(root, { apply: true });
+  assert.equal(second.status, 'already_attached');
+  assert.deepEqual(second.created, []);
+  assert.equal(await readFile(path.join(root, '.ai-setup/project.json'), 'utf8'), saved);
+  assert.equal(await readFile(path.join(root, 'CLAUDE.md'), 'utf8'), rules);
+  assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), planning);
+  await assert.rejects(access(path.join(root, 'AGENTS.md')), { code: 'ENOENT' });
+  await assert.rejects(access(path.join(root, '.git')), { code: 'ENOENT' });
+});
+
+test('attach reuses a compatible backlog without adding a second task file or requiring AGENTS', async t => {
+  const root = await temporary(t);
+  const content = backlog('### APP-8 — Existing task\n\nПодход согласован: keep this plan.');
+  await writeFile(path.join(root, 'BACKLOG.md'), content);
+  const result = await attachProject(root, { apply: true });
+  assert.deepEqual(result.taskSource, { kind: 'backlog', path: 'BACKLOG.md' });
+  assert.deepEqual(result.created, ['.ai-setup/project.json']);
+  const context = await loadProjectContext(root);
+  assert.equal(context.active.id, 'APP-8');
+  assert.equal(context.instructions, '');
+  assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), content);
+  await assert.rejects(access(path.join(root, '.ai-setup/TASK.md')), { code: 'ENOENT' });
+  await assert.rejects(access(path.join(root, 'AGENTS.md')), { code: 'ENOENT' });
+});
+
+test('file-mode context reads one active card and explicitly configured rules without parsing an unrelated backlog', async t => {
+  const root = await temporary(t);
+  await writeFile(path.join(root, 'BACKLOG.md'), '# Unrelated existing planning\n');
+  await attachProject(root, { apply: true });
+  const card = '# APP-2 — A small feature\n\nГотово, когда: observable result.\n\nПодход согласован: existing design.\n\nПрогресс:\n- Ready to check.';
+  await writeFile(path.join(root, '.ai-setup/TASK.md'), card);
+  const loaded = await loadProjectContext(root);
+  assert.equal(loaded.active.id, 'APP-2');
+  assert.equal(loaded.active.body, card);
+  assert.deepEqual(loaded.taskSource, { kind: 'file', path: '.ai-setup/TASK.md' });
+  assert.deepEqual(loaded.sources, { descriptor: '.ai-setup/project.json', instructions: [], task: loaded.taskSource });
+  assert.doesNotMatch(loaded.context, /Unrelated existing planning/u);
+  assert.throws(() => parseTaskFile(`${card}\n\n# APP-3 — Another task`), { code: 'MULTIPLE_ACTIVE_TASKS' });
+});
+
+test('an existing task card is preserved during attachment and concurrent attachment does not overwrite it', async t => {
+  const root = await temporary(t);
+  await mkdir(path.join(root, '.ai-setup'));
+  const card = '# EXIST-1 — Existing selected task\n\nDo not rewrite this card.\n';
+  await writeFile(path.join(root, '.ai-setup/TASK.md'), card);
+  const attempts = await Promise.all([attachProject(root, { apply: true }), attachProject(root, { apply: true })]);
+  assert.equal(attempts.filter(result => result.created.includes('.ai-setup/project.json')).length, 1);
+  assert.equal(await readFile(path.join(root, '.ai-setup/TASK.md'), 'utf8'), card);
+  assert.equal((await loadProjectContext(root)).active.id, 'EXIST-1');
+});
+
+test('attach rejects an escaping integration directory before writing files, including in preview', async t => {
+  const root = await temporary(t);
+  const outside = await temporary(t);
+  await symlink(outside, path.join(root, '.ai-setup'));
+  await assert.rejects(attachProject(root), { code: 'UNSAFE_PROJECT_PATH' });
+  await assert.rejects(attachProject(root, { apply: true }), { code: 'UNSAFE_PROJECT_PATH' });
+  assert.deepEqual(await readdir(outside), []);
+});
+
+test('project bindings reject traversal, metadata paths, and escaping task or instruction links', async t => {
+  const root = await temporary(t);
+  const outside = await temporary(t);
+  await attachProject(root, { apply: true });
+  const descriptor = path.join(root, '.ai-setup/project.json');
+  const configure = taskPath => writeFile(descriptor, JSON.stringify({ schemaVersion: 1, instructions: [], task: { kind: 'file', path: taskPath } }));
+  for (const invalid of ['../outside.md', '/absolute.md', '.git/config', '.ai-setup/../TASK.md', '.agent-flow/task.md']) {
+    await configure(invalid);
+    await assert.rejects(loadProjectContext(root), { code: 'INVALID_PROJECT_CONFIG' });
+  }
+  await writeFile(path.join(outside, 'task.md'), '# OUT-1 — External task');
+  await symlink(path.join(outside, 'task.md'), path.join(root, 'external.md'));
+  await configure('external.md');
+  await assert.rejects(loadProjectContext(root), { code: 'UNSAFE_PROJECT_PATH' });
+  await writeFile(descriptor, JSON.stringify({ schemaVersion: 1, instructions: ['external.md'], task: { kind: 'file', path: '.ai-setup/TASK.md' } }));
   await assert.rejects(loadProjectContext(root), { code: 'UNSAFE_PROJECT_PATH' });
 });

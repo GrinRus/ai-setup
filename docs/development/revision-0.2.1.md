@@ -71,6 +71,8 @@
 
 Локальный итог на исправленной версии: **198/198 поведенческих тестов**, синтаксис **21 JavaScript-модуля**, установка tarball с **18 runtime/user files** в отдельный prefix и все native smoke на **OMP 19.3.0 / Bun 1.4.4** прошли. Переносимая инструкция подключения прошла validator; относительные ссылки документации и `git diff --check` проверены.
 
+Первый native CI на macOS дополнительно выявил ошибку test fixture: временный `/var`-путь передавался как project root, хотя production resolver и журнал ownership используют `realpath` (`/private/var`). Smoke приведён к реальному контракту resolver; ошибка сначала воспроизведена на Linux через symlink в `TMPDIR`, затем тот же сценарий прошёл. Проверка child ownership сохранена без ослабления.
+
 Обязательные команды: `npm run check`, `npm run check:package`, `node scripts/check-omp-host.mjs /path/to/pinned-runtime` и `git diff --check`. CI дополнительно выполняет core/package проверки на Linux Node 22/24 и macOS Node 22, а native host smoke — отдельной macOS job. Результат конкретной опубликованной ревизии находится в [GitHub Actions](https://github.com/GrinRus/ai-setup/actions).
 
 Native smoke подтверждает регистрацию, настройки, блокировки, успешное переключение модели, два parallel native children в памяти, запрет смешанного phase/write batch и Codex parser contract. Он не подтверждает реальные подписки, качество моделей, Herdr или готовность произвольной кодовой задачи.

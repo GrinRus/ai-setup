@@ -40,6 +40,7 @@
 - Сделано: полная ревизия исходной версии `c1017b9`; исправлены квоты/атрибуция, независимость ревью и смена фаз, native handoff, ранние вспомогательные classifiers, контекст/evidence, фоновые процессы проверок и сигналы CLI.
 - Проверено: 198/198 поведенческих тестов, синтаксис 21 модуля; tarball 0.2.1 установлен в отдельный prefix, все 18 runtime/user files доступны вне checkout; переносимая инструкция прошла validator.
 - Проверено отдельно: настоящий OMP 19.3.0 / Bun 1.4.4 — успешные запросы и переключение planner → worker → planner, два native ребёнка в памяти, запрет смешанного phase/write batch, ранние блокировки и native Codex parser. Реальные аккаунты не использовались.
+- Уточнено после macOS CI: native smoke использует canonical project root, как production resolver; сценарий с symlink TMPDIR воспроизведён и исправлен без изменения ownership guard.
 - Публикация: исправления, отдельный отчёт `revision-0.2.1.md`, уточнённый README и новая macOS native CI job входят в эту ревизию. Следующая основная задача автоматически не активируется.
 - Граница: рабочее native hint compression ещё обходит model/subscription policy; точные аккаунты, per-request gate, глобальный ledger/dispatcher, supervisor, acceptance gate и Herdr остаются явными задачами. Полностью автономный флоу не объявлен готовым.
 

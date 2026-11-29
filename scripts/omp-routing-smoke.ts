@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,7 +20,9 @@ const local = (file: string) => import(pathToFileURL(join(root, 'src', file)).hr
 const { registerFlowExtension } = await local('omp-adapter.mjs');
 const { validateConfig } = await local('config.mjs');
 const state = await local('state.mjs');
-const cwd = await mkdtemp(join(tmpdir(), 'omp-routing-smoke-'));
+// Match loadProjectContext's canonical-root contract. On macOS /var is an
+// alias of /private/var, while durable project ownership is keyed by realpath.
+const cwd = await realpath(await mkdtemp(join(tmpdir(), 'omp-routing-smoke-')));
 const directory = join(cwd, 'runtime');
 const models = ['planner', 'worker', 'reviewer'].map(id => createMockModel({ id, handler: { content: [`${id} completed`] } }));
 const authStorage = await AuthStorage.create(':memory:');
@@ -102,7 +104,9 @@ try {
       contextFiles: [], skills: [], rules: [], promptTemplates: [], maxRuntimeMs: 4000,
     });
   }));
-  assert.ok(results.every(result => result.exitCode === 0));
+  assert.ok(results.every(result => result.exitCode === 0), JSON.stringify(results.map(result => ({
+    id: result.id, exitCode: result.exitCode, error: result.error, stderr: result.stderr,
+  }))));
   assert.equal(models[1].calls.length, 3, 'The main worker and both native children must dispatch');
   assert.equal(starts.filter(event => event.kind === 'sub').length, 2);
   assert.equal(lifecycleEvents.filter(event => event.status === 'started').length, 2);

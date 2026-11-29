@@ -1,0 +1,863 @@
+import { loadConfig as readConfig, buildRequest } from './config.mjs';
+import { selectModel as routeModel } from './routing.mjs';
+import { loadProjectContext } from './project.mjs';
+import { readNativeUsage, usageInventory } from './usage.mjs';
+import { claimProject, transitionProject, readState, resumeProject, beginStopProject, finishStopProject } from './state.mjs';
+
+export const OMP_SOURCE_REVISION = 'f2e65d97be25c02762febca9e2cbbe760b2f5a24';
+const ENTRY = 'ai-setup.flow.v1';
+const STAGES = ['plan', 'research', 'routine', 'implement', 'verify', 'review', 'escalate'];
+const AUTHOR_STAGES = new Set(['routine', 'implement', 'escalate']);
+const selector = model => model ? `${model.provider}/${model.id}` : undefined;
+const clone = value => structuredClone(value);
+// Native task/eval emits this before the child's first prompt. The resulting
+// contract is also journalled in that child's session for cold revival.
+const childDispatches = new Map();
+const liveBindings = new Set();
+const dispatchKey = event => typeof event.parentToolCallId === 'string'
+  ? `${event.parentToolCallId}:${event.itemIndex ?? event.index ?? 0}` : undefined;
+const childSessionKey = (file, id) => file ?? `agent:${id}`;
+
+/** A provider-level guard, not an exact credential pin. OAuth/key pool isolation
+ * and the account's subscription entitlement still require live acceptance. */
+export function nativeSubscriptionCatalog(ctx, models) {
+  const auth = ctx.modelRegistry?.authStorage;
+  const providers = new Map();
+  const diagnostics = [];
+  for (const model of models) {
+    if (providers.has(model.provider)) continue;
+    let source;
+    let subscription = false;
+    try {
+      source = auth?.keys?.source?.(model.provider, { env: 'aliases' });
+      subscription = auth?.credentials?.hasSubscription?.(model.provider) === true;
+    } catch { /* Missing/broken provenance is not permission to use a key. */ }
+    const allowed = subscription && source?.concrete === true && ['oauth', 'api_key'].includes(source.kind);
+    providers.set(model.provider, allowed);
+    if (!allowed) diagnostics.push({
+      code: 'unverified-subscription-auth', provider: model.provider,
+      source: ['oauth', 'api_key', 'runtime', 'config', 'env'].includes(source?.kind) ? source.kind : 'unknown',
+      nativeSubscription: subscription,
+    });
+  }
+  return { models: models.filter(model => providers.get(model.provider)), diagnostics };
+}
+
+/** Replace the whole record: retaining a user's exact/effort key can defeat the stage floor. */
+export function nativeFallbackChains(ids) {
+  const ordered = [...new Set(ids)];
+  return Object.fromEntries([
+    ['default', ordered],
+    ...ordered.map(id => [id, ordered.filter(candidate => candidate !== id)]),
+  ]);
+}
+
+/**
+ * Runtime adapter, not an inference client. Native OMP owns tools, child sessions,
+ * rate-limit retry, cancellation and request continuation. No retry loop lives here.
+ * Dependencies are injectable so behavioral tests exercise the documented host API.
+ */
+export function registerFlowExtension(pi, dependencies = {}) {
+  const {
+    lookup,
+    getSettingsScope,
+    loadConfig = readConfig,
+    loadContext = loadProjectContext,
+    selectModel = routeModel,
+    readUsage = readNativeUsage,
+    now = Date.now,
+    lifecycle = {},
+    initialStage = process.env.AI_SETUP_STAGE ?? 'plan',
+    drainTimeoutMs = 5_000,
+    preflightTimeoutMs = 10_000,
+  } = dependencies;
+  if (typeof lookup !== 'function' || typeof getSettingsScope !== 'function') {
+    throw new Error('ai-setup requires the pinned OMP registry and session-scoped settings resolver.');
+  }
+  // The pinned host skips ordinary extension hooks after 30 seconds. Policy
+  // must settle earlier, including time spent waiting for an older operation.
+  if (!Number.isInteger(preflightTimeoutMs) || preflightTimeoutMs < 1 || preflightTimeoutMs > 20_000) {
+    throw new Error('preflightTimeoutMs must be between 1 and 20000, below the pinned native hook deadline.');
+  }
+  const z = dependencies.zod ?? pi.zod;
+  if (!z?.object || !z?.enum) throw new Error('This OMP host does not expose its supported schema builder.');
+
+  // A fresh closure per factory binding: imported modules are shared with child sessions.
+  let stage = 'plan';
+  let taskId = null;
+  let sessionId;
+  let sessionFile;
+  let last;
+  let authors = new Set();
+  let authorProvenanceUnknown = false;
+  let policyRevision;
+  let restoredStage = false;
+  let quotaHistory = [];
+  let billingEvidence = new Map();
+  let childAllowed;
+  let childContract;
+  let stopped = false;
+  let stopStatus;
+  let ownedProject;
+  let blockedReason;
+  let preflightInterrupted = false;
+  let historyReconcile = false;
+  let generation = 0;
+  let pending = Promise.resolve();
+  const settingBackups = new Map();
+  const dispatches = new Map();
+  const ownerGroup = crypto.randomUUID();
+  const drainPending = new Map();
+  let binding;
+
+  const main = ctx => ctx.agent?.kind === 'main';
+  const physical = model => typeof model.physicalModel === 'string' && model.physicalModel.trim() ? model.physicalModel : undefined;
+  const rememberAuthor = model => {
+    const identity = physical(model);
+    if (identity) authors.add(identity);
+    else authorProvenanceUnknown = true;
+  };
+  const serial = operation => {
+    const result = pending.then(operation);
+    pending = result.catch(() => {});
+    return result;
+  };
+  const notify = (ctx, message, level = 'info') => ctx.ui?.notify?.(message, level);
+  const reason = error => error instanceof Error ? error.message : 'Flow operation failed.';
+  const sameSession = ctx => sessionId === ctx.sessionManager.getSessionId()
+    && sessionFile === ctx.sessionManager.getSessionFile?.();
+  const failClosed = (ctx, error) => {
+    blockedReason = reason(error);
+    ctx.abort();
+  };
+  const interruptedReason = 'Flow preflight was interrupted; retry /flow-stage <phase> after pending work settles, or inspect /flow-resume.';
+
+  async function bounded(ctx, operation, outerSignal) {
+    const controller = new AbortController();
+    const signal = outerSignal ? AbortSignal.any([outerSignal, controller.signal]) : controller.signal;
+    const identity = { id: ctx.sessionManager.getSessionId(), file: ctx.sessionManager.getSessionFile?.() };
+    let onAbort;
+    const interrupted = new Promise((_resolve, reject) => {
+      onAbort = () => {
+        generation++;
+        preflightInterrupted = true;
+        const error = signal.reason instanceof Error ? signal.reason : new Error('Flow preflight was cancelled.');
+        failClosed(ctx, error);
+        reject(error);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) onAbort();
+    });
+    const timer = setTimeout(() => controller.abort(new Error(`Flow preflight timed out after ${preflightTimeoutMs}ms; the run was blocked.`)), preflightTimeoutMs);
+    // Keep the underlying operation on the serial chain after the caller's
+    // deadline. A native setModel/state commit already sent has no cancellation
+    // API: quarantine it until it settles instead of allowing a new session or
+    // routing operation to race its late effects. Reads check signal before
+    // every subsequent mutation, even if they ignore AbortSignal themselves.
+    const work = serial(() => {
+      signal.throwIfAborted();
+      if (identity.id !== ctx.sessionManager.getSessionId() || identity.file !== ctx.sessionManager.getSessionFile?.()) {
+        throw new Error('Session changed while waiting for flow preflight.');
+      }
+      return operation(signal);
+    });
+    try { return await Promise.race([work, interrupted]); }
+    finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  const unsubscribeChildren = pi.events?.on?.('task:subagent:lifecycle', event => {
+    if (event?.status !== 'started') return;
+    const key = dispatchKey(event);
+    const dispatch = key && dispatches.get(key);
+    if (!dispatch) return;
+    childDispatches.set(childSessionKey(event.sessionFile, event.id), dispatch);
+    dispatches.delete(key);
+  });
+
+  function scopeFor(ctx) {
+    const scope = getSettingsScope(ctx);
+    if (!scope) throw new Error('No settings scope for this session; refusing a process-global override.');
+    return scope;
+  }
+
+  function override(ctx, id, value) {
+    const scope = scopeFor(ctx);
+    const handle = lookup(id);
+    if (!handle?.override || !handle?.get || !handle?.provenance || !handle?.clearOverride) {
+      throw new Error(`Pinned OMP setting unavailable: ${id}`);
+    }
+    if (!settingBackups.has(id)) settingBackups.set(id, {
+      scope, handle, value: clone(handle.get(scope)), runtime: handle.provenance(scope) === 'runtime', applied: undefined,
+    });
+    const backup = settingBackups.get(id);
+    if (backup.scope !== scope) throw new Error('Session settings changed; restart routing at a controlled boundary.');
+    handle.override(scope, value);
+    backup.applied = clone(value);
+  }
+
+  function restoreSettings() {
+    for (const backup of settingBackups.values()) {
+      // An operator/other extension may have taken ownership of the setting since our last write.
+      if (JSON.stringify(backup.handle.get(backup.scope)) !== JSON.stringify(backup.applied)) continue;
+      if (backup.runtime) backup.handle.override(backup.scope, backup.value);
+      else backup.handle.clearOverride(backup.scope);
+    }
+    settingBackups.clear();
+  }
+
+  function installChain(ctx, ids, config) {
+    const fallbackOn = config.omp?.fallbackOn ?? 'any';
+    if (!['any', 'usage-limit', 'except-usage-limit'].includes(fallbackOn)) throw new Error('Invalid omp.fallbackOn setting.');
+    override(ctx, 'retry.fallbackChains', nativeFallbackChains(ids));
+    override(ctx, 'retry.modelFallback', true);
+    override(ctx, 'retry.usageAwareFallback', true);
+    override(ctx, 'retry.fallbackOn', fallbackOn);
+    override(ctx, 'retry.rateLimitWalksChain', true);
+    override(ctx, 'retry.waitForUsageReset', config.omp?.waitForUsageReset !== false);
+    // Contract handoff and ownership drain use native in-process sessions.
+    // OMP's optional thread spillover does not share this extension's bindings.
+    override(ctx, 'task.workerThreads', 0);
+    override(ctx, 'contextPromotion.enabled', false);
+  }
+
+  function recover(ctx, context, { force = false, retain } = {}) {
+    const currentSessionId = ctx.sessionManager.getSessionId();
+    const currentSessionFile = ctx.sessionManager.getSessionFile?.();
+    const currentTaskId = context.active?.id ?? null;
+    if (!force && sameSession(ctx) && taskId === currentTaskId) return;
+    if (!force && ownedProject && (!sameSession(ctx) || taskId !== currentTaskId)) {
+      throw new Error('The owned session or active task changed. Stop the previous flow before routing another task.');
+    }
+    if (!main(ctx) && taskId !== null && taskId !== currentTaskId) {
+      throw new Error('This child belongs to a different active task; ask the coordinator for a new assignment.');
+    }
+    generation++;
+    sessionId = currentSessionId;
+    sessionFile = currentSessionFile;
+    taskId = currentTaskId;
+    stage = initialStage;
+    authors = new Set();
+    authorProvenanceUnknown = false;
+    policyRevision = undefined;
+    restoredStage = false;
+    quotaHistory = [];
+    billingEvidence = new Map();
+    childAllowed = undefined;
+    childContract = undefined;
+    stopped = false;
+    stopStatus = undefined;
+    last = undefined;
+    blockedReason = undefined;
+    historyReconcile = false;
+    const entries = ctx.sessionManager.getBranch?.() ?? [];
+    for (const entry of entries) {
+      if (entry.type !== 'custom' || entry.customType !== ENTRY || entry.data?.taskId !== taskId) continue;
+      const data = entry.data;
+      if (STAGES.includes(data.stage) || !main(ctx) && data.stage === 'inherited') {
+        stage = data.stage;
+        restoredStage = true;
+      }
+      if (Array.isArray(data.authors)) for (const id of data.authors) if (typeof id === 'string') authors.add(id);
+      if (data.authorProvenanceUnknown === true) authorProvenanceUnknown = true;
+      if (typeof data.policyRevision === 'string') policyRevision = data.policyRevision;
+      if (data.childContract && !main(ctx)) childContract = clone(data.childContract);
+      if (Array.isArray(data.childAllowed) && !main(ctx)) childAllowed = data.childAllowed.filter(id => typeof id === 'string');
+      if (data.needsReconcile === true) historyReconcile = true;
+      if (data.needsReconcile === false) historyReconcile = false;
+      if (Array.isArray(data.quotas)) quotaHistory.push(...data.quotas);
+      recordBillingEvidence(data.billingEvidence ?? [], { restoring: true });
+      if (typeof data.stopped === 'boolean') {
+        stopped = data.stopped;
+        stopStatus = stopped ? data.stopStatus ?? 'paused-or-cancelled' : undefined;
+      }
+    }
+    if (!main(ctx)) {
+      const dispatched = childDispatches.get(childSessionKey(currentSessionFile, ctx.agent?.id));
+      if (dispatched) childContract = clone(dispatched);
+      if (!childContract || childContract.taskId !== taskId || childContract.project !== context.root || !STAGES.includes(childContract.stage)) {
+        throw new Error('Missing or mismatched child dispatch contract; ask the coordinator for a new assignment.');
+      }
+      if (childContract.cancelled) throw new Error('The coordinator stopped this child assignment.');
+      stage = childContract.stage;
+      policyRevision = childContract.policyRevision;
+      restoredStage = true;
+      for (const id of childContract.authors ?? []) authors.add(id);
+      authorProvenanceUnknown ||= childContract.authorProvenanceUnknown === true;
+    }
+    if (retain && retain.taskId === taskId) {
+      for (const id of retain.authors) authors.add(id);
+      authorProvenanceUnknown ||= retain.authorProvenanceUnknown;
+      quotaHistory.push(...retain.quotas);
+      recordBillingEvidence(retain.billingEvidence, { restoring: true });
+      historyReconcile = true;
+    }
+    if (binding) liveBindings.delete(binding);
+    binding = { ctx, project: context.root, taskId, group: childContract?.ownerGroup ?? ownerGroup,
+      stop: () => { stopped = true; stopStatus = 'stopping'; generation++; } };
+    liveBindings.add(binding);
+    if (!restoredStage && !STAGES.includes(initialStage)) throw new Error(`Invalid AI_SETUP_STAGE: ${initialStage}`);
+  }
+
+  function checkpoint(ctx, config, quotas = []) {
+    pi.appendEntry(ENTRY, {
+      schemaVersion: 1, taskId, stage, authors: [...authors], authorProvenanceUnknown, quotas: clone(quotas), stopped, stopStatus,
+      billingEvidence: clone([...billingEvidence.values()]),
+      needsReconcile: historyReconcile,
+      ...(childContract ? { childContract: clone(childContract) } : {}),
+      ...(childAllowed ? { childAllowed: [...childAllowed] } : {}),
+      policyRevision: config.revision, at: new Date(now()).toISOString(),
+      ...(last?.decision.selected ? { selectedModelId: last.decision.selected.id } : {}),
+    });
+  }
+
+  function recordBillingEvidence(evidence, { restoring = false, maxAge = 300_000 } = {}) {
+    if (!Array.isArray(evidence)) return false;
+    let changed = false;
+    for (const item of evidence) {
+      if (!item || typeof item.poolId !== 'string' || item.source !== 'omp:openai-codex' || typeof item.subscription !== 'boolean') continue;
+      const observed = Date.parse(item.observedAt);
+      if (!Number.isFinite(observed) || observed > now()) continue;
+      // Failed/missing/stale polls never lift a known billing disqualification.
+      // Previously accepted evidence is replayed chronologically on restore.
+      if (!restoring && item.subscription && now() - observed > maxAge) continue;
+      const previous = billingEvidence.get(item.poolId);
+      const previousAt = previous ? Date.parse(previous.observedAt) : -Infinity;
+      if (observed > previousAt || observed === previousAt && item.subscription === false) {
+        if (!previous || previous.subscription !== item.subscription || previousAt !== observed) changed = true;
+        billingEvidence.set(item.poolId, {
+          poolId: item.poolId, observedAt: new Date(observed).toISOString(), source: item.source, subscription: item.subscription,
+        });
+      }
+    }
+    return changed;
+  }
+
+  function captureChildCandidates(ctx, catalog) {
+    if (main(ctx) || childAllowed) return;
+    const scope = scopeFor(ctx);
+    const chains = lookup('retry.fallbackChains')?.get(scope);
+    const role = `subagent:${ctx.agent?.id}`;
+    const primary = scope.getModelRole?.(role);
+    const roleChain = chains?.[role];
+    // Native task/eval installs this role and records it for cold revival.
+    // No role means no proof of a dispatch-specific chain: keep only the live model.
+    const raw = typeof primary === 'string' && Array.isArray(roleChain)
+      ? [primary, ...roleChain] : [selector(ctx.models.current())];
+    const authenticated = new Set(catalog.map(model => model.id));
+    childAllowed = [...new Set(raw.map(value => typeof value === 'string' ? selector(ctx.models.resolve(value)) : undefined)
+      .filter(id => authenticated.has(id)))];
+    if (!childAllowed.length) throw new Error('Child has no authenticated subscription model in its dispatched chain.');
+    if (childContract?.models) childAllowed = childAllowed.filter(id => childContract.models.includes(id));
+    if (!childAllowed.length) throw new Error('Child native model chain does not match its dispatched contract.');
+  }
+
+  async function evaluate(ctx, requestedStage, signal, { persistUsage = false } = {}) {
+    signal?.throwIfAborted();
+    const startGeneration = generation;
+    const [config, context] = await Promise.all([loadConfig(), loadContext(ctx.cwd)]);
+    signal?.throwIfAborted();
+    if (generation !== startGeneration) throw new Error('Flow changed while loading its policy or task.');
+    recover(ctx, context);
+    const token = generation;
+    if (policyRevision !== undefined && policyRevision !== config.revision) throw new Error('Flow policy changed; reconcile and start at a controlled boundary.');
+    policyRevision = config.revision;
+    if (stopped) throw new Error('This flow was explicitly paused or cancelled; reconcile before starting a new session.');
+    if (historyReconcile) throw new Error('Session history changed; inspect /flow-resume and use --reconciled before continuing.');
+    if (!main(ctx) && requestedStage && requestedStage !== childContract.stage) {
+      throw new Error('A child cannot change its assigned phase; ask the coordinator for a new assignment.');
+    }
+    if (!main(ctx)) {
+      const state = lifecycle.readState ? await lifecycle.readState(ctx) : await readState();
+      signal?.throwIfAborted();
+      if (generation !== token || !sameSession(ctx)) throw new Error('Child session changed while checking its coordinator.');
+      const owner = state.projects[context.root];
+      if (!owner || owner.taskId !== taskId || owner.ownerId !== childContract.ownerId || owner.pid !== process.pid
+        || !['running', 'waiting'].includes(owner.status)) {
+        throw new Error('The child assignment no longer has its live coordinator owner; reconcile through the coordinator.');
+      }
+    }
+    const live = new Map(ctx.models.list().map(model => [selector(model), model]));
+    const authCatalog = nativeSubscriptionCatalog(ctx, config.models.filter(model => live.has(model.id)));
+    const catalog = authCatalog.models;
+    captureChildCandidates(ctx, catalog);
+    const scopedModels = main(ctx) ? catalog : catalog.filter(model => childAllowed.includes(model.id));
+    const usage = await readUsage(ctx, { models: config.models, bindings: config.omp?.usageBindings ?? [], signal });
+    signal?.throwIfAborted();
+    if (generation !== token || !sameSession(ctx)) throw new Error('Flow changed while reading quota evidence.');
+    const quotas = usage.quotas ?? [];
+    quotaHistory.push(...clone(quotas));
+    const billingChanged = recordBillingEvidence(usage.billingEvidence, { maxAge: config.routing.maxQuotaAgeMs });
+    const nonSubscriptionPools = new Set([...billingEvidence.values()].filter(item => !item.subscription).map(item => item.poolId));
+    const models = scopedModels.filter(model => !nonSubscriptionPools.has(model.poolId));
+    const effectiveStage = requestedStage ?? stage;
+    const requestOverrides = {
+      ...(effectiveStage === 'review' ? { excludePhysicalModels: [...authors] } : {}),
+      ...(effectiveStage === stage ? { samePhase: true, previousModelId: selector(ctx.models.current()) } : {}),
+    };
+    const request = effectiveStage === 'inherited' && !main(ctx)
+      ? { ...requestOverrides, requiredCapabilities: ['code', 'tools'] }
+      : buildRequest(config, effectiveStage, requestOverrides);
+    const decision = effectiveStage === 'review' && authorProvenanceUnknown
+      ? { status: 'blocked', selected: null, candidates: [], rejected: [], reason: 'Author physical model identity is unknown; independent review cannot be established.' }
+      : selectModel({ models, quotas: quotaHistory, request, policy: config.routing, now: now() });
+    const billingDiagnostics = [...nonSubscriptionPools].map(poolId => ({ poolId, code: 'subscription-billing-disqualified', observedAt: billingEvidence.get(poolId).observedAt }));
+    last = { config, context, decision, diagnostics: [...authCatalog.diagnostics, ...(usage.diagnostics ?? []), ...billingDiagnostics], requestedStage: effectiveStage, live };
+    // A status-only poll may discover a billing disqualification too. Record
+    // that evidence without claiming work, so a restart cannot erase it.
+    if (persistUsage || billingChanged) checkpoint(ctx, config, quotas);
+    return last;
+  }
+
+  async function own(ctx, evaluation, signal) {
+    signal?.throwIfAborted();
+    if (!main(ctx) || !evaluation.context.active) return;
+    const details = { project: evaluation.context.root, taskId, ownerId: sessionId, pid: process.pid, stage, policyRevision: evaluation.config.revision };
+    if (lifecycle.beforeStart) await lifecycle.beforeStart(ctx, details);
+    else await claimProject({
+      project: details.project, taskId, ownerId: sessionId, policyRevision: details.policyRevision,
+    });
+    ownedProject = details.project;
+    signal?.throwIfAborted();
+  }
+
+  async function transition(ctx, status, extra = {}, signal) {
+    signal?.throwIfAborted();
+    if (!main(ctx) || !ownedProject) return;
+    const details = { project: ownedProject, ownerId: sessionId, taskId, pid: process.pid, status, stage, sessionPath: sessionFile, ...extra };
+    if (lifecycle.afterStage) await lifecycle.afterStage(ctx, details);
+    else await transitionProject(details);
+    signal?.throwIfAborted();
+  }
+
+  async function drain(ctx, signal) {
+    signal?.throwIfAborted();
+    const group = childContract?.ownerGroup ?? ownerGroup;
+    const bindings = [...liveBindings].filter(item => item === binding
+      || item.group === group && item.project === ownedProject && item.taskId === taskId);
+    if (!bindings.some(item => item.ctx === ctx)) bindings.push({ ctx });
+    for (const item of bindings) {
+      item.stop?.();
+      if (!drainPending.has(item)) drainPending.set(item, new Set());
+      item.ctx.abort();
+    }
+    const deadline = Date.now() + drainTimeoutMs;
+    do {
+      signal?.throwIfAborted();
+      let complete = true;
+      for (const [item, waiting] of drainPending) {
+        const current = item.ctx;
+        if (typeof current.getAsyncJobSnapshot !== 'function' || typeof current.cancelAsyncJob !== 'function'
+          || typeof current.isIdle !== 'function') throw new Error('OMP cannot confirm native work drained; ownership remains stopping.');
+        const snapshot = current.getAsyncJobSnapshot();
+        const jobs = [...(snapshot?.running ?? []), ...(snapshot?.recent ?? [])];
+        for (const job of jobs) {
+          if (job.status === 'running' || job.endTime == null) waiting.add(job.id);
+          if (job.status === 'running') current.cancelAsyncJob(job.id);
+          // Native cancel marks status immediately, while endTime is set only
+          // after its run settles. A missing/truncated row proves nothing.
+          if (Number.isFinite(job.endTime)) waiting.delete(job.id);
+        }
+        if (waiting.size || !current.isIdle()) complete = false;
+      }
+      if (complete) { drainPending.clear(); return; }
+      if (Date.now() >= deadline) break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    } while (true);
+    throw new Error('Native work has not confirmed completion after cancellation; ownership remains stopping. Retry the stop command after inspecting /jobs.');
+  }
+
+  async function stopFlow(ctx, targetStatus, message, signal) {
+    signal?.throwIfAborted();
+    if (!sameSession(ctx)) throw new Error('The session changed before the stop command; no previous task was modified.');
+    if (!ownedProject) throw new Error('This session does not own an active flow.');
+    const details = { project: ownedProject, taskId, ownerId: sessionId, pid: process.pid,
+      targetStatus, stage, sessionPath: sessionFile, reason: message };
+    stopped = true;
+    stopStatus = 'stopping';
+    generation++;
+    for (const dispatch of dispatches.values()) dispatch.cancelled = true;
+    for (const dispatch of childDispatches.values()) if (dispatch.ownerGroup === ownerGroup) dispatch.cancelled = true;
+    if (lifecycle.beginStop) await lifecycle.beginStop(ctx, details);
+    else await beginStopProject(details);
+    signal?.throwIfAborted();
+    if (last) checkpoint(ctx, last.config);
+    await drain(ctx, signal);
+    signal?.throwIfAborted();
+    if (!sameSession(ctx)) throw new Error('The session changed while draining; ownership remains stopping.');
+    if (lifecycle.endStop) await lifecycle.endStop(ctx, details);
+    else await finishStopProject(details);
+    signal?.throwIfAborted();
+    stopStatus = targetStatus;
+    if (last) checkpoint(ctx, last.config);
+  }
+
+  const retainedEvidence = () => ({ taskId, authors: [...authors], authorProvenanceUnknown,
+    quotas: clone(quotaHistory), billingEvidence: clone([...billingEvidence.values()]) });
+
+  function forgetSession() {
+    restoreSettings();
+    if (binding) liveBindings.delete(binding);
+    binding = undefined;
+    ownedProject = undefined;
+    sessionId = undefined;
+    sessionFile = undefined;
+    last = undefined;
+    preflightInterrupted = false;
+    dispatches.clear();
+    generation++;
+  }
+
+  function publicStatus(ctx, evaluation = last) {
+    const resources = [];
+    for (const poolId of new Set((evaluation?.config.models ?? []).map(model => model.poolId))) {
+      const observations = quotaHistory.filter(quota => quota.poolId === poolId);
+      const latestTime = Math.max(...observations.map(quota => Date.parse(quota.observedAt)));
+      const snapshots = observations.filter(quota => Date.parse(quota.observedAt) === latestTime);
+      const deduplicated = [...new Map(snapshots.map(snapshot => [JSON.stringify(snapshot), snapshot])).values()];
+      resources.push({
+        poolId, modelIds: evaluation.config.models.filter(model => model.poolId === poolId).map(model => model.id),
+        quotaEvidence: !Number.isFinite(latestTime) || latestTime > now() ? 'unknown'
+          : now() - latestTime > evaluation.config.routing.maxQuotaAgeMs ? 'stale' : 'fresh',
+        snapshots: clone(deduplicated),
+      });
+    }
+    return {
+      stage: evaluation?.requestedStage ?? stage, taskId, currentModel: selector(ctx.models.current()),
+      status: stopped ? stopStatus ?? 'paused-or-cancelled' : blockedReason || preflightInterrupted ? 'blocked' : evaluation?.decision.status ?? 'not-routed',
+      selected: evaluation?.decision.selected?.id ?? null,
+      fallback: evaluation?.decision.candidates.map(candidate => ({
+        id: candidate.model.id, quota: candidate.quotaStatus,
+        ...(candidate.remainingFraction !== undefined ? { remainingFraction: candidate.remainingFraction } : {}),
+        ...(candidate.resetAt ? { resetAt: candidate.resetAt } : {}),
+      })) ?? [],
+      reason: blockedReason ?? (preflightInterrupted ? interruptedReason : evaluation?.decision.reason),
+      rejected: evaluation?.decision.rejected ?? [],
+      usageDiagnostics: evaluation?.diagnostics ?? [],
+      resources,
+      authorPhysicalModels: [...authors],
+      authorProvenanceUnknown,
+      ...(childAllowed ? { childAllowed: [...childAllowed] } : {}),
+      ...(evaluation?.decision.retryAt ? { retryAt: evaluation.decision.retryAt } : {}),
+    };
+  }
+
+  async function applyStage(ctx, requestedStage, signal, prepared) {
+    signal?.throwIfAborted();
+    const evaluation = prepared ?? await evaluate(ctx, requestedStage, signal, { persistUsage: true });
+    signal?.throwIfAborted();
+    if (main(ctx) && !evaluation.context.active) {
+      ctx.abort();
+      throw new Error('No active task in BACKLOG.md; agree and activate one before running the flow.');
+    }
+    const token = generation;
+    await own(ctx, evaluation, signal);
+    if (stopped || generation !== token || ctx.sessionManager.getSessionId() !== sessionId) throw new Error('Session changed while preparing routing.');
+    const { config, decision, live } = evaluation;
+    if (decision.status !== 'selected') {
+      // Persist the intended phase, including a waiting review/escalation. A
+      // restart must not silently fall back to the previous cheaper phase.
+      stage = requestedStage ?? stage;
+      installChain(ctx, [], config);
+      blockedReason = undefined;
+      preflightInterrupted = false;
+      checkpoint(ctx, config);
+      await transition(ctx, 'waiting', { reason: decision.reason }, signal);
+      ctx.abort();
+      return publicStatus(ctx, evaluation);
+    }
+    const ids = decision.candidates.map(candidate => candidate.model.id);
+    installChain(ctx, ids, config);
+    signal?.throwIfAborted();
+    const changed = await pi.setModel(live.get(decision.selected.id));
+    signal?.throwIfAborted();
+    if (generation !== token || ctx.sessionManager.getSessionId() !== sessionId) throw new Error('Session changed while selecting its model.');
+    if (changed !== true || selector(ctx.models.current()) !== decision.selected.id) {
+      ctx.abort();
+      throw new Error('OMP did not apply the requested model; routing was not committed.');
+    }
+    stage = requestedStage ?? stage;
+    blockedReason = undefined;
+    preflightInterrupted = false;
+    // Conservative attribution includes every native fallback that could write in this phase.
+    if (AUTHOR_STAGES.has(stage)) for (const candidate of decision.candidates) rememberAuthor(candidate.model);
+    checkpoint(ctx, config);
+    await transition(ctx, 'running', {}, signal);
+    return publicStatus(ctx, evaluation);
+  }
+
+  pi.setLabel?.('ai-setup');
+  pi.registerTool({
+    name: 'flow_stage', label: 'Flow stage', loadMode: 'essential', approval: 'read',
+    description: 'Select the next agreed work phase and a capable subscription model. Call alone before starting that phase. It installs native quality-filtered fallback; waiting/blocked is not permission to use a weaker model. Review excludes every possible author model. Subagents cannot broaden their dispatched model set.',
+    parameters: z.object({ stage: z.enum(STAGES) }),
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      try {
+        const status = await bounded(ctx, scopedSignal => applyStage(ctx, params.stage, scopedSignal), signal);
+        return { content: [{ type: 'text', text: JSON.stringify(status, null, 2) }], details: status, isError: status.status !== 'selected' };
+      } catch (error) {
+        failClosed(ctx, error);
+        return { content: [{ type: 'text', text: reason(error) }], details: { status: 'blocked' }, isError: true };
+      }
+    },
+  });
+
+  pi.registerCommand('flow-stage', {
+    description: `Set the work phase: ${STAGES.join(', ')}`,
+    handler: async (args, ctx) => {
+      try {
+        const requested = args.trim();
+        if (!STAGES.includes(requested)) throw new Error(`Choose a phase: ${STAGES.join(', ')}`);
+        await ctx.waitForIdle?.();
+        notify(ctx, JSON.stringify(await bounded(ctx, signal => applyStage(ctx, requested, signal)), null, 2));
+      } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }
+    },
+  });
+  pi.registerCommand('flow-status', {
+    description: 'Show stage, native model, quota evidence and fallback reasons without claiming work.',
+    handler: async (_args, ctx) => {
+      try { notify(ctx, JSON.stringify(await bounded(ctx, async signal => publicStatus(ctx, await evaluate(ctx, undefined, signal))), null, 2)); }
+      catch (error) {
+        if (stopped) notify(ctx, JSON.stringify(publicStatus(ctx), null, 2));
+        else notify(ctx, reason(error), 'error');
+      }
+    },
+  });
+  pi.registerCommand('flow-catalog', {
+    description: 'Discover authenticated model IDs and safe usage binding IDs without a model request or configured profile.',
+    handler: async (_args, ctx) => {
+      const models = ctx.models.list().map(model => ({
+        id: selector(model), provider: model.provider, modelId: model.id,
+        ...(Number.isSafeInteger(model.contextWindow) ? { contextTokens: model.contextWindow } : {}),
+        ...(typeof model.supportsTools === 'boolean' ? { supportsTools: model.supportsTools } : {}),
+      }));
+      let reports;
+      try { reports = await ctx.modelRegistry?.authStorage?.usage?.reports(); }
+      catch { reports = null; }
+      notify(ctx, JSON.stringify({ models, usageBindings: usageInventory(reports),
+        note: 'Availability is the authenticated OMP catalog, not proof of subscription billing. Confirm subscription routes in the local profile; use physicalModel for cross-provider aliases.',
+        ...(reports == null ? { usageStatus: 'unknown' } : {}),
+      }, null, 2));
+    },
+  });
+
+  for (const [command, status] of [['flow-pause', 'paused'], ['flow-cancel', 'cancelled'], ['flow-finish', 'completed']]) {
+    pi.registerCommand(command, {
+      description: status === 'completed' ? 'Confirm the checked diff and report, release this task, and stop. Does not advance the backlog.'
+        : `${status === 'paused' ? 'Pause' : 'Cancel'} this flow; it will not resume implicitly.`,
+      handler: async (_args, ctx) => {
+        if (!main(ctx)) { notify(ctx, 'Only the coordinator owns project lifecycle commands.', 'error'); return; }
+        // Invalidate any stage switch already awaiting the host before waiting
+        // for the serialized state write. Native abort fences prompt setup too.
+        stopped = true;
+        stopStatus = 'stopping';
+        generation++;
+        ctx.abort();
+        try {
+          await bounded(ctx, async signal => {
+            await stopFlow(ctx, status, `Explicit ${command}`, signal);
+            notify(ctx, status === 'completed' ? 'Flow completed. Move the checked task in BACKLOG.md; select the next task explicitly.'
+              : `Flow ${status}. Inspect /flow-resume before explicitly resuming.`);
+          });
+        } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }
+      },
+    });
+  }
+
+  pi.registerCommand('flow-resume', {
+    description: 'Inspect saved ownership, then resume with --revision N; add --reconciled after inspecting uncertain effects/history.',
+    handler: async (args, ctx) => {
+      try {
+        if (!main(ctx)) throw new Error('Only the coordinator can resume project ownership.');
+        await ctx.waitForIdle?.();
+        await bounded(ctx, async signal => {
+          const [config, context, state] = await Promise.all([
+            loadConfig(), loadContext(ctx.cwd), lifecycle.readState ? lifecycle.readState(ctx) : readState(),
+          ]);
+          signal.throwIfAborted();
+          recover(ctx, context);
+          if (!context.active) throw new Error('No active task in BACKLOG.md.');
+          const saved = state.projects[context.root];
+          if (!saved || saved.taskId !== context.active.id) throw new Error('No saved owner for the current active task.');
+          const trimmed = args.trim();
+          if (!trimmed) {
+            notify(ctx, JSON.stringify({ revision: state.revision, taskId: saved.taskId, status: saved.status,
+              stage: saved.stage, sessionPath: saved.sessionPath,
+              instruction: 'Inspect this saved session and current files. Then run /flow-resume --revision N. Add --reconciled only after resolving uncertain side effects or changed policy/history.',
+            }, null, 2));
+            return;
+          }
+          const match = /^--revision (\d+)( --reconciled)?$/.exec(trimmed);
+          if (!match) throw new Error('Use /flow-resume --revision N [--reconciled].');
+          const expectedRevision = Number(match[1]);
+          const reconciled = Boolean(match[2]);
+          if ((historyReconcile || saved.policyRevision !== config.revision || saved.sessionPath && saved.sessionPath !== ctx.sessionManager.getSessionFile?.()) && !reconciled) {
+            throw new Error('Policy or session history changed; inspect effects and use --reconciled explicitly.');
+          }
+          const details = { project: context.root, taskId, ownerId: sessionId, pid: process.pid, policyRevision: config.revision, expectedRevision, reconciled };
+          if (lifecycle.resume) await lifecycle.resume(ctx, details);
+          else await resumeProject(details);
+          ownedProject = context.root;
+          signal.throwIfAborted();
+          if (saved.sessionPath && saved.sessionPath !== ctx.sessionManager.getSessionFile?.()) {
+            // Reconciled files do not reconstruct the authors of a missing
+            // transcript. Never claim independent review from a blank history.
+            authorProvenanceUnknown = true;
+          }
+          stopped = false;
+          stopStatus = undefined;
+          blockedReason = undefined;
+          historyReconcile = false;
+          policyRevision = config.revision;
+          if (STAGES.includes(saved.stage)) stage = saved.stage;
+          checkpoint(ctx, config);
+          await applyStage(ctx, stage, signal);
+          notify(ctx, 'Flow resumed at its saved phase. Continue the existing session; no tool calls were replayed.');
+        });
+      } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }
+    },
+  });
+
+  pi.on('before_agent_start', async (event, ctx) => {
+    try { return await bounded(ctx, async signal => {
+      if (preflightInterrupted) throw new Error(interruptedReason);
+      if (!main(ctx) && event.reason === 'revive') {
+        const context = await loadContext(ctx.cwd);
+        signal.throwIfAborted();
+        recover(ctx, context, { force: true });
+      }
+      const initial = await evaluate(ctx, undefined, signal, { persistUsage: true });
+      if (main(ctx)) await applyStage(ctx, stage, signal, initial);
+      else {
+        // Re-check quota inside the frozen dispatch set; a child may use a safe
+        // sibling but must not resurrect a newly depleted primary.
+        await applyStage(ctx, stage, signal, initial);
+      }
+      const instructions = [
+        initial.context.context,
+        '# ai-setup flow',
+        'Agree the approach once, then implement and verify it. Research consequential unknowns only. Keep the active approach and progress in BACKLOG.md.',
+        'Use flow_stage alone at each phase boundary. Defer a blocked demanding phase; do not silently lower its quality floor. Use independent review for substantial or risky changes.',
+        'A successful finish means a checked diff and report. Do not start the next backlog item automatically.',
+        main(ctx) ? '' : 'You are a bounded child task. Preserve the assigned scope; ask the coordinator if it requires another model set.',
+      ].filter(Boolean).join('\n\n');
+      return { systemPrompt: [...event.systemPrompt, instructions] };
+    });
+    } catch (error) {
+      failClosed(ctx, error);
+      notify(ctx, reason(error), 'error');
+      return { systemPrompt: [...event.systemPrompt, `ai-setup blocked this run: ${reason(error)}`] };
+    }
+  });
+
+  pi.on('before_subagent_spawn', async (event, ctx) => {
+    try { return await bounded(ctx, async signal => {
+      if (preflightInterrupted) throw new Error(interruptedReason);
+      const evaluation = await evaluate(ctx, stage, signal, { persistUsage: true });
+      if (main(ctx) && !evaluation.context.active) return { block: true, reason: 'No active task in BACKLOG.md.' };
+      if (evaluation.decision.status !== 'selected') return { block: true, reason: evaluation.decision.reason };
+      await own(ctx, evaluation, signal);
+      signal.throwIfAborted();
+      const key = dispatchKey(event);
+      if (!key || !pi.events?.on) return { block: true, reason: 'Native child dispatch identity is unavailable; refusing an unbound assignment.' };
+      const models = evaluation.decision.candidates.map(candidate => candidate.model.id);
+      // Keep exact keys aligned with the same set before OMP creates a child overlay.
+      installChain(ctx, models, evaluation.config);
+      if (AUTHOR_STAGES.has(stage)) for (const candidate of evaluation.decision.candidates) rememberAuthor(candidate.model);
+      dispatches.set(key, {
+        project: evaluation.context.root, taskId, stage, models, policyRevision: evaluation.config.revision,
+        ownerGroup: childContract?.ownerGroup ?? ownerGroup,
+        ownerId: childContract?.ownerId ?? sessionId,
+        authors: [...authors], authorProvenanceUnknown,
+      });
+      checkpoint(ctx, evaluation.config);
+      return { model: models, note: `ai-setup ${stage}: ${evaluation.decision.reason}` };
+    });
+    } catch (error) { failClosed(ctx, error); return { block: true, reason: reason(error) }; }
+  });
+
+  pi.on('tool_call', (event, ctx) => {
+    if (!sameSession(ctx) || stopped || blockedReason || preflightInterrupted || historyReconcile) {
+      return { block: true, reason: blockedReason ?? 'The flow is stopped or its session changed; resume it at a controlled boundary.' };
+    }
+    // Record the serving model even if an agent used a write tool before declaring
+    // an implementation phase. Shell/eval may write too: conservatively count them
+    // outside review; review is instructed to inspect and report, not repair.
+    const directWrite = ['write', 'edit', 'apply_patch'].includes(event.toolName);
+    if (stage === 'review' && directWrite) return { block: true, reason: 'Independent review reports findings; return to an implementation phase before editing.' };
+    if (stage === 'review' || !last || ![...['write', 'edit', 'apply_patch'], 'bash', 'python', 'eval'].includes(event.toolName)) return;
+    const model = last.config.models.find(candidate => candidate.id === selector(ctx.models.current()));
+    if (model && (!physical(model) || !authors.has(physical(model)))) {
+      rememberAuthor(model);
+      checkpoint(ctx, last.config);
+    }
+  });
+
+  const beforeHistoryChange = async (event, ctx) => {
+    generation++;
+    ctx.abort();
+    try { return await bounded(ctx, async signal => {
+        // Branch/tree changes can retain the session ID. Capture the current
+        // branch first; a later event invalidates every phase/evidence cache.
+        if (sessionId === undefined) {
+          const context = await loadContext(ctx.cwd);
+          signal.throwIfAborted();
+          recover(ctx, context);
+        }
+        if (ownedProject && (!stopped || stopStatus === 'stopping')) {
+          await stopFlow(ctx, 'paused', `Native ${event.type ?? 'session transition'}`, signal);
+        }
+    });
+    } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); return { cancel: true }; }
+  };
+  pi.on('session_before_switch', beforeHistoryChange);
+  pi.on('session_before_branch', beforeHistoryChange);
+  pi.on('session_before_tree', beforeHistoryChange);
+  pi.on('session_before_shutdown', beforeHistoryChange);
+
+  pi.on('session_switch', async (_event, ctx) => bounded(ctx, async signal => {
+    forgetSession();
+    const context = await loadContext(ctx.cwd);
+    signal.throwIfAborted();
+    recover(ctx, context, { force: true });
+  }).catch(error => { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }));
+  const historyChanged = async (_event, ctx) => bounded(ctx, async signal => {
+    const retain = retainedEvidence();
+    // /clear has no cancellable before event. Hold ownership until native
+    // children and active work have really settled, just like an explicit stop.
+    if (ownedProject && (!stopped || stopStatus === 'stopping')) {
+      await stopFlow(ctx, 'paused', 'Session context changed', signal);
+    }
+    forgetSession();
+    const context = await loadContext(ctx.cwd);
+    signal.throwIfAborted();
+    recover(ctx, context, { force: true, retain });
+    historyReconcile = true;
+    const config = await loadConfig();
+    signal.throwIfAborted();
+    checkpoint(ctx, config, quotaHistory);
+    notify(ctx, 'Session history changed. Inspect /flow-resume, then resume with --revision N --reconciled.');
+  }).catch(error => { failClosed(ctx, error); notify(ctx, reason(error), 'error'); });
+  pi.on('session_branch', historyChanged);
+  pi.on('session_tree', historyChanged);
+  pi.on('session_clear', historyChanged);
+
+  pi.on('session_shutdown', async (_event, ctx) => {
+    generation++;
+    ctx.abort();
+    try {
+      // Shutdown has a bounded native hook budget. Never call a terminal
+      // lifecycle transition here without a prior successful drain.
+      if (ownedProject && !stopped && sameSession(ctx)) await transition(ctx, 'needs_reconcile', { reason: 'Session closed; inspect its latest effects before resuming.' });
+    } finally {
+      if (binding) liveBindings.delete(binding);
+      unsubscribeChildren?.();
+      restoreSettings();
+      await lifecycle.onShutdown?.(ctx);
+    }
+  });
+
+  return { status: ctx => publicStatus(ctx), applyStage: (ctx, next, signal) => bounded(ctx, scopedSignal => applyStage(ctx, next, scopedSignal), signal) };
+}

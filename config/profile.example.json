@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "models": [],
+  "routing": {
+    "maxQuotaAgeMs": 300000,
+    "allowUnknown": true
+  },
+  "omp": {
+    "trustedExtensions": []
+  }
+}

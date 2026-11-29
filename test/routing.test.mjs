@@ -1,0 +1,281 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { selectModel } from '../src/routing.mjs';
+
+const NOW = Date.parse('2026-11-29T12:00:00Z');
+const at = offset => new Date(NOW + offset).toISOString();
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+function model(id, overrides = {}) {
+  return {
+    id: `example/${id}`, provider: 'example', modelId: id,
+    accountId: 'test-account', poolId: `pool-${id}`,
+    tier: 'standard', capabilities: ['code', 'tools'],
+    billing: 'subscription', enabled: true, physicalModel: id,
+    contextTokens: 128_000, ...overrides,
+  };
+}
+function quota(poolId, windows, overrides = {}) {
+  return { poolId, observedAt: at(-MINUTE), source: 'test-fixture', windows, ...overrides };
+}
+function window(id = '5h', fraction = 0.5, resetOffset = HOUR) {
+  return { id, remainingFraction: fraction, resetAt: at(resetOffset) };
+}
+function route(models, quotas = [], request = {}, policy = {}) {
+  return selectModel({ models, quotas, request, policy, now: NOW });
+}
+
+test('quality, tools, context, explicit enablement and subscription billing gate quota ranking', () => {
+  const models = [
+    model('weak', { tier: 'economy' }),
+    model('no-tools', { capabilities: ['code'] }),
+    model('small-context', { contextTokens: 4096 }),
+    model('payg', { billing: 'api' }),
+    model('disabled', { enabled: false }),
+    model('good'),
+  ];
+  const result = route(models, [], { minTier: 'standard', requiredCapabilities: ['tools'], minContextTokens: 8192 });
+  assert.equal(result.selected.id, 'example/good');
+  assert.equal(result.candidates[0].quotaStatus, 'unknown');
+  assert.equal(result.rejected.length, 5);
+});
+
+test('ranks headroom before earlier reset; maxTier can reserve stronger models', () => {
+  const models = [model('soon'), model('room'), model('strong', { tier: 'strong' })];
+  const quotas = [
+    quota('pool-soon', [window('5h', 0.2, MINUTE)]),
+    quota('pool-room', [window('5h', 0.8, HOUR)]),
+    quota('pool-strong', [window('5h', 1, HOUR)]),
+  ];
+  assert.equal(route(models, quotas).selected.id, 'example/strong');
+  assert.equal(route(models, quotas, { maxTier: 'standard' }).selected.id, 'example/room');
+  quotas[1].windows[0].remainingFraction = 0.2;
+  assert.equal(route(models, quotas, { maxTier: 'standard' }).selected.id, 'example/soon');
+});
+
+test('month exhaustion blocks even if the short window is almost unused', () => {
+  const result = route([model('a')], [quota('pool-a', [window('5h', 0.99), window('month', 0, 24 * HOUR)])]);
+  assert.equal(result.status, 'waiting');
+  assert.equal(result.selected, null);
+  assert.equal(result.retryAt, at(24 * HOUR));
+  assert.match(result.rejected[0].reasons.join(' '), /month: confirmed exhausted/);
+});
+
+test('all exhausted windows must recover; informational detail is not another cap', () => {
+  const models = [model('a')];
+  const quotas = [quota('pool-a', [window('5h', 0, HOUR), window('month', 0, 24 * HOUR)])];
+  assert.equal(route(models, quotas).retryAt, at(24 * HOUR));
+  const detail = { ...window('month-code-detail', 0), blocking: false };
+  const available = route(models, [quota('pool-a', [window('month-total', 0.4), detail])]);
+  assert.equal(available.status, 'selected');
+  assert.equal(available.candidates[0].remainingFraction, 0.4);
+});
+
+test('models sharing a pool share the same hard limits, without invented model capacity', () => {
+  const models = [model('a', { poolId: 'shared' }), model('b', { poolId: 'shared' }), model('other')];
+  const quotas = [quota('shared', [window('week', 0, HOUR)]), quota('pool-other', [window('week', 0.1)])];
+  const result = route(models, quotas);
+  assert.equal(result.selected.id, 'example/other');
+  assert.deepEqual(result.rejected.map(item => item.modelId), ['example/a', 'example/b']);
+});
+
+test('model-scoped hard limits do not block unrelated models in the same account', () => {
+  const models = [model('a', { poolId: 'shared' }), model('b', { poolId: 'shared' })];
+  const quotas = [quota('shared', [window('account', 0.4), { ...window('model-a', 0), modelIds: ['example/a'] }])];
+  assert.equal(route(models, quotas).selected.id, 'example/b');
+});
+
+test('unknown and stale quotas remain visibly unknown, with known models preferred', () => {
+  const models = [model('a-unknown'), model('b-stale'), model('c-known')];
+  const quotas = [
+    quota('pool-b-stale', [window('5h', 1)], { observedAt: at(-10 * MINUTE) }),
+    quota('pool-c-known', [window('5h', 0.01)]),
+  ];
+  const result = route(models, quotas);
+  assert.equal(result.selected.id, 'example/c-known');
+  for (const candidate of result.candidates.slice(1)) {
+    assert.equal(candidate.quotaStatus, 'unknown');
+    assert.equal(candidate.remainingFraction, undefined);
+  }
+  assert.equal(route([models[0]], [], {}, { allowUnknown: false }).status, 'waiting');
+});
+
+test('confirmed exhausted quota stays blocked when stale, then becomes unknown after reset', () => {
+  const models = [model('a')];
+  const stillBlocked = quota('pool-a', [window('month', 0, HOUR)], { observedAt: at(-10 * MINUTE) });
+  assert.equal(route(models, [stillBlocked]).status, 'waiting');
+  const resetPassed = quota('pool-a', [window('month', 0, -MINUTE)], { observedAt: at(-10 * MINUTE) });
+  const result = route(models, [resetPassed]);
+  assert.equal(result.status, 'selected');
+  assert.equal(result.candidates[0].quotaStatus, 'unknown');
+  assert.equal(result.candidates[0].remainingFraction, undefined);
+});
+
+test('an old healthy snapshot cannot reopen an active exhaustion observation', () => {
+  const models = [model('a')];
+  const healthy = quota('pool-a', [window('5h', 1)], { observedAt: at(-3 * MINUTE) });
+  const exhausted = quota('pool-a', [window('5h', 0)], { observedAt: at(-2 * MINUTE) });
+  assert.equal(route(models, [healthy, exhausted]).status, 'waiting');
+  assert.equal(route(models, [exhausted, healthy]).status, 'waiting');
+});
+
+test('a historical reset needs an observation after the reset before claiming capacity', () => {
+  const models = [model('a')];
+  const exhausted = quota('pool-a', [window('month', 0, -MINUTE)], { observedAt: at(-4 * MINUTE) });
+  const preResetHealthy = quota('pool-a', [window('month', 0.8)], { observedAt: at(-5 * MINUTE) });
+  const result = route(models, [exhausted, preResetHealthy]);
+  assert.equal(result.candidates[0].quotaStatus, 'unknown');
+  assert.equal(result.candidates[0].remainingFraction, undefined);
+  const refreshed = quota('pool-a', [window('month', 0.9)], { observedAt: at(-30_000) });
+  assert.equal(route(models, [exhausted, refreshed]).candidates[0].quotaStatus, 'known');
+});
+
+test('only a newer healthy observation of the exhausted window and scope can recover it', () => {
+  const models = [model('a')];
+  const exhausted = quota('pool-a', [{ id: 'month', remainingFraction: 0 }], { observedAt: at(-2 * MINUTE) });
+  const anotherWindow = quota('pool-a', [window('5h', 0.9)]);
+  assert.equal(route(models, [exhausted, anotherWindow]).status, 'waiting');
+  const otherSource = quota('pool-a', [window('month', 0.9)], { source: 'different-source' });
+  assert.equal(route(models, [exhausted, otherSource]).status, 'waiting');
+  const scoped = quota('pool-a', [{ ...window('month', 0.9), modelIds: ['example/a'] }]);
+  assert.equal(route(models, [exhausted, scoped]).status, 'waiting');
+  const recovered = quota('pool-a', [window('month', 0.9)]);
+  assert.equal(route(models, [exhausted, recovered]).status, 'selected');
+});
+
+test('an authoritative refill can recover a window before its previous predicted reset', () => {
+  const models = [model('a')];
+  const exhausted = quota('pool-a', [window('5h', 0, HOUR)], { observedAt: at(-2 * MINUTE) });
+  const refill = quota('pool-a', [window('5h', 0.9, 2 * HOUR)]);
+  const result = route(models, [exhausted, refill]);
+  assert.equal(result.status, 'selected');
+  assert.equal(result.candidates[0].remainingFraction, 0.9);
+  assert.equal(result.candidates[0].resetAt, at(2 * HOUR));
+});
+
+test('a superseded exhaustion does not return when the later positive observation becomes stale', () => {
+  const models = [model('a')];
+  const exhausted = quota('pool-a', [window('5h', 0)], { observedAt: at(-15 * MINUTE) });
+  const refill = quota('pool-a', [window('5h', 0.9)], { observedAt: at(-10 * MINUTE) });
+  const result = route(models, [exhausted, refill]);
+  assert.equal(result.status, 'selected');
+  assert.equal(result.candidates[0].quotaStatus, 'unknown');
+  assert.equal(result.candidates[0].remainingFraction, undefined);
+});
+
+test('a missing previously observed cap does not become an apparently complete healthy balance', () => {
+  const models = [model('a')];
+  const older = quota('pool-a', [window('month', 0.01)], { observedAt: at(-2 * MINUTE) });
+  const partial = quota('pool-a', [window('5h', 0.9)]);
+  const result = route(models, [older, partial]);
+  assert.equal(result.candidates[0].quotaStatus, 'unknown');
+  assert.equal(result.candidates[0].remainingFraction, undefined);
+});
+
+test('new fresh capacity clears undated exhaustion but preserves another dated hard cap', () => {
+  const models = [model('a')];
+  const undated = { id: '5h', remainingFraction: 0 };
+  const previous = quota('pool-a', [undated], { observedAt: at(-2 * MINUTE) });
+  const fresh = quota('pool-a', [window('5h', 0.5)]);
+  assert.equal(route(models, [previous, fresh]).status, 'selected');
+  previous.windows.push(window('month', 0, 24 * HOUR));
+  const result = route(models, [previous, fresh]);
+  assert.equal(result.status, 'waiting');
+  assert.equal(result.retryAt, at(24 * HOUR));
+});
+
+test('quota reset timestamps already past at observation do not authorize retry', () => {
+  const result = route([model('a')], [quota('pool-a', [window('5h', 0, -10 * MINUTE)])]);
+  assert.equal(result.status, 'waiting');
+  assert.equal(result.retryAt, undefined);
+});
+
+test('unknown retry timing in one exhausted window does not invent a wake-up time', () => {
+  const result = route([model('a')], [quota('pool-a', [window('5h', 0), { id: 'month', remainingFraction: 0 }])]);
+  assert.equal(result.status, 'waiting');
+  assert.equal(result.retryAt, undefined);
+});
+
+test('pool exhaustion also applies without a detailed window report', () => {
+  const result = route([model('a')], [quota('pool-a', [], { exhausted: true, retryAt: at(HOUR) })]);
+  assert.equal(result.status, 'waiting');
+  assert.equal(result.retryAt, at(HOUR));
+});
+
+test('same-phase stability prevents churn but cannot retain an exhausted or weak model', () => {
+  const models = [model('a'), model('b')];
+  const quotas = [quota('pool-a', [window('5h', 0.1)]), quota('pool-b', [window('5h', 0.9)])];
+  const request = { samePhase: true, previousModelId: 'example/a' };
+  assert.equal(route(models, quotas, request).selected.id, 'example/a');
+  quotas[0].windows[0].remainingFraction = 0;
+  assert.equal(route(models, quotas, request).selected.id, 'example/b');
+  models[0].tier = 'economy';
+  assert.equal(route(models, [], { ...request, minTier: 'standard' }).selected.id, 'example/b');
+});
+
+test('independent review excludes aliases of the same physical model', () => {
+  const models = [
+    model('original', { physicalModel: 'physical-a' }),
+    model('alias', { physicalModel: 'physical-a' }),
+    model('unidentified', { physicalModel: undefined }),
+    model('reviewer'),
+  ];
+  const result = route(models, [], { excludePhysicalModels: ['physical-a'] });
+  assert.equal(result.selected.id, 'example/reviewer');
+  assert.equal(result.rejected.length, 3);
+});
+
+test('quality/config blockage is distinct from resource waiting', () => {
+  assert.equal(route([model('a', { tier: 'economy' })], [], { minTier: 'strong' }).status, 'blocked');
+  assert.equal(route([], []).status, 'blocked');
+  const models = [model('a'), model('b')];
+  const quotas = [quota('pool-a', [window('5h', 0, HOUR)]), quota('pool-b', [window('5h', 0, 2 * HOUR)])];
+  const result = route(models, quotas);
+  assert.equal(result.status, 'waiting');
+  assert.equal(result.retryAt, at(HOUR));
+});
+
+test('malformed snapshots cannot silently become healthy or a full quota', () => {
+  const snapshots = [
+    quota('pool-a', [{ id: '5h', remainingFraction: 2 }]),
+    quota('pool-a', [{ id: '5h', remainingFraction: 0.5, resetAt: 'tomorrow' }]),
+    quota('pool-a', [{ id: '5h', used: '2', limit: 10 }]),
+    quota('pool-a', [window()], { observedAt: at(MINUTE) }),
+    quota('pool-a', [window()], { source: '' }),
+  ];
+  for (const snapshot of snapshots) {
+    const result = route([model('a')], [snapshot]);
+    assert.equal(result.candidates[0].quotaStatus, 'unknown');
+    assert.equal(result.candidates[0].remainingFraction, undefined);
+    assert.equal(route([model('a')], [snapshot], {}, { allowUnknown: false }).status, 'waiting');
+  }
+});
+
+test('overrun or contradictory counters preserve an observed hard exhaustion', () => {
+  const windows = [
+    { id: 'month', used: 11, limit: 10, resetAt: at(HOUR) },
+    { id: 'month', used: 10, limit: 10, remainingFraction: 0.9, resetAt: at(HOUR) },
+    { id: 'month', used: 0, limit: 0, resetAt: at(HOUR) },
+  ];
+  for (const hardWindow of windows) assert.equal(route([model('a')], [quota('pool-a', [hardWindow])]).status, 'waiting');
+});
+
+test('catalog ambiguity and malformed requests fail closed', () => {
+  assert.equal(route([model('a'), model('a')]).status, 'blocked');
+  assert.equal(route([model('a')], [], { minTier: 'super' }).status, 'blocked');
+  assert.equal(route([model('a')], [], { minTier: 'strong', maxTier: 'economy' }).status, 'blocked');
+  assert.equal(route([model('a')], [], {}, { maxQuotaAgeMs: -1 }).status, 'blocked');
+  assert.equal(route([null, 'bad', model('a', { poolId: '' })]).status, 'blocked');
+});
+
+test('routing does not mutate inputs and results are JSON serializable', () => {
+  const models = [model('a'), model('b')];
+  const quotas = [quota('pool-a', [window('month', 0.2), window('5h', 0.2, 2 * HOUR)])];
+  const request = { previousModelId: 'example/b', samePhase: true };
+  const before = structuredClone({ models, quotas, request });
+  const result = route(models, quotas, request);
+  assert.deepEqual({ models, quotas, request }, before);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
+  const known = result.candidates.find(candidate => candidate.model.id === 'example/a');
+  assert.equal(known.resetAt, at(2 * HOUR));
+});

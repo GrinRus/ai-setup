@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "inspectedAt": "2026-11-29",
+  "omp": {
+    "repository": "https://github.com/can1357/oh-my-pi",
+    "commit": "f2e65d97be25c02762febca9e2cbbe760b2f5a24",
+    "packageVersion": "19.3.0",
+    "liveVerified": false,
+    "sensitiveImports": [
+      "@oh-my-pi/pi-coding-agent/config/registry",
+      "@oh-my-pi/pi-coding-agent/config/settings"
+    ]
+  },
+  "template": {
+    "repository": "https://github.com/GrinRus/controlled-vibe-coding-template",
+    "commit": "a22100e22bba53793253ed244dcf18ca6498bf01",
+    "version": "0.2.0"
+  },
+  "observer": {
+    "repository": "https://github.com/RofieSagara/herdr-omp-observer",
+    "liveVerifiedWithThisSetup": false
+  }
+}

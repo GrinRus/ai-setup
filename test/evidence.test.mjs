@@ -1,0 +1,263 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { fingerprintProject, runCheck, verifyEvidence } from '../src/evidence.mjs';
+
+const exec = promisify(execFile);
+const backlog = (criterion = 'Returns the expected result.', progress = 'Implementation ready.') => `# Backlog\n\n## Сейчас\n\n### DEV-01 — Feature\n\nГотово, когда: ${criterion}\n\nПодход: small change.\n\nПрогресс:\n- ${progress}\n\n## Далее\n\n## Идеи\n\n## Готово\n`;
+
+async function repository(t) {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ai-setup-evidence-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await exec('git', ['init', '-q', root]);
+  await writeFile(path.join(root, 'code.mjs'), 'export const value = 1;\n');
+  await writeFile(path.join(root, 'BACKLOG.md'), backlog());
+  return root;
+}
+
+const check = (root, code = 'process.exit(0)', options = {}) => runCheck({ root, taskId: 'DEV-01', command: process.execPath, args: ['-e', code], ...options });
+
+test('fingerprint supports an unborn repository and includes untracked bytes', async t => {
+  const root = await repository(t);
+  const before = await fingerprintProject(root);
+  assert.equal(before.head, null);
+  assert.equal(before.files, 1);
+  await writeFile(path.join(root, 'code.mjs'), 'export const value = 2;\n');
+  assert.notEqual((await fingerprintProject(root)).digest, before.digest);
+});
+
+test('working bytes, file execution mode and tracked deletion affect evidence', async t => {
+  const root = await repository(t);
+  await exec('git', ['-C', root, 'add', 'code.mjs']);
+  const initial = await fingerprintProject(root);
+  await chmod(path.join(root, 'code.mjs'), 0o755);
+  assert.notEqual((await fingerprintProject(root)).digest, initial.digest);
+  await chmod(path.join(root, 'code.mjs'), 0o644);
+  assert.equal((await fingerprintProject(root)).digest, initial.digest);
+  await rm(path.join(root, 'code.mjs'));
+  assert.notEqual((await fingerprintProject(root)).digest, initial.digest);
+});
+
+test('staging identical working bytes does not invalidate a runtime check', async t => {
+  const root = await repository(t);
+  const result = await check(root);
+  await exec('git', ['-C', root, 'add', 'code.mjs']);
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+});
+
+test('passed evidence reloads from disk and becomes stale after an untracked file appears', async t => {
+  const root = await repository(t);
+  const result = await check(root);
+  assert.equal(result.status, 'passed');
+  assert.equal(result.runHealth, 'healthy');
+  const saved = JSON.parse(await readFile(result.reportPath, 'utf8'));
+  assert.equal((await verifyEvidence({ root, evidence: saved, taskId: 'DEV-01' })).valid, true);
+  await writeFile(path.join(root, 'new.mjs'), 'export const added = true;\n');
+  const verified = await verifyEvidence({ root, evidence: saved, taskId: 'DEV-01' });
+  assert.equal(verified.valid, false);
+  assert.match(verified.reason, /changed after/u);
+});
+
+test('progress may change after a check, but acceptance criteria may not', async t => {
+  const root = await repository(t);
+  const result = await check(root);
+  await writeFile(path.join(root, 'BACKLOG.md'), backlog(undefined, 'Checks passed.'));
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+  await writeFile(path.join(root, 'BACKLOG.md'), backlog('Handles another edge case.', 'Checks passed.'));
+  const verified = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+  assert.equal(verified.valid, false);
+  assert.match(verified.reason, /contract changed/u);
+});
+
+test('a progress label inside a Markdown example cannot hide later acceptance criteria', async t => {
+  const root = await repository(t);
+  const body = criterion => backlog(criterion).replace('Готово, когда:', 'Example:\n\n```md\nПрогресс:\n```\n\nГотово, когда:');
+  await writeFile(path.join(root, 'BACKLOG.md'), body('Original criterion.'));
+  const result = await check(root);
+  await writeFile(path.join(root, 'BACKLOG.md'), body('Changed criterion.'));
+  const verified = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+  assert.equal(verified.valid, false);
+  assert.match(verified.reason, /contract changed/u);
+});
+
+test('a command that changes code cannot produce passed evidence', async t => {
+  const root = await repository(t);
+  const result = await check(root, "require('node:fs').writeFileSync('code.mjs', 'changed');");
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.runHealth, 'healthy');
+  assert.equal(result.status, 'stale');
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, false);
+});
+
+test('failed checks, missing executables and timeouts have different runner health', async t => {
+  const root = await repository(t);
+  const failed = await check(root, 'process.exit(7)');
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.runHealth, 'healthy');
+  assert.equal(failed.exitCode, 7);
+  const missing = await check(root, '', { command: 'ai-setup-missing-executable-c8486957', args: [] });
+  assert.equal(missing.status, 'not_evaluated');
+  assert.equal(missing.runHealth, 'spawn_error');
+  const timedOut = await check(root, 'setInterval(() => {}, 1000)', { timeoutMs: 150 });
+  assert.equal(timedOut.status, 'not_evaluated');
+  assert.equal(timedOut.runHealth, 'timeout');
+});
+
+test('saved evidence does not contain raw outputs or secret-bearing arguments', async t => {
+  const root = await repository(t);
+  const marker = 'sensitive-check-output-9981';
+  const result = await check(root, `process.stdout.write('${marker}'); process.stderr.write('private');`);
+  assert.equal(result.diagnostics.stdout, marker);
+  const persisted = await readFile(result.reportPath, 'utf8');
+  assert.ok(!persisted.includes(marker));
+  assert.ok(!persisted.includes('private'));
+  assert.ok(!persisted.includes('stdout'));
+  assert.deepEqual(JSON.parse(persisted).args, ['<redacted>', '<redacted>']);
+});
+
+test('checks cannot be attached to another active task or verify another task result', async t => {
+  const root = await repository(t);
+  await assert.rejects(check(root, '', { taskId: 'DEV-02' }), { code: 'TASK_MISMATCH' });
+  const result = await check(root);
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-02' })).valid, false);
+});
+
+test('runtime evidence and ignored build outputs do not invalidate checks', async t => {
+  const root = await repository(t);
+  await writeFile(path.join(root, '.gitignore'), 'build/\n');
+  const result = await check(root);
+  await mkdir(path.join(root, 'build'));
+  await writeFile(path.join(root, 'build', 'output'), 'generated');
+  await writeFile(path.join(root, '.agent-flow', 'arbitrary.json'), '{}');
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+});
+
+test('fingerprints reject symlinks outside the repository', async t => {
+  const root = await repository(t);
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'ai-setup-external-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, 'external.mjs'), 'outside');
+  await symlink(path.join(outside, 'external.mjs'), path.join(root, 'linked.mjs'));
+  await assert.rejects(fingerprintProject(root), { code: 'UNSAFE_PROJECT_PATH' });
+});
+
+test('an evidence-directory symlink cannot create directories outside the project', async t => {
+  const root = await repository(t);
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'ai-setup-output-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await symlink(outside, path.join(root, '.agent-flow'));
+  await assert.rejects(check(root), { code: 'UNSAFE_PROJECT_PATH' });
+  await assert.rejects(access(path.join(outside, 'checks')), { code: 'ENOENT' });
+});
+
+test('runtime reports stay Git-excluded without changing existing ignore files', async t => {
+  const root = await repository(t);
+  const excludePath = path.join(root, '.git', 'info', 'exclude');
+  const existing = '# Project-local rules\ncustom-private/\n!/.agent-flow/';
+  await writeFile(excludePath, existing);
+  await check(root);
+  await check(root);
+  await mkdir(path.join(root, '.ai-setup-local'));
+  await writeFile(path.join(root, '.ai-setup-local', 'session.json'), '{}');
+  const visible = (await exec('git', ['-C', root, 'ls-files', '--others', '--exclude-standard', '-z'])).stdout;
+  assert.ok(!visible.includes('.agent-flow/'));
+  assert.ok(!visible.includes('.ai-setup-local/'));
+  assert.ok(visible.includes('code.mjs'));
+  const updated = await readFile(excludePath, 'utf8');
+  assert.ok(updated.startsWith(`${existing}\n`));
+  assert.equal(updated.match(/# ai-setup local runtime/gu).length, 1);
+  await assert.rejects(access(path.join(root, '.gitignore')), { code: 'ENOENT' });
+});
+
+test('custom report directories are not added to local Git excludes', async t => {
+  const root = await repository(t);
+  const result = await check(root, 'process.exit(0)', { outputDir: 'custom-reports' });
+  const visible = (await exec('git', ['-C', root, 'ls-files', '--others', '--exclude-standard', '-z'])).stdout;
+  assert.ok(visible.includes(`custom-reports/${path.basename(result.reportPath)}`));
+  assert.ok(!(await readFile(path.join(root, '.git', 'info', 'exclude'), 'utf8')).includes('custom-reports'));
+});
+
+test('a custom report directory never hides existing or newly added source inputs', async t => {
+  const root = await repository(t);
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src', 'code.mjs'), 'original');
+  const changed = await check(root, "require('node:fs').writeFileSync('src/code.mjs', 'changed')", { outputDir: 'src' });
+  assert.equal(changed.status, 'stale');
+  const passed = await check(root, 'process.exit(0)', { outputDir: 'src' });
+  assert.equal((await verifyEvidence({ root, evidence: passed, taskId: 'DEV-01' })).valid, true);
+  await writeFile(path.join(root, 'src', 'new.mjs'), 'new input');
+  assert.equal((await verifyEvidence({ root, evidence: passed, taskId: 'DEV-01' })).valid, false);
+  await assert.rejects(check(root, 'process.exit(0)', { outputDir: '.git/refs/heads' }), /Git metadata/u);
+});
+
+test('a reserved runtime-directory alias excludes only its own canonical report files', async t => {
+  const root = await repository(t);
+  await mkdir(path.join(root, 'reports'));
+  await symlink('reports', path.join(root, '.agent-flow'));
+  const result = await check(root, 'process.exit(0)');
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+});
+
+test('external cancellation stops the detached check group even when its command ignores SIGTERM', { skip: process.platform === 'win32' }, async t => {
+  const root = await repository(t);
+  const signals = await mkdtemp(path.join(os.tmpdir(), 'ai-check-cancel-'));
+  t.after(() => rm(signals, { recursive: true, force: true }));
+  const started = path.join(signals, 'started');
+  const survived = path.join(signals, 'survived');
+  const resultPath = path.join(signals, 'result.json');
+  const childCode = `const fs = require('node:fs'); process.on('SIGTERM', () => {}); fs.writeFileSync(${JSON.stringify(started)}, 'ready'); setTimeout(() => fs.writeFileSync(${JSON.stringify(survived)}, 'still running'), 900);`;
+  const script = `import { runCheck } from ${JSON.stringify(new URL('../src/evidence.mjs', import.meta.url).href)}; import { writeFile } from 'node:fs/promises'; const result = await runCheck({root:${JSON.stringify(root)},taskId:'DEV-01',command:process.execPath,args:['-e',${JSON.stringify(childCode)}],timeoutMs:5000}); await writeFile(${JSON.stringify(resultPath)}, JSON.stringify(result));`;
+  const parent = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: 'ignore' });
+  t.after(() => { try { parent.kill('SIGKILL'); } catch { /* Already exited. */ } });
+  const exited = new Promise((resolve, reject) => {
+    parent.once('error', reject);
+    parent.once('exit', (code, signal) => resolve({ code, signal }));
+  });
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try { await access(started); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+  }
+  await access(started);
+  const stopStarted = Date.now();
+  parent.kill('SIGTERM');
+  const exit = await exited;
+  assert.equal(exit.code, 0);
+  assert.ok(Date.now() - stopStarted < 2000, 'teardown is bounded');
+  const result = JSON.parse(await readFile(resultPath, 'utf8'));
+  assert.equal(result.status, 'not_evaluated');
+  assert.equal(result.runHealth, 'signal');
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  await assert.rejects(access(survived), { code: 'ENOENT' });
+});
+
+test('a symlink Git exclude file cannot redirect writes to another file', async t => {
+  const root = await repository(t);
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'ai-setup-exclude-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const external = path.join(outside, 'must-stay-unchanged');
+  await writeFile(external, 'original');
+  const exclude = path.join(root, '.git', 'info', 'exclude');
+  await rm(exclude);
+  await symlink(external, exclude);
+  await assert.rejects(check(root), { code: 'UNSAFE_GIT_METADATA' });
+  assert.equal(await readFile(external, 'utf8'), 'original');
+  await assert.rejects(access(path.join(root, '.agent-flow')), { code: 'ENOENT' });
+});
+
+test('linked worktrees use the Git-selected common exclude file outside the worktree', async t => {
+  const root = await repository(t);
+  await exec('git', ['-C', root, 'add', 'code.mjs', 'BACKLOG.md']);
+  await exec('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture']);
+  const base = await mkdtemp(path.join(os.tmpdir(), 'ai-setup-worktree-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const worktree = path.join(base, 'linked');
+  await exec('git', ['-C', root, 'worktree', 'add', '--detach', worktree, 'HEAD']);
+  const result = await check(worktree);
+  assert.equal(result.status, 'passed');
+  assert.match(await readFile(path.join(root, '.git', 'info', 'exclude'), 'utf8'), /\/\.agent-flow\//u);
+  const visible = (await exec('git', ['-C', worktree, 'ls-files', '--others', '--exclude-standard', '-z'])).stdout;
+  assert.ok(!visible.includes('.agent-flow/'));
+});

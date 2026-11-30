@@ -52,7 +52,9 @@ export function validateConfig(input) {
     }
     pools.set(model.poolId, identity);
   }
-  config.stages = { ...structuredClone(DEFAULT_STAGES), ...config.stages };
+  // Keep explicit policy separate from defaults. Task-aware planning can then
+  // distinguish a user's quality floor from the legacy stage recommendation.
+  config.stages = config.stages ?? {};
   for (const [name, stage] of Object.entries(config.stages)) {
     if (!Object.hasOwn(DEFAULT_STAGES, name)) throw new Error(`Unsupported stage: ${name}`);
     if (!/^[a-z][a-z0-9_-]*$/.test(name) || !isObject(stage)) throw new Error(`Invalid stage: ${name}`);
@@ -94,8 +96,8 @@ export async function loadConfig(filePath = process.env.AI_SETUP_CONFIG) {
 }
 
 export function buildRequest(config, stage, overrides = {}) {
-  const definition = config.stages?.[stage];
-  if (!definition) throw new Error(`Unknown stage: ${stage}`);
+  if (!Object.hasOwn(DEFAULT_STAGES, stage)) throw new Error(`Unknown stage: ${stage}`);
+  const definition = config.stages?.[stage] ?? DEFAULT_STAGES[stage];
   if (!isObject(overrides)) throw new Error('Stage overrides must be an object');
   const request = { ...structuredClone(definition), ...overrides, stage };
   if (!tiers.includes(request.minTier) || (request.maxTier !== undefined && !tiers.includes(request.maxTier))) throw new Error('Invalid requested tier');

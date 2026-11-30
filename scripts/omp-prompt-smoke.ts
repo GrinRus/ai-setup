@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,14 +25,50 @@ const { Settings, findScopedSettings } = await import('@oh-my-pi/pi-coding-agent
 const { lookup } = await import('@oh-my-pi/pi-coding-agent/config/registry');
 const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-registry');
 const { createSkillDescriptionCompressor } = await import('@oh-my-pi/pi-coding-agent/extensibility/skill-descriptions');
+const { parseArgs } = await import('@oh-my-pi/pi-coding-agent/cli/args');
+const { extractProfileFlags } = await import('@oh-my-pi/pi-coding-agent/cli/profile-bootstrap');
+const { PROFILE_BOOTSTRAP_BOUNDARY_ARG } = await import('@oh-my-pi/pi-coding-agent/cli/flag-tables');
 const root = process.env.AI_SETUP_REPO_ROOT!;
-const { registerFlowExtension } = await import(pathToFileURL(join(root, 'src', 'omp-adapter.mjs')).href);
+const { registerFlowExtension, NATIVE_HINT_QUARANTINE } = await import(pathToFileURL(join(root, 'src', 'omp-adapter.mjs')).href);
 const { validateConfig } = await import(pathToFileURL(join(root, 'src', 'config.mjs')).href);
 registerMockApi();
-const cwd = await mkdtemp(join(tmpdir(), 'omp-policy-smoke-'));
+assert.equal(PROFILE_BOOTSTRAP_BOUNDARY_ARG, '--omp-profile-boundary');
+const guardedConfig = '/fixture/helper-guard.json';
+const guardArgs = [PROFILE_BOOTSTRAP_BOUNDARY_ARG, '--config', guardedConfig, '--smol', 'default'];
+// Native string flags consume a flag-looking successor. Without the pinned
+// parser boundary, a dangling --system-prompt swallows our --config entirely.
+assert.equal(parseArgs(['--system-prompt', ...guardArgs.slice(1)]).config, undefined);
+for (const option of ['--system-prompt', '--model', '--provider', '--config']) {
+  const bootstrap = extractProfileFlags([option, ...guardArgs, '--', '--preset literal message']);
+  const parsed = parseArgs(bootstrap.argv);
+  assert.deepEqual(parsed.config, [guardedConfig], `${option} must not consume the policy overlay.`);
+  assert.equal(parsed.smol, 'default');
+  assert.deepEqual(parsed.messages, ['--preset literal message']);
+  // This pinned parser silently omits a missing string value. The boundary
+  // preserves that native behavior; it is not a separate argv validator.
+  assert.deepEqual(parsed.invalidFlagValues, []);
+}
+const normalBootstrap = extractProfileFlags(['--profile', 'fixture-profile', '--config', '/fixture/user.yml',
+  '--model', 'mock/foreground', '--provider', 'mock', '--system-prompt', 'Fixture instructions.', ...guardArgs,
+  '--', '--smol literal message']);
+const normalArgs = parseArgs(normalBootstrap.argv);
+assert.equal(normalBootstrap.profile, 'fixture-profile');
+assert.deepEqual(normalArgs.config, ['/fixture/user.yml', guardedConfig]);
+assert.equal(normalArgs.model, 'mock/foreground');
+assert.equal(normalArgs.provider, 'mock');
+assert.equal(normalArgs.systemPrompt, 'Fixture instructions.');
+assert.equal(normalArgs.smol, 'default');
+assert.deepEqual(normalArgs.messages, ['--smol literal message']);
+assert.throws(() => extractProfileFlags(['--profile', ...guardArgs]), /requires a profile name/);
+const cwd = await realpath(await mkdtemp(join(tmpdir(), 'omp-policy-smoke-')));
+const skill = {
+  name: 'fixture-skill', description: 'Use this fixture skill to inspect a deterministic local catalogue, describe its entries, and retain every explicit exclusion in the complete source instructions.',
+  filePath: join(cwd, 'FIXTURE_SKILL.md'), baseDir: cwd, source: 'fixture',
+};
+await writeFile(skill.filePath, '# Fixture skill\n\nRead the fixture catalogue. Preserve every recorded exclusion.\n');
 
 try {
-  for (const scenario of ['control', 'config-error', 'no-active', 'hanging-config', 'connect-only']) {
+  for (const scenario of ['control', 'config-error', 'no-active', 'hanging-config', 'connect-only', 'launcher-overlay']) {
     const judgeAttemptsBefore = nativeJudgeAttempts;
     const authStorage = await AuthStorage.create(':memory:');
     authStorage.keys.setRuntime('mock', 'mock-not-a-credential');
@@ -49,6 +85,13 @@ try {
       streamSimple: (selected, context, options) => hintModel.stream(selected, context, options),
     });
     settings.setModelRole('smol', `mock/${hintModel.id}`);
+    settings.setModelRole('tiny', `mock/${hintModel.id}`);
+    if (scenario === 'launcher-overlay') {
+      // The supported launcher supplies these before createAgentSession;
+      // standalone SDK construction without them can precede session_start.
+      settings.overrideModelRoles(NATIVE_HINT_QUARANTINE.modelRoles);
+      lookup('retry.fallbackChains')!.override(settings, NATIVE_HINT_QUARANTINE.retry.fallbackChains);
+    }
     // A real native judge protocol is necessary: a plain chat mock does not
     // activate auto-parallel/prewalk and would miss the before-hook requests.
     registry.registerProvider('typesafe', {
@@ -97,22 +140,34 @@ try {
       enableMCP: false, mcpTools: [mcpFixture], skipPythonPreflight: true, noContextFiles: true,
       // Native CLI --no-skills + --tools read is the diagnostic launch surface.
       // No eval tool means no namespace hints can be queued before initialization.
-      toolNames: scenario === 'connect-only' ? ['read'] : scenario === 'control' ? ['task', 'eval'] : ['task'],
-      skills: [], rules: [], contextFiles: [],
+      toolNames: scenario === 'connect-only' ? ['read'] : ['task', 'eval'],
+      skills: scenario === 'connect-only' ? [] : [skill], rules: [], contextFiles: [],
       promptTemplates: [], slashCommands: [], spawns: '', cacheWarming: 'off',
-      deferHintCompression: scenario !== 'connect-only', autoTitle: false, onFirstChatDispatch: () => { dispatches++; },
+      deferHintCompression: !['connect-only', 'launcher-overlay'].includes(scenario), autoTitle: false, onFirstChatDispatch: () => { dispatches++; },
     });
+    const compressor = createSkillDescriptionCompressor(registry, settings, { getCostGate: () => session.costGate });
     try {
       assert.ok(session.getAllToolNames().includes(mcpFixture.name), 'The native MCP fixture must be registered.');
+      if (scenario !== 'connect-only') {
+        assert.equal(session.skills[0].description, skill.description, 'Complete skill instructions and descriptions stay available.');
+        assert.ok(session.renderedSkills[0].description.length < skill.description.length, 'Native bounded previews remain usable.');
+        assert.match((await session.buildUserSkillPrompt(skill, { args: 'Inspect the fixture.' })).message, /Preserve every recorded exclusion/);
+        assert.ok(session.getAdvertisedEvalPreludes().some(prelude => prelude.name === 'fixture'),
+          'Working sessions retain the real MCP namespace hint.');
+      }
       if (scenario === 'control') {
         assert.ok(session.getAdvertisedEvalPreludes().some(prelude => prelude.name === 'fixture'),
           'The control must expose the actual native MCP namespace hint.');
         // A positive native compressor control proves that the registered
         // auxiliary model is callable; this smoke does not mute its transport.
-        const compressor = createSkillDescriptionCompressor(registry, settings, { getCostGate: () => session.costGate });
         const attempt = () => compressor.compress('fixture', 'A long routing description.', 'Compress the fixture description.');
         assert.equal(await attempt(), 'A compact routing hint.');
         assert.equal(hintModel.calls.length, 1);
+        settings.setModelRole('smol', 'mock/missing-helper');
+        lookup('retry.fallbackChains')!.override(settings, { smol: [] });
+        assert.equal(await attempt(), 'A compact routing hint.', 'A missing smol still reaches the configured tiny fallback.');
+        assert.equal(hintModel.calls.length, 2);
+        settings.setModelRole('smol', `mock/${hintModel.id}`);
       }
       if (scenario === 'connect-only') {
         assert.equal(session.skills.length, 0);
@@ -125,6 +180,20 @@ try {
         reportSendError: (_action, error) => { throw error; },
         reportRuntimeError: error => { runtimeErrors.push(error); },
       });
+      if (scenario !== 'control') {
+        // The CLI starts deferred skill/MCP hint work after session_start,
+        // before the first prompt's before_agent_start policy hook. Keep the
+        // native compressor callable so this catches an unsafe smol escape.
+        session.startHintCompression();
+        await assert.rejects(compressor.compress('fixture', 'A long routing description.', 'Compress the fixture description.'),
+          /No smol or tiny model available/);
+        assert.equal(hintModel.calls.length, 0, 'Unadmitted startup hints must never reach the configured native helper.');
+        // These writes and the next resolution share one synchronous stack.
+        // A microtask listener would leave a race for a native helper request.
+        settings.overrideModelRoles({ smol: `mock/${hintModel.id}`, tiny: `mock/${hintModel.id}` });
+        lookup('retry.fallbackChains')!.override(settings, { smol: [`mock/${hintModel.id}`] });
+        assert.equal(compressor.modelKey(), undefined, 'Runtime edits cannot reopen guarded hint inference.');
+      }
       assert.equal(lookup('task.autoParallel')!.get(settings), scenario === 'control' ? 'on' : 'off');
       assert.equal(lookup('prewalk.auto')!.get(settings), scenario === 'control' ? 'on' : 'off');
       if (scenario === 'connect-only') {
@@ -145,7 +214,7 @@ try {
       }
       assert.equal(dispatches, scenario === 'control' ? 1 : 0);
       assert.equal(model.calls.length, scenario === 'control' ? 1 : 0);
-      assert.equal(hintModel.calls.length, scenario === 'control' ? 1 : 0);
+      assert.equal(hintModel.calls.length, scenario === 'control' ? 2 : 0);
       if (scenario === 'connect-only') assert.equal(hookCalls, 0);
       else if (scenario !== 'control') assert.ok(hookCalls > 0);
       const judgeAttempts = nativeJudgeAttempts - judgeAttemptsBefore;
@@ -155,6 +224,11 @@ try {
         nativeJudgeAttempts: judgeAttempts, nativeHintCalls: hintModel.calls.length, unexpectedNetworkAttempts }));
     } finally {
       await session.dispose();
+      if (scenario !== 'control') {
+        assert.equal(compressor.modelKey(), undefined, 'Shutdown must leave queued native hint work quarantined.');
+        await assert.rejects(compressor.compress('fixture', 'Queued description.', 'Compress after shutdown.'), /No smol or tiny model available/);
+        assert.equal(hintModel.calls.length, 0);
+      }
       authStorage.close();
     }
     // Native dispose can catch a shutdown hook error after reporting it.

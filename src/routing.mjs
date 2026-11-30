@@ -37,6 +37,7 @@ function requestError(request, policy, now) {
     return 'minContextTokens must be a positive integer.';
   }
   if (request.samePhase !== undefined && typeof request.samePhase !== 'boolean') return 'samePhase must be boolean.';
+  if (request.preferEconomy !== undefined && typeof request.preferEconomy !== 'boolean') return 'preferEconomy must be boolean.';
   if (request.previousModelId !== undefined && !string(request.previousModelId)) return 'previousModelId must be a nonempty string.';
   if (policy.allowUnknown !== undefined && typeof policy.allowUnknown !== 'boolean') return 'allowUnknown must be boolean.';
   if (policy.maxQuotaAgeMs !== undefined && (!Number.isFinite(policy.maxQuotaAgeMs) || policy.maxQuotaAgeMs < 0)) {
@@ -286,7 +287,8 @@ function quotaForModel(model, quotas, now, maxAge) {
 /**
  * A deterministic heuristic, not an estimate of how many tasks a quota can buy:
  * eligible quality -> known quota -> greatest bottleneck headroom -> earlier
- * bottleneck reset -> catalog ID. Same-phase stickiness prevents model churn.
+ * bottleneck reset -> optional economy tie-break -> catalog ID. Same-phase
+ * stickiness prevents model churn. Economy never outranks quota evidence.
  * Returns eligible fallback candidates in that order; shared pools are never
  * added together. Exhausted models are rejected even when observations are old.
  */
@@ -338,6 +340,10 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
     const resetA = a.resetAt === undefined ? Infinity : instant(a.resetAt);
     const resetB = b.resetAt === undefined ? Infinity : instant(b.resetAt);
     if (resetA !== resetB) return resetA < resetB ? -1 : 1;
+    if (request.preferEconomy) {
+      const tier = TIERS[a.model.tier] - TIERS[b.model.tier];
+      if (tier) return tier;
+    }
     return a.model.id < b.model.id ? -1 : a.model.id > b.model.id ? 1 : 0;
   });
   let sticky = false;
@@ -352,7 +358,9 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
   }
   if (candidates.length) return {
     status: 'selected', selected: candidates[0].model, candidates, rejected,
-    reason: sticky ? 'Retained the eligible model within the same phase.' : 'Selected by quota headroom and reset time among capable subscription models.',
+    reason: sticky ? 'Retained the eligible model within the same phase.' : request.preferEconomy
+      ? 'Selected by quota evidence, headroom and reset time among capable subscription models; economy tier breaks ties.'
+      : 'Selected by quota headroom and reset time among capable subscription models.',
   };
   const retries = waiting.flatMap(quota => quota.retry === undefined ? [] : [quota.retry]);
   return {

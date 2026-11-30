@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { initProject, loadProjectContext, attachProject } from './project.mjs';
 import { runCheck, verifyEvidence } from './evidence.mjs';
-import { buildRequest, loadConfig } from './config.mjs';
+import { buildRequest, DEFAULT_STAGES, loadConfig } from './config.mjs';
+import { buildWorkRequest, deriveWorkPlan, normalizeWorkAssessment, WORK_PRESETS } from './work-planning.mjs';
+import { NATIVE_HINT_QUARANTINE } from './omp-adapter.mjs';
 import { selectModel } from './routing.mjs';
 import { readState, recoveryCandidates } from './state.mjs';
 import { findExecutable, inspectInstallation, resolveProfilePath, runtimeInstallAction, setupProfile } from './installation.mjs';
@@ -26,11 +29,12 @@ const schemas = {
   context: { positionals: 1, flags: {} },
   doctor: { positionals: 1, flags: { config: 'value' } },
   'profile-init': { positionals: 1, requiredPositionals: 1, flags: {} },
-  route: { positionals: 0, flags: { config: 'value', quotas: 'value', stage: 'value', previous: 'value' } },
+  plan: { positionals: 0, flags: { config: 'value', quotas: 'value', work: 'value', assessment: 'value' } },
+  route: { positionals: 0, flags: { config: 'value', quotas: 'value', stage: 'value', previous: 'value', work: 'value', assessment: 'value' } },
   check: { positionals: 1, flags: { task: 'value', timeout: 'value' }, passthrough: true },
   verify: { positionals: 1, flags: { evidence: 'value', task: 'value' } },
   state: { positionals: 0, flags: { directory: 'value' } },
-  start: { positionals: 1, flags: { config: 'value', stage: 'value', 'dry-run': 'boolean' }, passthrough: true },
+  start: { positionals: 1, flags: { config: 'value', stage: 'value', work: 'value', assessment: 'value', 'dry-run': 'boolean' }, passthrough: true },
 };
 
 const help = `ai-setup — local subscription workflow
@@ -45,11 +49,12 @@ Usage:
   ai-setup context [project]
   ai-setup doctor [project] [--config profile.json]
   ai-setup profile-init <profile.json>
-  ai-setup route [--config profile.json] [--quotas quotas.json] [--stage implement] [--previous provider/model]
+  ai-setup plan [--work feature | --assessment work.json] [--config profile.json] [--quotas quotas.json]
+  ai-setup route [--config profile.json] [--quotas quotas.json] [--stage implement] [--previous provider/model] [--work preset | --assessment work.json]
   ai-setup check [project] [--task ID] [--timeout milliseconds] -- <executable> [args...]
   ai-setup verify [project] --evidence report.json [--task ID]
   ai-setup state [--directory path]
-  ai-setup start [project] [--config profile.json] [--stage plan] [--dry-run] [-- <omp args...>]
+  ai-setup start [project] [--config profile.json] [--stage plan] [--work preset | --assessment work.json] [--dry-run] [-- <omp args...>]
 
 Project defaults to the current directory. Profile order: --config, AI_SETUP_CONFIG,
 then XDG_CONFIG_HOME/ai-setup/profile.json or ~/.config/ai-setup/profile.json.
@@ -59,7 +64,9 @@ connect opens a guarded login/catalog session; it cannot execute a development p
 guide prints the portable agent instructions; --path prints their installed location.
 doctor probes local version commands and reports installation, profile, project and task readiness.
 init is the legacy command for creating root AGENTS.md/BACKLOG.md in a new project.
-route is always an offline dry run; quota files contain a JSON array of normalized snapshots.
+plan previews stage requirements and eligible models; its default work preset is feature.
+Work presets: quick, feature, investigate, design, high-risk. Assessment JSON can describe other work.
+plan and route are offline previews; quota files contain a JSON array of normalized snapshots.
 check executes an explicitly supplied command without a shell. verify checks saved evidence freshness.
 start checks the pinned OMP version and requires this policy extension to load successfully.
 Additional observer extensions belong in omp.trustedExtensions in the local profile. start does not install or authenticate.
@@ -126,6 +133,26 @@ function displayModel(model) {
   return { id: model.id, provider: model.provider, modelId: model.modelId, poolId: model.poolId, tier: model.tier, capabilities: model.capabilities };
 }
 
+async function workAssessment(flags, defaultWork) {
+  if (flags.work && flags.assessment) throw new Error('Use either --work or --assessment, not both.');
+  if (flags.assessment) return normalizeWorkAssessment(JSON.parse(await readFile(path.resolve(flags.assessment), 'utf8')));
+  const preset = flags.work ?? defaultWork;
+  if (preset === undefined) return undefined;
+  if (!Object.hasOwn(WORK_PRESETS, preset)) throw new Error(`Choose a work preset: ${Object.keys(WORK_PRESETS).join(', ')}.`);
+  return normalizeWorkAssessment(preset);
+}
+
+async function quotaInput(flags) {
+  const quotas = flags.quotas ? JSON.parse(await readFile(path.resolve(flags.quotas), 'utf8')) : [];
+  if (!Array.isArray(quotas)) throw new Error('Quota input must be a JSON array of normalized snapshots.');
+  return quotas;
+}
+
+function displayDecision(decision) {
+  return { ...decision, selected: displayModel(decision.selected),
+    candidates: decision.candidates.map(candidate => ({ ...candidate, model: displayModel(candidate.model) })) };
+}
+
 async function inspectProfile(target) {
   let config;
   try {
@@ -142,7 +169,7 @@ async function inspectProfile(target) {
       path: target, status: enabledModels ? 'configured' : 'needs_models', valid: true,
       revision: config.revision, models: config.models.length, enabledModels,
       pools: new Set(config.models.map(model => model.poolId)).size,
-      stages: Object.keys(config.stages), planModelAvailable: plan.status === 'selected',
+      stages: Object.keys(DEFAULT_STAGES), planModelAvailable: plan.status === 'selected',
     };
   } catch (error) {
     return { path: target, status: 'invalid', valid: false, issue: errorText(error) };
@@ -205,6 +232,9 @@ async function trustedExtensionArguments(config, extraArguments) {
   if (optionArguments.some(arg => /^(?:--(?:extension|hook|trusted-extension)(?:=|$)|-e(?:=|$))/u.test(arg))) {
     throw new Error('Configure additional extension files in omp.trustedExtensions; forwarding extension-loading flags would conflict with the required policy.');
   }
+  if (optionArguments.some(arg => /^--(?:preset|smol)(?:=|$)/u.test(arg))) {
+    throw new Error('Native --preset and --smol can override the startup helper guard. Use ai-setup --work and the local profile for model policy.');
+  }
   const paths = [];
   for (const file of [extension, ...(config.omp.trustedExtensions ?? [])]) {
     const resolved = await realpath(file);
@@ -216,7 +246,7 @@ async function trustedExtensionArguments(config, extraArguments) {
   return paths.flatMap(file => ['--trusted-extension', file]);
 }
 
-async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false } = {}) {
+async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false, assessment } = {}) {
   const ompPath = await findExecutable('omp');
   if (!ompPath) throw new Error('omp is not installed or is not on PATH. Install the pinned executor before live start.');
   const { omp: pinned } = JSON.parse(await readFile(upstreamFile, 'utf8'));
@@ -230,32 +260,48 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
   // the policy still blocks foreground prompts and tool calls. Working sessions
   // retain their normal skills/tools. No monetary cap is applied.
   const diagnosticArguments = connectOnly ? ['--no-skills', '--tools', 'read'] : [];
-  return new Promise((resolve, reject) => {
-    // Native title generation selects a helper model outside phase routing.
-    const child = spawn(ompPath, [...extensionArguments, ...diagnosticArguments, '--no-title', ...extraArguments], {
-      cwd: root, stdio: 'inherit', shell: false,
-      env: { ...process.env, AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0' },
+  // The pinned host can compress skill/MCP hints before extension hooks in
+  // non-interactive mode. Install its no-selection sentinel before construction.
+  // Keep user settings on disk intact and put this overlay after user overlays.
+  const temporary = await mkdtemp(path.join(os.tmpdir(), 'ai-setup-launch-'));
+  const overlay = path.join(temporary, 'helper-guard.json');
+  try {
+    await writeFile(overlay, `${JSON.stringify(NATIVE_HINT_QUARANTINE)}\n`, { flag: 'wx', mode: 0o600 });
+    const delimiter = extraArguments.indexOf('--');
+    const options = delimiter < 0 ? extraArguments : extraArguments.slice(0, delimiter);
+    const messages = delimiter < 0 ? [] : extraArguments.slice(delimiter);
+    return await new Promise((resolve, reject) => {
+      // Native title generation selects a helper model outside phase routing.
+      // OMP's pinned parser recognizes this boundary even as the next token of
+      // an incomplete value-taking flag. Without it, a dangling user option could
+      // consume our --config as its value before the extension has loaded.
+      const child = spawn(ompPath, [...extensionArguments, ...diagnosticArguments, '--no-title', ...options,
+        '--omp-profile-boundary', '--config', overlay, '--smol', 'default', ...messages], {
+        cwd: root, stdio: 'inherit', shell: false,
+        env: { ...process.env, AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0',
+          AI_SETUP_WORK_ASSESSMENT: assessment ? JSON.stringify(assessment) : '', PI_SMOL_MODEL: 'default' },
+      });
+      // With a terminal the child receives the foreground group's Ctrl-C too.
+      // A pipe/RPC launcher instead receives targeted signals from its caller;
+      // those must reach OMP so it can drain tools and persist its session.
+      const onInterrupt = () => { if (!process.stdin.isTTY) child.kill('SIGINT'); };
+      const onTerminate = () => child.kill('SIGTERM');
+      const onHangup = () => child.kill('SIGHUP');
+      process.on('SIGINT', onInterrupt);
+      process.on('SIGTERM', onTerminate);
+      process.on('SIGHUP', onHangup);
+      const cleanup = () => {
+        process.off('SIGINT', onInterrupt);
+        process.off('SIGTERM', onTerminate);
+        process.off('SIGHUP', onHangup);
+      };
+      child.once('error', error => { cleanup(); reject(error); });
+      child.once('close', (code, signal) => {
+        cleanup();
+        resolve(code ?? ({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[signal] ?? 1));
+      });
     });
-    // With a terminal the child receives the foreground group's Ctrl-C too.
-    // A pipe/RPC launcher instead receives targeted signals from its caller;
-    // those must reach OMP so it can drain tools and persist its session.
-    const onInterrupt = () => { if (!process.stdin.isTTY) child.kill('SIGINT'); };
-    const onTerminate = () => child.kill('SIGTERM');
-    const onHangup = () => child.kill('SIGHUP');
-    process.on('SIGINT', onInterrupt);
-    process.on('SIGTERM', onTerminate);
-    process.on('SIGHUP', onHangup);
-    const cleanup = () => {
-      process.off('SIGINT', onInterrupt);
-      process.off('SIGTERM', onTerminate);
-      process.off('SIGHUP', onHangup);
-    };
-    child.once('error', error => { cleanup(); reject(error); });
-    child.once('close', (code, signal) => {
-      cleanup();
-      resolve(code ?? ({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[signal] ?? 1));
-    });
-  });
+  } finally { await rm(temporary, { recursive: true, force: true }); }
 }
 
 async function main(argv) {
@@ -300,17 +346,33 @@ async function main(argv) {
     print({ created: target, enabledModels: 0, next: 'Add verified subscription model IDs and local account/pool aliases before live start.' });
     return 0;
   }
+  if (command === 'plan') {
+    const config = await loadConfig(configPath(flags));
+    const assessment = await workAssessment(flags, 'feature');
+    const plan = deriveWorkPlan(assessment);
+    const quotas = await quotaInput(flags);
+    const stages = Object.fromEntries(Object.keys(plan.stages).map(stage => {
+      const request = buildWorkRequest(config, stage, assessment);
+      return [stage, { ...plan.stages[stage], ...request,
+        rationale: config.stages[stage]
+          ? [`Explicit profile constraints and task requirements produce the applied ${request.minTier}–${request.maxTier} range, capabilities and context shown here.`]
+          : plan.stages[stage].rationale,
+        request, ...displayDecision(selectModel({ models: config.models, quotas, request, policy: config.routing })) }];
+    }));
+    print({ mode: 'dry-run', policyRevision: config.revision, ...plan, stages,
+      note: 'Preview only. Stage candidates share subscription pools; they are not independent quota allocations. Actual writer identities, reviewer independence and live availability are checked in the session.' });
+    return 0;
+  }
   if (command === 'route') {
     const config = await loadConfig(configPath(flags));
-    const quotas = flags.quotas ? JSON.parse(await readFile(path.resolve(flags.quotas), 'utf8')) : [];
-    if (!Array.isArray(quotas)) throw new Error('Quota input must be a JSON array of normalized snapshots.');
+    const quotas = await quotaInput(flags);
     const stage = flags.stage ?? 'implement';
-    const request = buildRequest(config, stage, flags.previous ? { previousModelId: flags.previous, samePhase: true } : {});
+    const assessment = await workAssessment(flags);
+    const overrides = flags.previous ? { previousModelId: flags.previous, samePhase: true } : {};
+    const request = assessment ? buildWorkRequest(config, stage, assessment, overrides) : buildRequest(config, stage, overrides);
     const decision = selectModel({ models: config.models, quotas, request, policy: config.routing });
     print({
-      mode: 'dry-run', stage, policyRevision: config.revision, ...decision,
-      selected: displayModel(decision.selected),
-      candidates: decision.candidates.map(candidate => ({ ...candidate, model: displayModel(candidate.model) })),
+      mode: 'dry-run', stage, ...(assessment ? { assessment } : {}), policyRevision: config.revision, ...displayDecision(decision),
     });
     return decision.status === 'selected' ? 0 : 2;
   }
@@ -346,17 +408,20 @@ async function main(argv) {
     const config = await loadConfig(profile);
     const extensionArguments = await trustedExtensionArguments(config, passthrough);
     const stage = flags.stage ?? 'plan';
-    const request = buildRequest(config, stage);
+    const assessment = await workAssessment(flags);
+    const request = assessment ? buildWorkRequest(config, stage, assessment) : buildRequest(config, stage);
     const eligibility = selectModel({ models: config.models, quotas: [], request, policy: { ...config.routing, allowUnknown: true } });
     if (eligibility.status !== 'selected') {
       print({ mode: flags['dry-run'] ? 'dry-run' : 'live', status: 'blocked', stage, reason: 'No enabled subscription model meets this stage. Complete the local profile first.', details: eligibility.reason });
       return 2;
     }
     if (flags['dry-run']) {
-      print({ mode: 'dry-run', status: 'launch_ready', executable: 'omp', extension, trustedExtensionCount: extensionArguments.length / 2, project: context.root, config: profile, stage, taskId: context.active.id, enabledModels: config.models.filter(model => model.enabled).length, forwardedArguments: passthrough.length, note: 'No process or provider call was started. Live quota, authentication and OMP integration are still to be checked.' });
+      print({ mode: 'dry-run', status: 'launch_ready', executable: 'omp', extension, trustedExtensionCount: extensionArguments.length / 2, project: context.root, config: profile, stage,
+        ...(assessment ? { workAssessment: assessment, reviewRequired: deriveWorkPlan(assessment).reviewRequired, stageRequirements: request } : {}),
+        taskId: context.active.id, enabledModels: config.models.filter(model => model.enabled).length, forwardedArguments: passthrough.length, note: 'No process or provider call was started. Live quota, authentication and OMP integration are still to be checked.' });
       return 0;
     }
-    return launchOmp(context.root, profile, stage, extensionArguments, passthrough);
+    return launchOmp(context.root, profile, stage, extensionArguments, passthrough, { assessment });
   }
   throw new Error(`Command not implemented: ${command}.`);
 }

@@ -247,3 +247,18 @@ test('malformed persisted state fails closed rather than losing project ownershi
     await assert.rejects(updateState(dir, state => { state.count = 1; }), /Invalid local runtime state/);
   }
 });
+
+test('work assessment survives waiting, drain and explicit recovery without weakening its floor', async t => {
+  const dir = await directory(t);
+  const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
+  await claimProject(base);
+  const waiting = await transitionProject({ ...base, status: 'waiting', stage: 'implement', workAssessment: 'high-risk' });
+  assert.equal(waiting.result.workAssessment.risk, 'high');
+  await assert.rejects(transitionProject({ ...base, status: 'running', workAssessment: { risk: 'low' } }), /Work type/u);
+  assert.equal((await readState(dir)).revision, waiting.state.revision);
+  await beginStopProject({ ...base, targetStatus: 'paused' });
+  const paused = await finishStopProject({ ...base, targetStatus: 'paused' });
+  const recovered = await resumeProject({ ...base, expectedRevision: paused.state.revision });
+  assert.equal(recovered.result.workAssessment.risk, 'high');
+  assert.equal(recovered.result.stage, 'implement');
+});

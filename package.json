@@ -1,12 +1,12 @@
 {
   "name": "ai-setup",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Local subscription-aware developer workflow with a file backlog.",
   "engines": { "node": ">=22" },
   "bin": { "ai-setup": "src/cli.mjs" },
-  "files": ["src/", "extensions/", "config/", "templates/", "skills/", "docs/configuration.md"],
+  "files": ["src/", "extensions/", "config/", "templates/", "skills/", "docs/configuration.md", "docs/model-policy.md"],
   "scripts": {
     "test": "node --test",
     "check": "node scripts/check.mjs",

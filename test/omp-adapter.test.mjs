@@ -47,13 +47,38 @@ function host(options = {}) {
   const bus = new Map();
   const scope = options.scope ?? {
     values: new Map(),
-    getModelRole: name => options.roles?.[name],
+    listeners: new Map(),
+    getModelRole(name) { return this.values.get('modelRoles')?.value?.[name] ?? options.roles?.[name]; },
+    overrideModelRoles(roles) {
+      this.values.set('modelRoles', { value: { ...this.values.get('modelRoles')?.value, ...roles }, provenance: 'runtime' });
+      this.changed('modelRoles');
+    },
+    onEffectiveChange(handles, listener) {
+      for (const { id } of handles) {
+        if (!this.listeners.has(id)) this.listeners.set(id, new Set());
+        this.listeners.get(id).add(listener);
+      }
+      return () => { for (const { id } of handles) this.listeners.get(id)?.delete(listener); };
+    },
+    changed(id) { for (const listener of this.listeners.get(id) ?? []) listener(); },
+    mirrorState() {
+      const overrides = {};
+      for (const [id, entry] of this.values) {
+        if (entry.provenance !== 'runtime') continue;
+        const segments = id.split('.');
+        let target = overrides;
+        for (const key of segments.slice(0, -1)) target = target[key] ??= {};
+        target[segments.at(-1)] = structuredClone(entry.value);
+      }
+      return { overrides };
+    },
   };
   const lookup = id => ({
-    get: target => target.values.get(id)?.value ?? (id === 'retry.fallbackChains' ? {} : false),
+    id,
+    get: target => target.values.get(id)?.value ?? (['retry.fallbackChains', 'modelRoles'].includes(id) ? {} : false),
     provenance: target => target.values.get(id)?.provenance ?? 'default',
-    override: (target, value) => target.values.set(id, { value: structuredClone(value), provenance: 'runtime' }),
-    clearOverride: target => target.values.delete(id),
+    override: (target, value) => { target.values.set(id, { value: structuredClone(value), provenance: 'runtime' }); target.changed(id); },
+    clearOverride: target => { target.values.delete(id); target.changed(id); },
   });
   const ctx = {
     cwd: '/project', agent: options.agent ?? { kind: 'main', id: 'Main', name: 'main' },
@@ -85,7 +110,8 @@ function host(options = {}) {
     },
   };
   const pi = {
-    zod: { object: value => ({ shape: value }), enum: value => ({ values: value }) },
+    zod: { object: value => ({ shape: value }), enum: value => ({ values: value, optional() { return this; } }),
+      string: () => ({ optional() { return this; } }) },
     registerTool: tool => tools.set(tool.name, tool), registerCommand: (name, command) => commands.set(name, command),
     on: (name, handler) => events.set(name, handler),
     events: { on: (name, handler) => { bus.set(name, handler); return () => bus.delete(name); } },
@@ -101,6 +127,7 @@ function host(options = {}) {
   const adapter = registerFlowExtension(pi, {
     lookup, getSettingsScope: () => scope, now: () => clock,
     initialStage: options.initialStage ?? 'plan',
+    initialWork: options.initialWork,
     connectOnly: options.connectOnly ?? false,
     drainTimeoutMs: options.drainTimeoutMs ?? 100,
     preflightTimeoutMs: options.preflightTimeoutMs ?? 10_000,
@@ -173,6 +200,180 @@ test('a tool phase changes the actual native model and installs only its quality
   assert.equal(h.transitions.at(-1).status, 'running');
 });
 
+test('classified high-risk work reserves a different physical reviewer outside every writing fallback', async () => {
+  const h = host({ initialWork: 'high-risk' });
+  const writing = await h.adapter.applyStage(h.ctx, 'implement');
+  assert.equal(writing.status, 'selected');
+  assert.equal(writing.reviewRequired, true);
+  assert.equal(writing.stageRequirements.minTier, 'strong');
+  assert.equal(writing.reviewReserve.capacityReserved, false);
+  const reserved = writing.reviewReserve.physicalModel;
+  assert.ok(writing.fallback.every(candidate => h.config.models.find(model => model.id === candidate.id).physicalModel !== reserved));
+  assert.ok(!writing.authorPhysicalModels.includes(reserved));
+  const review = await h.adapter.applyStage(h.ctx, 'review');
+  assert.equal(review.status, 'selected');
+  assert.equal(h.config.models.find(model => model.id === review.selected).physicalModel, reserved);
+  assert.ok(review.fallback.every(candidate => !writing.authorPhysicalModels.includes(h.config.models.find(model => model.id === candidate.id).physicalModel)));
+});
+
+test('a classified writer can progress while its structurally independent reviewer awaits quota', async () => {
+  const h = host({ initialWork: 'feature', quotas: ['strong', 'reviewer'].map(poolId => ({
+    poolId, source: 'test', observedAt: new Date(instant).toISOString(),
+    windows: [{ id: 'weekly', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }],
+  })) });
+  const writing = await h.adapter.applyStage(h.ctx, 'implement');
+  assert.equal(writing.status, 'selected');
+  assert.equal(writing.reviewReserve.availability, 'waiting');
+  assert.equal(writing.reviewReserve.capacityReserved, false);
+  const review = await h.adapter.applyStage(h.ctx, 'review');
+  assert.equal(review.status, 'waiting');
+  assert.equal(review.selected, null);
+});
+
+test('classification cannot consume all physical reviewers or hide unknown author provenance', async () => {
+  for (const models of [
+    [model('only', 'strong')],
+    [model('one', 'strong', { physicalModel: 'same' }), model('alias', 'strong', { physicalModel: 'same' })],
+    [model('unknown', 'strong', { physicalModel: undefined }), model('known', 'strong')],
+  ]) {
+    const h = host({ models, initialWork: 'high-risk' });
+    const result = await h.adapter.applyStage(h.ctx, 'implement');
+    assert.equal(result.status, 'blocked');
+    assert.equal(h.switched.length, 0);
+    assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope).default, []);
+  }
+});
+
+test('classified analysis permits reads without a reviewer but cannot write through a command', async () => {
+  const h = host({ models: [model('only', 'strong')], initialWork: 'high-risk' });
+  const plan = await h.adapter.applyStage(h.ctx, 'plan');
+  assert.equal(plan.status, 'selected');
+  assert.equal(plan.mutatingToolsBlocked, true);
+  assert.equal(await h.events.get('tool_call')({ toolName: 'read' }, h.ctx), undefined);
+  for (const toolName of ['write', 'edit', 'apply_patch', 'bash', 'python', 'eval']) {
+    assert.equal((await h.events.get('tool_call')({ toolName }, h.ctx)).block, true);
+  }
+  assert.deepEqual(h.adapter.status(h.ctx).authorPhysicalModels, []);
+});
+
+test('classified verification commands preserve a reviewer outside their entire model chain', async () => {
+  const h = host({ initialWork: 'high-risk' });
+  const verify = await h.adapter.applyStage(h.ctx, 'verify');
+  assert.equal(verify.status, 'selected');
+  assert.equal(verify.mutatingToolsBlocked, false);
+  const reserved = verify.reviewReserve.physicalModel;
+  assert.ok(verify.fallback.every(candidate => h.config.models.find(model => model.id === candidate.id).physicalModel !== reserved));
+  assert.equal(await h.events.get('tool_call')({ toolName: 'bash' }, h.ctx), undefined);
+  assert.ok(!h.adapter.status(h.ctx).authorPhysicalModels.includes(reserved));
+  assert.equal((await h.events.get('tool_call')({ toolName: 'write' }, h.ctx)).block, true);
+});
+
+test('a status preview cannot remove the mutation gate before its new chain is installed', async () => {
+  const models = [model('one', 'strong'), model('two', 'strong')];
+  const h = host({ models, native: models.slice(0, 1), initialWork: 'high-risk' });
+  await h.adapter.applyStage(h.ctx, 'plan');
+  assert.equal(h.adapter.status(h.ctx).mutatingToolsBlocked, true);
+  h.ctx.models.list = () => models.map(model => ({ provider: model.provider, id: model.modelId, contextWindow: 200000 }));
+  await h.commands.get('flow-status').handler('', h.ctx);
+  assert.equal(h.adapter.status(h.ctx).mutatingToolsBlocked, true);
+  assert.equal((await h.events.get('tool_call')({ toolName: 'bash' }, h.ctx)).block, true);
+  await h.adapter.applyStage(h.ctx, 'plan');
+  assert.equal(h.adapter.status(h.ctx).mutatingToolsBlocked, false);
+  assert.equal(await h.events.get('tool_call')({ toolName: 'bash' }, h.ctx), undefined);
+});
+
+test('same-phase quota rerouting cannot recycle a live child fallback as the independent reviewer', async () => {
+  const models = ['a', 'b', 'c'].map(id => model(id, 'strong'));
+  const parent = host({ models, initialWork: 'high-risk', current: 'a' });
+  const initial = await parent.adapter.applyStage(parent.ctx, 'plan');
+  assert.deepEqual(initial.admittedRouting.modelIds, ['subscription/a', 'subscription/c']);
+  assert.equal(initial.reviewReserve.physicalModel, 'b');
+  assert.deepEqual(initial.authorPhysicalModels.sort(), ['a', 'c'], 'Reserve covers every already admitted potential fallback writer');
+  const request = { parentToolCallId: 'review-reserve-child', itemIndex: 0 };
+  await parent.events.get('before_subagent_spawn')(request, parent.ctx);
+  const event = { id: 'reserve-child', sessionFile: '/local/reserve-child.jsonl', parentToolCallId: request.parentToolCallId, index: 0 };
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  const child = host({ models, agent: { kind: 'sub', id: event.id }, sessionFile: event.sessionFile, current: 'a', missingContract: true,
+    runtimeState: parent.runtimeState, roles: { 'subagent:reserve-child': 'subscription/a' } });
+  child.scope.values.set('retry.fallbackChains', { value: { 'subagent:reserve-child': ['subscription/c'] }, provenance: 'runtime' });
+  await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  assert.equal(await child.events.get('tool_call')({ toolName: 'bash' }, child.ctx), undefined);
+  const quotas = [['a', 0], ['b', 0.9], ['c', 0.8]].map(([poolId, remainingFraction]) => ({
+    poolId, source: 'test', observedAt: new Date(instant).toISOString(),
+    windows: [{ id: 'weekly', remainingFraction, resetAt: new Date(instant + 60000).toISOString() }],
+  }));
+  parent.setQuotas(quotas);
+  const rerouted = await parent.adapter.applyStage(parent.ctx, 'plan');
+  assert.equal(rerouted.selected, 'subscription/c');
+  assert.equal(rerouted.reviewReserve.physicalModel, 'b');
+  assert.equal(await parent.events.get('tool_call')({ toolName: 'bash' }, parent.ctx), undefined);
+  await child.pi.setModel(child.ctx.models.resolve('subscription/c'));
+  assert.equal(await child.events.get('tool_call')({ toolName: 'bash' }, child.ctx), undefined, 'A previously admitted native fallback remains safe');
+  child.setQuotas(quotas);
+  const childReroute = await child.adapter.applyStage(child.ctx, 'plan');
+  assert.equal(childReroute.reviewReserve.physicalModel, 'b');
+  assert.ok(!parent.adapter.status(parent.ctx).authorPhysicalModels.includes('b'));
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  await child.events.get('session_shutdown')({}, child.ctx);
+  const review = await parent.adapter.applyStage(parent.ctx, 'review');
+  assert.equal(review.status, 'selected');
+  assert.equal(review.selected, 'subscription/b');
+});
+
+test('coordinator may explain reduced uncertainty but cannot relabel high risk as quick', async () => {
+  const h = host({ initialWork: 'investigate' });
+  await h.adapter.applyStage(h.ctx, 'research');
+  const tool = h.tools.get('flow_stage');
+  const unexplained = await tool.execute('missing', { stage: 'implement', work: 'feature' }, undefined, undefined, h.ctx);
+  assert.equal(unexplained.isError, true);
+  assert.match(unexplained.content[0].text, /Explain the evidence/u);
+  const clarified = await tool.execute('explained', { stage: 'implement', work: 'feature', reason: 'The failing branch was reproduced and the change is now bounded.' }, undefined, undefined, h.ctx);
+  assert.equal(clarified.isError, false);
+  assert.equal(clarified.details.workAssessment.uncertainty, 'low');
+  assert.equal(clarified.details.stageRequirements.minTier, 'standard');
+  const relabelled = await tool.execute('weaken', { stage: 'routine', work: 'quick', reason: 'Save quota.' }, undefined, undefined, h.ctx);
+  assert.equal(relabelled.isError, true);
+  assert.match(relabelled.content[0].text, /cannot lower/u);
+  await h.commands.get('flow-work').handler('quick', h.ctx);
+  assert.equal(h.adapter.status(h.ctx).workAssessment.risk, 'low', 'Explicit operator reassessment is allowed');
+});
+
+test('task assessment persists through checkpoints and a launch preset cannot weaken restored work', async () => {
+  const h = host({ initialWork: { type: 'implementation', complexity: 'high', risk: 'high', uncertainty: 'low', requiredCapabilities: ['code'] } });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  const saved = h.entries.filter(entry => entry.customType === 'ai-setup.flow.v1').at(-1);
+  assert.equal(saved.data.workAssessment.risk, 'high');
+  assert.equal(h.runtimeState.projects['/project'].workAssessment.risk, 'high');
+  const resumed = host({ initialWork: 'quick', entries: h.entries });
+  const result = await resumed.adapter.applyStage(resumed.ctx, 'routine');
+  assert.equal(result.status, 'selected');
+  assert.equal(result.stageRequirements.minTier, 'strong');
+  assert.equal(result.workAssessment.risk, 'high');
+});
+
+test('classified children inherit the work assessment and cannot reclassify their assignment', async () => {
+  const assessment = { type: 'implementation', complexity: 'medium', risk: 'medium', uncertainty: 'low' };
+  const h = host({ agent: { kind: 'sub', id: 'child-work' }, current: 'worker', runtimeState: { revision: 0, projects: {
+    '/project': { taskId: 'TASK-1', ownerId: 'session-1', pid: process.pid, status: 'running', stage: 'implement', workAssessment: assessment },
+  } }, entries: [{
+    type: 'custom', customType: 'ai-setup.flow.v1', data: {
+      taskId: 'TASK-1', stage: 'implement', workAssessment: assessment,
+      childContract: { taskId: 'TASK-1', project: '/project', stage: 'implement', models: ['subscription/worker'],
+        ownerId: 'session-1', ownerGroup: crypto.randomUUID(), workAssessment: assessment },
+    },
+  }] });
+  const start = await h.adapter.applyStage(h.ctx, 'implement');
+  assert.equal(start.status, 'selected', 'Reviewer search must use the coordinator catalog, not the child writing allowlist');
+  assert.deepEqual(start.workAssessment, assessment);
+  assert.deepEqual(start.fallback.map(candidate => candidate.id), ['subscription/worker']);
+  h.runtimeState.projects['/project'].workAssessment = { ...assessment, risk: 'high' };
+  await assert.rejects(h.adapter.applyStage(h.ctx, 'implement'), /changed the task assessment/u);
+  h.runtimeState.projects['/project'].workAssessment = assessment;
+  const attempted = await h.tools.get('flow_stage').execute('child-change', { stage: 'implement', work: 'quick' }, undefined, undefined, h.ctx);
+  assert.equal(attempted.isError, true);
+  assert.match(attempted.content[0].text, /child cannot reclassify/u);
+});
+
 test('only exact authenticated catalog IDs are eligible; routing does not use fuzzy aliases', async () => {
   const h = host({ native: [model('cheap', 'economy')] });
   const result = await h.adapter.applyStage(h.ctx, 'plan');
@@ -189,7 +390,7 @@ test('settings overrides are isolated and replace pre-existing effort-specific e
   assert.deepEqual(b.lookup('retry.fallbackChains').get(b.scope), {});
   assert.equal(a.lookup('retry.fallbackChains').get(a.scope)['subscription/worker:high'], undefined);
   await a.events.get('session_shutdown')({}, a.ctx);
-  assert.deepEqual(a.lookup('retry.fallbackChains').get(a.scope), { 'subscription/worker:high': ['payg/unsafe'] });
+  assert.deepEqual(a.lookup('retry.fallbackChains').get(a.scope), { 'subscription/worker:high': ['payg/unsafe'], smol: [], tiny: [] });
 });
 
 test('session startup disables native preflight classifiers before a policy read and restores scoped settings', async () => {
@@ -214,6 +415,42 @@ test('session startup disables native preflight classifiers before a policy read
   await a.events.get('session_shutdown')({}, a.ctx);
   assert.equal(a.lookup('prewalk.auto').get(a.scope), 'on');
   assert.equal(a.lookup('task.autoParallel').get(a.scope), 'suggest');
+});
+
+test('native hint roles stay quarantined through settings changes, shutdown and queued hint cleanup', async () => {
+  const h = host({ roles: { default: 'subscription/strong', smol: 'payg/helper', tiny: 'payg/fallback', judge: 'subscription/cheap' } });
+  const other = host({ roles: { smol: 'payg/other' } });
+  h.scope.values.set('retry.fallbackChains', { value: { default: ['subscription/strong'], smol: ['payg/unsafe'] }, provenance: 'runtime' });
+  await h.events.get('session_start')({}, h.ctx);
+  assert.equal(h.configReads(), 0, 'Startup quarantine must precede any awaited policy or quota read.');
+  assert.equal(h.scope.getModelRole('smol'), 'default');
+  assert.equal(h.scope.getModelRole('tiny'), 'default');
+  assert.equal(h.scope.getModelRole('default'), 'subscription/strong');
+  assert.equal(h.scope.getModelRole('judge'), 'subscription/cheap');
+  assert.equal(other.scope.getModelRole('smol'), 'payg/other');
+  assert.deepEqual(h.scope.mirrorState().overrides.modelRoles, { smol: 'default', tiny: 'default' },
+    'The guard must not copy inherited sibling roles into its runtime layer.');
+
+  h.scope.overrideModelRoles({ smol: 'payg/changed', tiny: 'payg/changed', slow: 'subscription/reviewer' });
+  h.lookup('retry.fallbackChains').override(h.scope, { default: ['subscription/worker'], smol: ['payg/reopened'] });
+  assert.equal(h.scope.getModelRole('smol'), 'default', 'Changes are fenced synchronously, before a compressor can resolve a model.');
+  assert.equal(h.scope.getModelRole('tiny'), 'default');
+  assert.equal(h.scope.getModelRole('slow'), 'subscription/reviewer');
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { default: ['subscription/worker'], smol: [], tiny: [] });
+  await h.events.get('session_shutdown')({}, h.ctx);
+  assert.equal(h.scope.getModelRole('smol'), 'default');
+  assert.equal(h.scope.getModelRole('tiny'), 'default');
+  assert.equal(h.scope.getModelRole('slow'), 'subscription/reviewer');
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { default: ['subscription/worker'], smol: [], tiny: [] });
+  assert.ok([...h.scope.listeners.values()].every(listeners => listeners.size === 0), 'Shutdown releases the guard listeners.');
+});
+
+test('missing pinned settings guard APIs stop startup instead of admitting native hint inference', async () => {
+  const h = host();
+  h.scope.onEffectiveChange = undefined;
+  await assert.rejects(async () => h.events.get('session_start')({}, h.ctx), /hint-role settings are unavailable/);
+  assert.ok(h.aborted() > 0);
+  assert.equal(h.configReads(), 0);
 });
 
 test('diagnostic startup disables later MCP namespace hint generation without claiming a task', async () => {
@@ -595,7 +832,7 @@ test('native new/resume switches drain and relinquish the old owner before comma
   h.setSession('session-2', '/local/new.jsonl');
   await h.events.get('session_switch')({ reason: 'new', previousSessionFile: '/local/session.jsonl' }, h.ctx);
   assert.equal(h.adapter.status(h.ctx).stage, 'plan');
-  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), {});
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { smol: [], tiny: [] });
   const transitions = h.transitions.length;
   await h.commands.get('flow-cancel').handler('', h.ctx);
   assert.match(h.notices.at(-1).message, /does not own/);

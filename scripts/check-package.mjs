@@ -21,7 +21,7 @@ try {
   const packed = JSON.parse((await call('npm', ['pack', '--json', '--pack-destination', temporary], source)).stdout)[0];
   const files = packed.files.map(file => file.path);
   for (const required of ['src/cli.mjs', 'extensions/omp/index.ts', 'config/upstream.json', 'templates/project/AGENTS.md',
-    'skills/ai-setup/SKILL.md', 'docs/configuration.md']) assert.ok(files.includes(required), `Package includes ${required}`);
+    'skills/ai-setup/SKILL.md', 'docs/configuration.md', 'docs/model-policy.md', 'src/work-planning.mjs']) assert.ok(files.includes(required), `Package includes ${required}`);
   assert.ok(files.every(file => !/^(?:AGENTS\.md$|BACKLOG\.md$|\.github\/|test\/|scripts\/|docs\/development\/)/u.test(file)), 'Maintainer-only files are not installed');
   await call('npm', ['install', '--global', '--prefix', prefix, '--ignore-scripts', '--no-audit', '--no-fund', path.join(temporary, packed.filename)]);
   const binary = path.join(prefix, 'bin', 'ai-setup');
@@ -34,6 +34,10 @@ try {
   assert.equal(setup.profile.path, path.join(env.XDG_CONFIG_HOME, 'ai-setup', 'profile.json'));
   assert.equal((await stat(setup.profile.path)).mode & 0o777, 0o600);
   assert.equal((await json(['setup'])).profile.action, 'preserved');
+  const planned = await json(['plan', '--work', 'quick']);
+  assert.equal(planned.assessment.type, 'routine');
+  assert.equal(planned.stages.implement.minTier, 'economy');
+  assert.equal(planned.stages.implement.status, 'blocked', 'An empty installed profile does not invent model availability');
 
   const rules = '# Existing team rules\n\nKeep the project conventions.\n';
   const backlog = '# Existing roadmap\n\n- Keep our own backlog format.\n';
@@ -69,7 +73,7 @@ try {
   assert.equal(env.HOME, process.env.HOME, 'The user HOME was not replaced');
   process.stdout.write(`${JSON.stringify({ status: 'passed', version, packageFiles: files.length,
     tested: ['installed executable', 'setup idempotency', 'attachment preview/apply', 'preserved project files',
-      'diagnostic connect', 'portable guide', 'task context', 'check/verify', 'start dry run'], providerCalls: 0 })}\n`);
+      'diagnostic connect', 'portable guide', 'task-aware plan', 'task context', 'check/verify', 'start dry run'], providerCalls: 0 })}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 1;

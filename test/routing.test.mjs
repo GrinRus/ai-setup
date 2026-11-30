@@ -53,6 +53,28 @@ test('ranks headroom before earlier reset; maxTier can reserve stronger models',
   assert.equal(route(models, quotas, { maxTier: 'standard' }).selected.id, 'example/soon');
 });
 
+test('economy preference only breaks ties after known quota, headroom and reset time', () => {
+  const models = [model('a-standard'), model('z-economy', { tier: 'economy' })];
+  const request = { minTier: 'economy', maxTier: 'standard', preferEconomy: true };
+  const standard = quota('pool-a-standard', [window('5h', 0.5, HOUR)]);
+  const economy = quota('pool-z-economy', [window('5h', 0.5, HOUR)]);
+  assert.equal(route(models, [standard], request).selected.id, 'example/a-standard', 'known quota precedes economy');
+  economy.windows[0].remainingFraction = 0.4;
+  assert.equal(route(models, [standard, economy], request).selected.id, 'example/a-standard', 'headroom precedes economy');
+  economy.windows[0].remainingFraction = 0.5;
+  economy.windows[0].resetAt = at(2 * HOUR);
+  assert.equal(route(models, [standard, economy], request).selected.id, 'example/a-standard', 'earlier reset precedes economy');
+  economy.windows[0].resetAt = at(HOUR);
+  assert.equal(route(models, [standard, economy], request).selected.id, 'example/z-economy', 'economy breaks the final tie');
+  assert.equal(route(models, [standard, economy]).selected.id, 'example/a-standard', 'legacy ranking is unchanged');
+  assert.equal(route(models, [], request).selected.id, 'example/z-economy', 'equally unknown quota is still a tie');
+  assert.equal(route(models, [standard, economy], { ...request, samePhase: true, previousModelId: 'example/a-standard' }).selected.id,
+    'example/a-standard', 'an eligible same-phase model remains stable');
+  const malformed = route(models, [], { ...request, preferEconomy: 'yes' });
+  assert.equal(malformed.status, 'blocked');
+  assert.match(malformed.reason, /preferEconomy/);
+});
+
 test('month exhaustion blocks even if the short window is almost unused', () => {
   const result = route([model('a')], [quota('pool-a', [window('5h', 0.99), window('month', 0, 24 * HOUR)])]);
   assert.equal(result.status, 'waiting');

@@ -1,10 +1,18 @@
 import { loadConfig as readConfig, buildRequest } from './config.mjs';
+import { buildWorkRequest, deriveWorkPlan, normalizeWorkAssessment, reserveIndependentReviewer, WORK_PRESETS, WORK_LEVELS } from './work-planning.mjs';
 import { selectModel as routeModel } from './routing.mjs';
 import { loadProjectContext } from './project.mjs';
 import { readNativeUsage, usageInventory } from './usage.mjs';
 import { claimProject, transitionProject, readState, resumeProject, beginStopProject, finishStopProject } from './state.mjs';
 
 export const OMP_SOURCE_REVISION = 'f2e65d97be25c02762febca9e2cbbe760b2f5a24';
+// In this pinned host, the literal role value `default` resolves to no model
+// (unlike the alias `@default`). Empty role fallbacks are also required: an
+// unresolved smol primary otherwise activates the native built-in chain.
+export const NATIVE_HINT_QUARANTINE = Object.freeze({
+  modelRoles: Object.freeze({ smol: 'default', tiny: 'default' }),
+  retry: Object.freeze({ fallbackChains: Object.freeze({ smol: Object.freeze([]), tiny: Object.freeze([]) }) }),
+});
 const ENTRY = 'ai-setup.flow.v1';
 const STAGES = ['plan', 'research', 'routine', 'implement', 'verify', 'review', 'escalate'];
 const AUTHOR_STAGES = new Set(['routine', 'implement', 'escalate']);
@@ -60,6 +68,8 @@ export function nativeFallbackChains(ids) {
   const ordered = [...new Set(ids)];
   return Object.fromEntries([
     ['default', ordered],
+    ['smol', []],
+    ['tiny', []],
     ...ordered.map(id => [id, ordered.filter(candidate => candidate !== id)]),
   ]);
 }
@@ -80,6 +90,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     now = Date.now,
     lifecycle = {},
     initialStage = process.env.AI_SETUP_STAGE ?? 'plan',
+    initialWork = process.env.AI_SETUP_WORK_ASSESSMENT || undefined,
     connectOnly = process.env.AI_SETUP_CONNECT_ONLY === '1',
     drainTimeoutMs = 5_000,
     preflightTimeoutMs = 10_000,
@@ -97,10 +108,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   // A fresh closure per factory binding: imported modules are shared with child sessions.
   let stage = 'plan';
+  let workAssessment;
+  let workReason;
   let taskId = null;
   let sessionId;
   let sessionFile;
   let last;
+  let admittedRouting;
   let authors = new Set();
   let authorProvenanceUnknown = false;
   let policyRevision;
@@ -120,6 +134,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   let generation = 0;
   let pending = Promise.resolve();
   const settingBackups = new Map();
+  const hintScopes = new Map();
   const dispatches = new Map();
   const ownerGroup = crypto.randomUUID();
   const drainPending = new Map();
@@ -259,9 +274,62 @@ export function registerFlowExtension(pi, dependencies = {}) {
       else backup.handle.clearOverride(backup.scope);
     }
     settingBackups.clear();
+    // session_shutdown precedes native hint-job cleanup. Reopening the old
+    // helper roles here could send a queued request after policy shutdown.
+    // Keep only the session-local hint guard; persisted settings are untouched.
+    for (const guard of hintScopes.values()) enforceHintQuarantine(guard);
+  }
+
+  function ownRecord(scope, id) {
+    if (typeof scope.mirrorState !== 'function') throw new Error('Pinned OMP settings-layer inspection is unavailable.');
+    let value = scope.mirrorState().overrides;
+    for (const key of id.split('.')) value = value?.[key];
+    if (value === undefined) return {};
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error(`Invalid native runtime record: ${id}`);
+    }
+    return value;
+  }
+
+  function quarantineHints(scope) {
+    let guard = hintScopes.get(scope);
+    if (!guard) {
+      const roles = lookup('modelRoles');
+      const chains = lookup('retry.fallbackChains');
+      if (!roles || !chains?.override || !chains?.get || typeof scope.getModelRole !== 'function'
+        || typeof scope.overrideModelRoles !== 'function' || typeof scope.onEffectiveChange !== 'function') {
+        throw new Error('Pinned native hint-role settings are unavailable.');
+      }
+      guard = { scope, chains, enforcing: false };
+      // Setting.listen coalesces changes into a microtask, which is too late:
+      // a caller could write an unsafe role and immediately start compression.
+      // This pinned scope notification is synchronous and touches no transport.
+      guard.unsubscribe = scope.onEffectiveChange([roles, chains], () => enforceHintQuarantine(guard));
+      hintScopes.set(scope, guard);
+    }
+    enforceHintQuarantine(guard);
+  }
+
+  function enforceHintQuarantine(guard) {
+    if (guard.enforcing) return;
+    guard.enforcing = true;
+    try {
+      const { scope, chains } = guard;
+      if (scope.getModelRole('smol') !== 'default' || scope.getModelRole('tiny') !== 'default') {
+        // This per-role API preserves sibling roles and their inherited layers.
+        scope.overrideModelRoles(NATIVE_HINT_QUARANTINE.modelRoles);
+      }
+      const current = chains.get(scope);
+      if (!['smol', 'tiny'].every(role => Array.isArray(current?.[role]) && current[role].length === 0)) {
+        // Copy only this scope's own layer; copying the effective map would
+        // freeze inherited foreground fallback chains in native children.
+        chains.override(scope, { ...ownRecord(scope, 'retry.fallbackChains'), ...NATIVE_HINT_QUARANTINE.retry.fallbackChains });
+      }
+    } finally { guard.enforcing = false; }
   }
 
   function protectPromptAdmission(ctx) {
+    quarantineHints(scopeFor(ctx));
     // These native classifiers run before before_agent_start, so a later
     // routing/configuration failure cannot prevent their auxiliary inference.
     override(ctx, 'prewalk.auto', 'off');
@@ -303,6 +371,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
     sessionFile = currentSessionFile;
     taskId = currentTaskId;
     stage = initialStage;
+    workAssessment = initialWork === undefined ? undefined : normalizeWorkAssessment(
+      typeof initialWork === 'string' && initialWork.trim().startsWith('{') ? JSON.parse(initialWork) : initialWork);
+    workReason = workAssessment ? 'Declared at launch.' : undefined;
     authors = new Set();
     authorProvenanceUnknown = false;
     policyRevision = undefined;
@@ -314,12 +385,15 @@ export function registerFlowExtension(pi, dependencies = {}) {
     stopped = false;
     stopStatus = undefined;
     last = undefined;
+    admittedRouting = undefined;
     blockedReason = undefined;
     historyReconcile = false;
     const entries = ctx.sessionManager.getBranch?.() ?? [];
     for (const entry of entries) {
       if (entry.type !== 'custom' || entry.customType !== ENTRY || entry.data?.taskId !== taskId) continue;
       const data = entry.data;
+      if (data.workAssessment) workAssessment = normalizeWorkAssessment(data.workAssessment);
+      if (typeof data.workReason === 'string') workReason = data.workReason;
       if (STAGES.includes(data.stage) || !main(ctx) && data.stage === 'inherited') {
         stage = data.stage;
         restoredStage = true;
@@ -346,12 +420,16 @@ export function registerFlowExtension(pi, dependencies = {}) {
       }
       if (childContract.cancelled) throw new Error('The coordinator stopped this child assignment.');
       stage = childContract.stage;
+      workAssessment = childContract.workAssessment ? normalizeWorkAssessment(childContract.workAssessment) : undefined;
+      workReason = childContract.workReason;
       policyRevision = childContract.policyRevision;
       restoredStage = true;
       for (const id of childContract.authors ?? []) authors.add(id);
       authorProvenanceUnknown ||= childContract.authorProvenanceUnknown === true;
     }
     if (retain && retain.taskId === taskId) {
+      if (retain.workAssessment) workAssessment = normalizeWorkAssessment(retain.workAssessment);
+      workReason = retain.workReason ?? workReason;
       for (const id of retain.authors) authors.add(id);
       authorProvenanceUnknown ||= retain.authorProvenanceUnknown;
       quotaHistory.push(...retain.quotas);
@@ -361,6 +439,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (binding) liveBindings.delete(binding);
     binding = { ctx, project: context.root, taskId, group: childContract?.ownerGroup ?? ownerGroup, coordinator: main(ctx),
       isChangingPhase: () => changingPhase,
+      authorEvidence: () => ({ authors: [...authors], authorProvenanceUnknown }),
       isStopped: () => stopped,
       isActive: () => {
         const jobs = ctx.getAsyncJobSnapshot?.();
@@ -380,6 +459,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       schemaVersion: 1, taskId, stage, authors: [...authors], authorProvenanceUnknown, quotas: clone(quotas), stopped, stopStatus,
       billingEvidence: clone([...billingEvidence.values()]),
       needsReconcile: historyReconcile,
+      ...(workAssessment ? { workAssessment: clone(workAssessment), workReason } : {}),
       ...(childContract ? { childContract: clone(childContract) } : {}),
       ...(childAllowed ? { childAllowed: [...childAllowed] } : {}),
       policyRevision: config.revision, at: new Date(now()).toISOString(),
@@ -428,13 +508,37 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (!childAllowed.length) throw new Error('Child native model chain does not match its dispatched contract.');
   }
 
-  async function evaluate(ctx, requestedStage, signal, { persistUsage = false } = {}) {
+  function prospectiveWork(ctx, { work, reason: changeReason, operator = false } = {}) {
+    if (work === undefined) return { assessment: workAssessment, reason: workReason };
+    if (!main(ctx)) throw new Error('A child cannot reclassify its assigned work; ask the coordinator for a new assignment.');
+    const next = normalizeWorkAssessment(work);
+    if (workAssessment) {
+      // Presets never erase explicit tool/context requirements supplied at launch.
+      if (workAssessment.requiredCapabilities) next.requiredCapabilities = [...new Set([
+        ...workAssessment.requiredCapabilities, ...(next.requiredCapabilities ?? []),
+      ])];
+      if (workAssessment.minContextTokens) next.minContextTokens = Math.max(workAssessment.minContextTokens, next.minContextTokens ?? 0);
+      const weaker = ['complexity', 'risk'].some(key => WORK_LEVELS.indexOf(next[key]) < WORK_LEVELS.indexOf(workAssessment[key]));
+      if (weaker && !operator) throw new Error('A model cannot lower declared task complexity or risk. Ask the operator to reassess with /flow-work, or keep the stronger floor.');
+      if (JSON.stringify(next) !== JSON.stringify(workAssessment) && !operator && !(typeof changeReason === 'string' && changeReason.trim())) {
+        throw new Error('Explain the evidence for a work reassessment in reason; uncertainty may decrease after investigation.');
+      }
+    }
+    if (changeReason !== undefined && (typeof changeReason !== 'string' || !changeReason.trim() || changeReason.length > 1000)) {
+      throw new Error('Work reassessment reason must be a non-empty string of at most 1000 characters.');
+    }
+    return { assessment: next, reason: changeReason ?? (operator ? 'Operator selected the work assessment.' : 'Coordinator classified the active task.') };
+  }
+
+  async function evaluate(ctx, requestedStage, signal, { persistUsage = false, workChange } = {}) {
     signal?.throwIfAborted();
     const startGeneration = generation;
     const [config, context] = await Promise.all([loadConfig(), loadContext(ctx.cwd)]);
     signal?.throwIfAborted();
     if (generation !== startGeneration) throw new Error('Flow changed while loading its policy or task.');
     recover(ctx, context);
+    const prospective = prospectiveWork(ctx, workChange);
+    const workPlan = prospective.assessment ? deriveWorkPlan(prospective.assessment) : undefined;
     const token = generation;
     if (policyRevision !== undefined && policyRevision !== config.revision) throw new Error('Flow policy changed; reconcile and start at a controlled boundary.');
     policyRevision = config.revision;
@@ -447,6 +551,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const coordinator = [...liveBindings].find(item => item.coordinator && item.group === childContract.ownerGroup
         && item.project === context.root && item.taskId === taskId);
       if (coordinator?.isChangingPhase()) throw new Error('The coordinator is changing phase; wait for a new child assignment.');
+      const sharedEvidence = coordinator?.authorEvidence();
+      for (const identity of sharedEvidence?.authors ?? []) authors.add(identity);
+      authorProvenanceUnknown ||= sharedEvidence?.authorProvenanceUnknown === true;
       const state = lifecycle.readState ? await lifecycle.readState(ctx) : await readState();
       signal?.throwIfAborted();
       if (generation !== token || !sameSession(ctx)) throw new Error('Child session changed while checking its coordinator.');
@@ -457,6 +564,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
       }
       if (owner.stage !== childContract.stage) {
         throw new Error('The coordinator changed phase; ask for a new child assignment before continuing.');
+      }
+      const ownerAssessment = owner.workAssessment ? normalizeWorkAssessment(owner.workAssessment) : null;
+      if (JSON.stringify(ownerAssessment) !== JSON.stringify(workAssessment ?? null)) {
+        throw new Error('The coordinator changed the task assessment; ask for a new child assignment before continuing.');
       }
     }
     const live = new Map(ctx.models.list().map(model => [selector(model), model]));
@@ -471,6 +582,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     quotaHistory.push(...clone(quotas));
     const billingChanged = recordBillingEvidence(usage.billingEvidence, { maxAge: config.routing.maxQuotaAgeMs });
     const nonSubscriptionPools = new Set([...billingEvidence.values()].filter(item => !item.subscription).map(item => item.poolId));
+    const reviewCatalog = catalog.filter(model => !nonSubscriptionPools.has(model.poolId));
     const models = scopedModels.filter(model => !nonSubscriptionPools.has(model.poolId));
     const effectiveStage = requestedStage ?? stage;
     const requestOverrides = {
@@ -479,12 +591,35 @@ export function registerFlowExtension(pi, dependencies = {}) {
     };
     const request = effectiveStage === 'inherited' && !main(ctx)
       ? { ...requestOverrides, requiredCapabilities: ['code', 'tools'] }
-      : buildRequest(config, effectiveStage, requestOverrides);
-    const decision = effectiveStage === 'review' && authorProvenanceUnknown
+      : workPlan ? buildWorkRequest(config, effectiveStage, prospective.assessment, requestOverrides)
+        : buildRequest(config, effectiveStage, requestOverrides);
+    let decision = effectiveStage === 'review' && authorProvenanceUnknown
       ? { status: 'blocked', selected: null, candidates: [], rejected: [], reason: 'Author physical model identity is unknown; independent review cannot be established.' }
       : selectModel({ models, quotas: quotaHistory, request, policy: config.routing, now: now() });
+    let reviewReserve;
+    let mutatingToolsBlocked = false;
+    let reservationReason;
+    if (workPlan?.reviewRequired && effectiveStage !== 'review') {
+      const reviewRequest = buildWorkRequest(config, 'review', prospective.assessment, { excludePhysicalModels: [...authors] });
+      const reservation = reserveIndependentReviewer({
+        writeDecision: decision,
+        reviewDecision: selectModel({ models: reviewCatalog, quotas: quotaHistory, request: reviewRequest, policy: config.routing, now: now() }),
+        reviewCapabilityDecision: selectModel({ models: reviewCatalog, quotas: [], request: reviewRequest,
+          policy: { ...config.routing, allowUnknown: true }, now: now() }),
+        authorPhysicalModels: [...authors], authorProvenanceUnknown,
+      });
+      // Analysis must remain possible even before a second physical reviewer
+      // exists. In that case admit reads only; commands which can change files
+      // cannot create an unreviewable author. If a pair exists, narrow every
+      // phase's fallback before any possible side-effecting tool is generated.
+      if (AUTHOR_STAGES.has(effectiveStage) || reservation.status === 'selected') decision = reservation.writeDecision;
+      else mutatingToolsBlocked = true;
+      reviewReserve = reservation.reviewReserve;
+      reservationReason = reservation.reason;
+    }
     const billingDiagnostics = [...nonSubscriptionPools].map(poolId => ({ poolId, code: 'subscription-billing-disqualified', observedAt: billingEvidence.get(poolId).observedAt }));
-    last = { config, context, decision, diagnostics: [...authCatalog.diagnostics, ...(usage.diagnostics ?? []), ...billingDiagnostics], requestedStage: effectiveStage, live };
+    last = { config, context, decision, request, workPlan, workReason: prospective.reason, reviewReserve, mutatingToolsBlocked, reservationReason,
+      diagnostics: [...authCatalog.diagnostics, ...(usage.diagnostics ?? []), ...billingDiagnostics], requestedStage: effectiveStage, live };
     // A status-only poll may discover a billing disqualification too. Record
     // that evidence without claiming work, so a restart cannot erase it.
     if (persistUsage || billingChanged) checkpoint(ctx, config, quotas);
@@ -506,7 +641,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
   async function transition(ctx, status, extra = {}, signal) {
     signal?.throwIfAborted();
     if (!main(ctx) || !ownedProject) return;
-    const details = { project: ownedProject, ownerId: sessionId, taskId, pid: process.pid, status, stage, sessionPath: sessionFile, ...extra };
+    const details = { project: ownedProject, ownerId: sessionId, taskId, pid: process.pid, status, stage, sessionPath: sessionFile,
+      ...(workAssessment ? { workAssessment: clone(workAssessment) } : {}), ...extra };
     if (lifecycle.afterStage) await lifecycle.afterStage(ctx, details);
     else await transitionProject(details);
     signal?.throwIfAborted();
@@ -554,7 +690,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (!sameSession(ctx)) throw new Error('The session changed before the stop command; no previous task was modified.');
     if (!ownedProject) throw new Error('This session does not own an active flow.');
     const details = { project: ownedProject, taskId, ownerId: sessionId, pid: process.pid,
-      targetStatus, stage, sessionPath: sessionFile, reason: message };
+      targetStatus, stage, sessionPath: sessionFile, reason: message,
+      ...(workAssessment ? { workAssessment: clone(workAssessment) } : {}) };
     stopped = true;
     stopStatus = 'stopping';
     generation++;
@@ -575,7 +712,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (last) checkpoint(ctx, last.config);
   }
 
-  const retainedEvidence = () => ({ taskId, authors: [...authors], authorProvenanceUnknown,
+  const retainedEvidence = () => ({ taskId, authors: [...authors], authorProvenanceUnknown, workAssessment: clone(workAssessment), workReason,
     quotas: clone(quotaHistory), billingEvidence: clone([...billingEvidence.values()]) });
 
   function forgetSession() {
@@ -586,6 +723,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     sessionId = undefined;
     sessionFile = undefined;
     last = undefined;
+    admittedRouting = undefined;
     preflightInterrupted = false;
     clearDispatches();
     generation++;
@@ -607,7 +745,15 @@ export function registerFlowExtension(pi, dependencies = {}) {
     }
     return {
       mode: connectOnly ? 'connect' : 'work',
+      hintCompression: hintScopes.size ? 'disabled; native previews retained' : 'awaiting-session-guard',
       stage: evaluation?.requestedStage ?? stage, taskId, currentModel: selector(ctx.models.current()),
+      workAssessment: evaluation?.workPlan?.assessment ?? workAssessment ?? null,
+      reviewRequired: evaluation?.workPlan?.reviewRequired ?? (workAssessment ? deriveWorkPlan(workAssessment).reviewRequired : null),
+      reviewReserve: admittedRouting ? admittedRouting.reviewReserve : evaluation?.reviewReserve ?? null,
+      mutatingToolsBlocked: admittedRouting ? admittedRouting.mutatingToolsBlocked : Boolean(workAssessment),
+      admittedRouting: admittedRouting ? clone(admittedRouting) : null,
+      ...(evaluation?.mutatingToolsBlocked ? { reservationReason: evaluation.reservationReason } : {}),
+      ...(evaluation?.workPlan ? { stageRequirements: clone(evaluation.request), workReason: evaluation.workReason } : {}),
       ...(evaluation?.context ? { taskSource: taskSourceOf(evaluation.context) } : {}),
       status: connectOnly ? 'diagnostic' : stopped ? stopStatus ?? 'paused-or-cancelled' : blockedReason || preflightInterrupted ? 'blocked' : evaluation?.decision.status ?? 'not-routed',
       selected: connectOnly ? null : evaluation?.decision.selected?.id ?? null,
@@ -627,12 +773,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
     };
   }
 
-  async function applyStage(ctx, requestedStage, signal, prepared) {
+  async function applyStage(ctx, requestedStage, signal, prepared, workChange) {
     requireWorkMode(ctx);
     signal?.throwIfAborted();
-    const evaluation = prepared ?? await evaluate(ctx, requestedStage, signal, { persistUsage: true });
+    const evaluation = prepared ?? await evaluate(ctx, requestedStage, signal, { persistUsage: true, workChange });
     signal?.throwIfAborted();
-    if (requestedStage && requestedStage !== stage) {
+    const assessmentChange = JSON.stringify(evaluation.workPlan?.assessment) !== JSON.stringify(workAssessment);
+    if (requestedStage && requestedStage !== stage || assessmentChange) {
       const group = childContract?.ownerGroup ?? ownerGroup;
       const hasLiveChild = [...liveBindings].some(item => !item.coordinator && item !== binding
         && item.group === group && item.project === evaluation.context.root && item.taskId === taskId && !item.isStopped() && item.isActive());
@@ -644,7 +791,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       ctx.abort();
       throw new Error(`No active task in ${taskSourceOf(evaluation.context).path}; agree and activate one before running the flow.`);
     }
-    const phaseChange = Boolean(requestedStage && requestedStage !== stage);
+    const phaseChange = Boolean(requestedStage && requestedStage !== stage || assessmentChange);
     if (phaseChange) changingPhase = true;
     try {
       const token = generation;
@@ -655,7 +802,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
         // Persist the intended phase, including a waiting review/escalation. A
         // restart must not silently fall back to the previous cheaper phase.
         stage = requestedStage ?? stage;
+        workAssessment = clone(evaluation.workPlan?.assessment);
+        workReason = evaluation.workReason;
         installChain(ctx, [], config);
+        recordAdmission(evaluation, []);
         blockedReason = undefined;
         preflightInterrupted = false;
         checkpoint(ctx, config);
@@ -674,16 +824,37 @@ export function registerFlowExtension(pi, dependencies = {}) {
         throw new Error('OMP did not apply the requested model; routing was not committed.');
       }
       stage = requestedStage ?? stage;
+      workAssessment = clone(evaluation.workPlan?.assessment);
+      workReason = evaluation.workReason;
+      recordAdmission(evaluation, ids);
       blockedReason = undefined;
       preflightInterrupted = false;
       // Conservative attribution includes every native fallback that could write in this phase.
-      if (AUTHOR_STAGES.has(stage)) for (const candidate of decision.candidates) rememberAuthor(candidate.model);
+      recordPotentialAuthors(ctx, evaluation);
       checkpoint(ctx, config);
       await transition(ctx, 'running', {}, signal);
       return publicStatus(ctx, evaluation);
     } finally {
       if (phaseChange) changingPhase = false;
     }
+  }
+
+  function recordAdmission(evaluation, ids) {
+    admittedRouting = { stage: evaluation.requestedStage, modelIds: [...ids],
+      workAssessment: clone(evaluation.workPlan?.assessment ?? null),
+      reviewReserve: clone(evaluation.reviewReserve ?? null),
+      mutatingToolsBlocked: !ids.length || evaluation.mutatingToolsBlocked === true,
+    };
+  }
+
+  function recordPotentialAuthors(ctx, evaluation) {
+    // A plan/research/verification chain can execute shell/eval as well. Reserve
+    // independence against every model already admitted to such a chain, even
+    // before an active child uses a later native fallback. Actual-only authors
+    // would let another session recycle that fallback model as its reviewer.
+    const canMutate = AUTHOR_STAGES.has(evaluation.requestedStage)
+      || evaluation.workPlan?.reviewRequired && evaluation.requestedStage !== 'review' && !evaluation.mutatingToolsBlocked;
+    if (canMutate) for (const candidate of evaluation.decision.candidates) rememberAuthor(candidate.model);
   }
 
   pi.setLabel?.('ai-setup');
@@ -693,11 +864,12 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
   pi.registerTool({
     name: 'flow_stage', label: 'Flow stage', loadMode: 'essential', approval: 'read',
-    description: 'Select the next agreed work phase and a capable subscription model. Call alone before starting that phase. It installs native quality-filtered fallback; waiting/blocked is not permission to use a weaker model. Review excludes every possible author model. Subagents cannot broaden their dispatched model set.',
-    parameters: z.object({ stage: z.enum(STAGES) }),
+    description: 'Select the next agreed phase and a suitable subscription model. Call alone. Optionally classify the task with work: quick, feature, investigate, design, high-risk. Explain a changed assessment in reason. Declared risk/complexity cannot be lowered by the agent; uncertainty may fall after research. Required review keeps a separate physical model outside writing fallback. Children cannot reclassify or broaden their assignment.',
+    parameters: z.object({ stage: z.enum(STAGES), work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional() }),
     async execute(_id, params, signal, _onUpdate, ctx) {
       try {
-        const status = await bounded(ctx, scopedSignal => applyStage(ctx, params.stage, scopedSignal), signal);
+        const status = await bounded(ctx, scopedSignal => applyStage(ctx, params.stage, scopedSignal, undefined,
+          params.work === undefined ? undefined : { work: params.work, reason: params.reason }), signal);
         return { content: [{ type: 'text', text: JSON.stringify(status, null, 2) }], details: status, isError: status.status !== 'selected' };
       } catch (error) {
         failClosed(ctx, error);
@@ -714,6 +886,17 @@ export function registerFlowExtension(pi, dependencies = {}) {
         if (!STAGES.includes(requested)) throw new Error(`Choose a phase: ${STAGES.join(', ')}`);
         await ctx.waitForIdle?.();
         notify(ctx, JSON.stringify(await bounded(ctx, signal => applyStage(ctx, requested, signal)), null, 2));
+      } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }
+    },
+  });
+  pi.registerCommand('flow-work', {
+    description: `Explicitly reassess the active task: ${Object.keys(WORK_PRESETS).join(', ')}. This operator command may lower a prior assessment.`,
+    handler: async (args, ctx) => {
+      try {
+        const work = args.trim();
+        if (!Object.hasOwn(WORK_PRESETS, work)) throw new Error(`Choose a work preset: ${Object.keys(WORK_PRESETS).join(', ')}`);
+        await ctx.waitForIdle?.();
+        notify(ctx, JSON.stringify(await bounded(ctx, signal => applyStage(ctx, undefined, signal, undefined, { work, operator: true })), null, 2));
       } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }
     },
   });
@@ -817,6 +1000,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
           historyReconcile = false;
           policyRevision = config.revision;
           if (STAGES.includes(saved.stage)) stage = saved.stage;
+          if (saved.workAssessment) workAssessment = normalizeWorkAssessment(saved.workAssessment);
           checkpoint(ctx, config);
           await applyStage(ctx, stage, signal);
           notify(ctx, 'Flow resumed at its saved phase. Continue the existing session; no tool calls were replayed.');
@@ -848,6 +1032,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
         '# ai-setup flow',
         `Agree the approach once, then implement and verify it. Research consequential unknowns only. Keep the active approach and progress in ${taskSourceOf(initial.context).path}. Preserve existing project instructions and backlog organization.`,
         'Choose the work phase and call flow_stage alone at each phase boundary; the policy selects its capable subscription model and native fallback. Use plan for agreement, research for consequential unknowns, routine for small mechanical work, implement for the agreed change, verify for checks, review for independent review, and escalate when engineering progress stalls.',
+        initial.workPlan
+          ? `Declared task assessment: ${JSON.stringify(initial.workPlan.assessment)}. Independent review required: ${initial.workPlan.reviewRequired}. The router reserves reviewer authorship independence, not quota capacity. Do not lower task risk or complexity to obtain a cheaper model. After investigation, explain any reduced uncertainty via flow_stage work/reason. After two substantive failed approaches, explicitly use escalate, then ask the user if still blocked.`
+          : 'Classify the active task once with the work field of flow_stage: quick for a known low-risk mechanical edit, feature for a bounded material change, investigate for high uncertainty, design for complex architecture, high-risk for sensitive changes. This enables task-aware floors; do not label a risky task quick to save quota. Explain substantive reassessment; a task plan is not a new mandatory document.',
         'Defer a blocked demanding phase; do not silently lower its quality floor. Use independent review for substantial or risky changes. A skill or written plan does not enforce model routing; only the loaded runtime policy does.',
         'A successful finish means a checked diff and report. Do not start the next backlog item automatically.',
         main(ctx) ? '' : 'You are a bounded child task. Preserve the assigned scope; ask the coordinator if it requires another model set.',
@@ -879,7 +1066,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const models = evaluation.decision.candidates.map(candidate => candidate.model.id);
       // Keep exact keys aligned with the same set before OMP creates a child overlay.
       installChain(ctx, models, evaluation.config);
-      if (AUTHOR_STAGES.has(stage)) for (const candidate of evaluation.decision.candidates) rememberAuthor(candidate.model);
+      recordAdmission(evaluation, models);
+      recordPotentialAuthors(ctx, evaluation);
       if (dispatches.has(key)) throw new Error('A child dispatch with this native identity is already pending.');
       const group = childContract?.ownerGroup ?? ownerGroup;
       if ([...pendingChildDispatches].some(item => item.contract.ownerGroup === group && item.toolKey === toolDispatchKey(event))) {
@@ -890,6 +1078,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       }
       const contract = {
         project: evaluation.context.root, taskId, stage, models, policyRevision: evaluation.config.revision,
+        ...(workAssessment ? { workAssessment: clone(workAssessment), workReason } : {}),
         ownerGroup: group,
         ownerId: childContract?.ownerId ?? sessionId,
         authors: [...authors], authorProvenanceUnknown,
@@ -921,8 +1110,18 @@ export function registerFlowExtension(pi, dependencies = {}) {
     // an implementation phase. Shell/eval may write too: conservatively count them
     // outside review; review is instructed to inspect and report, not repair.
     const directWrite = ['write', 'edit', 'apply_patch'].includes(event.toolName);
+    const potentiallyMutating = directWrite || ['bash', 'python', 'eval'].includes(event.toolName);
     if (stage === 'review' && directWrite) return { block: true, reason: 'Independent review reports findings; return to an implementation phase before editing.' };
-    if (stage === 'review' || !last || ![...['write', 'edit', 'apply_patch'], 'bash', 'python', 'eval'].includes(event.toolName)) return;
+    if (workAssessment && directWrite && !AUTHOR_STAGES.has(stage)) {
+      return { block: true, reason: 'Classified analysis and verification do not edit files directly. Call flow_stage alone for an implementation phase before editing.' };
+    }
+    if (workAssessment && potentiallyMutating && (!admittedRouting || admittedRouting.mutatingToolsBlocked)) {
+      return { block: true, reason: `Reading is available, but commands that may change files need an independent reviewer first. ${last?.reservationReason ?? 'Apply a new phase route before continuing.'}` };
+    }
+    if (workAssessment && potentiallyMutating && !admittedRouting.modelIds.includes(selector(ctx.models.current()))) {
+      return { block: true, reason: 'The current model is outside the admitted chain; apply the phase again before commands that may change files.' };
+    }
+    if (stage === 'review' || !last || !potentiallyMutating) return;
     const model = last.config.models.find(candidate => candidate.id === selector(ctx.models.current()));
     if (model && (!physical(model) || !authors.has(physical(model)))) {
       rememberAuthor(model);
@@ -993,6 +1192,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
       clearDispatches();
       unsubscribeChildren?.();
       restoreSettings();
+      for (const guard of hintScopes.values()) guard.unsubscribe();
+      hintScopes.clear();
       await lifecycle.onShutdown?.(ctx);
     }
   });

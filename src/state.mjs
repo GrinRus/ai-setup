@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, open, link, unlink, realpath, stat } from 'no
 import { join, resolve, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
+import { normalizeWorkAssessment } from './work-planning.mjs';
 
 export function defaultStateDirectory() {
   if (process.env.AI_SETUP_STATE_DIR) return resolve(process.env.AI_SETUP_STATE_DIR);
@@ -31,6 +32,9 @@ function validateState(state) {
     if (!nonempty(record.updatedAt) || !Number.isFinite(Date.parse(record.updatedAt))) invalid();
     if (record.drained !== undefined && typeof record.drained !== 'boolean') invalid();
     if (record.status === 'stopping' && (!stoppedStatuses.has(record.stopIntent) || record.drained !== false)) invalid();
+    if (record.workAssessment !== undefined) {
+      try { normalizeWorkAssessment(record.workAssessment); } catch { invalid(); }
+    }
   }
 }
 
@@ -162,10 +166,11 @@ export async function claimProject({ directory = defaultStateDirectory(), projec
   });
 }
 
-export async function transitionProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, status, stage, sessionPath, reason, expectedRevision, now = Date.now() }) {
+export async function transitionProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, status, stage, sessionPath, workAssessment, reason, expectedRevision, now = Date.now() }) {
   if (!statuses.has(status)) throw new Error('Unknown project status');
   if (stoppedStatuses.has(status) || status === 'stopping') throw new Error('Use beginStopProject and finishStopProject to stop and drain owned work');
   const key = await projectKey(project);
+  const assessment = workAssessment === undefined ? undefined : normalizeWorkAssessment(workAssessment);
   return updateState(directory, state => {
     const current = ownedRecord(state, key, { taskId, ownerId, pid });
     if (current.status === 'stopping') throw new Error('A stopping task cannot resume before its work is drained');
@@ -178,15 +183,17 @@ export async function transitionProject({ directory = defaultStateDirectory(), p
     Object.assign(current, { status, updatedAt: new Date(now).toISOString() });
     if (stage !== undefined) current.stage = stage;
     if (sessionPath !== undefined) current.sessionPath = sessionPath;
+    if (assessment !== undefined) current.workAssessment = structuredClone(assessment);
     if (reason !== undefined) current.reason = reason;
     return current;
   }, { expectedRevision });
 }
 
 /** Persist operator intent before aborting native work, retaining ownership. */
-export async function beginStopProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, targetStatus, stage, sessionPath, reason, expectedRevision, now = Date.now() }) {
+export async function beginStopProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, targetStatus, stage, sessionPath, workAssessment, reason, expectedRevision, now = Date.now() }) {
   if (!stoppedStatuses.has(targetStatus)) throw new Error('Stop target must be paused, cancelled or completed');
   const key = await projectKey(project);
+  const assessment = workAssessment === undefined ? undefined : normalizeWorkAssessment(workAssessment);
   return updateState(directory, state => {
     const current = ownedRecord(state, key, { taskId, ownerId, pid });
     if (stoppedStatuses.has(current.status)) {
@@ -199,6 +206,7 @@ export async function beginStopProject({ directory = defaultStateDirectory(), pr
     Object.assign(current, { status: 'stopping', stopIntent: targetStatus, drained: false, updatedAt: new Date(now).toISOString() });
     if (stage !== undefined) current.stage = stage;
     if (sessionPath !== undefined) current.sessionPath = sessionPath;
+    if (assessment !== undefined) current.workAssessment = structuredClone(assessment);
     if (reason !== undefined) current.reason = reason;
     return current;
   }, { expectedRevision });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateConfig, buildRequest } from '../src/config.mjs';
+import { validateConfig, buildRequest, DEFAULT_STAGES } from '../src/config.mjs';
 
 const model = {
   id: 'test/model', provider: 'test', modelId: 'model', accountId: 'local', poolId: 'test-local',
@@ -10,10 +10,25 @@ const model = {
 test('profile defaults are explicit without inventing a catalog', () => {
   const config = validateConfig({ schemaVersion: 1, models: [] });
   assert.equal(config.models.length, 0);
+  assert.deepEqual(config.stages, {});
   assert.equal(config.routing.allowUnknown, true);
   assert.equal(buildRequest(config, 'implement').maxTier, 'standard');
   assert.equal(buildRequest(config, 'escalate').minTier, 'strong');
   assert.equal(config.omp.fallbackOn, 'any');
+  for (const stage of Object.keys(DEFAULT_STAGES)) {
+    assert.deepEqual(buildRequest(config, stage), { ...DEFAULT_STAGES[stage], stage });
+  }
+});
+
+test('normalized stage policy preserves explicit settings without materializing legacy defaults', () => {
+  const stages = { research: { minTier: 'strong', requiredCapabilities: ['code'], minContextTokens: 64_000 } };
+  const config = validateConfig({ schemaVersion: 1, models: [], stages });
+  assert.deepEqual(config.stages, stages);
+  assert.notEqual(config.stages, stages);
+  assert.deepEqual(validateConfig(config), config);
+  assert.deepEqual(buildRequest(config, 'research'), { ...stages.research, stage: 'research' });
+  assert.deepEqual(buildRequest(config, 'plan'), { ...DEFAULT_STAGES.plan, stage: 'plan' });
+  assert.throws(() => buildRequest(config, 'toString'), /Unknown stage/);
 });
 
 test('native runtime settings reject invalid shapes and fallback policies', () => {

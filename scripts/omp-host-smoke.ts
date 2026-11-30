@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -9,7 +11,7 @@ const { loadExtensions } = await import('@oh-my-pi/pi-coding-agent/extensibility
 const { lookup } = await import('@oh-my-pi/pi-coding-agent/config/registry');
 const { Settings, withActiveSettings, findScopedSettings } = await import('@oh-my-pi/pi-coding-agent/config/settings');
 const root = process.env.AI_SETUP_REPO_ROOT!;
-const { nativeFallbackChains } = await import(pathToFileURL(join(root, 'src', 'omp-adapter.mjs')).href);
+const { nativeFallbackChains, NATIVE_HINT_QUARANTINE } = await import(pathToFileURL(join(root, 'src', 'omp-adapter.mjs')).href);
 const loaded = await loadExtensions([join(root, 'extensions', 'omp', 'index.ts')], process.cwd());
 assert.deepEqual(loaded.errors, []);
 assert.equal(loaded.extensions.length, 1);
@@ -47,9 +49,39 @@ withActiveSettings(scope, () => {
     assert.deepEqual(setting.get(scope), saved);
   }
 });
+for (const method of ['getModelRole', 'overrideModelRoles', 'mirrorState', 'onEffectiveChange']) {
+  assert.equal(typeof scope[method], 'function', `Pinned native hint guard method: ${method}`);
+}
+// Exercise the launch overlay loader without opening agent.db or touching a
+// user account. Unlike Settings.isolated, this verifies ordered --config files.
+const overlayRoot = await realpath(await mkdtemp(join(tmpdir(), 'omp-hint-overlay-')));
+try {
+  const userFile = join(overlayRoot, 'user.yml');
+  const policyFile = join(overlayRoot, 'policy.yml');
+  await writeFile(userFile, JSON.stringify({
+    modelRoles: { default: 'fixture/foreground', smol: 'payg/smol', tiny: 'payg/tiny', slow: 'fixture/slow' },
+    retry: { fallbackChains: { smol: ['payg/fallback'], default: ['fixture/foreground'] } },
+  }));
+  await writeFile(policyFile, JSON.stringify(NATIVE_HINT_QUARANTINE));
+  const launchSettings = await Settings.loadReadOnly({ cwd: overlayRoot, agentDir: join(overlayRoot, 'agent'), configFiles: [userFile, policyFile] });
+  assert.equal(launchSettings.getModelRole('smol'), 'default');
+  assert.equal(launchSettings.getModelRole('tiny'), 'default');
+  assert.equal(launchSettings.getModelRole('default'), 'fixture/foreground');
+  assert.equal(launchSettings.getModelRole('slow'), 'fixture/slow');
+  assert.deepEqual(lookup('retry.fallbackChains')!.get(launchSettings), { smol: [], tiny: [], default: ['fixture/foreground'] });
+  // main.ts applies --smol ?? PI_SMOL_MODEL as a runtime role after overlays.
+  // A final explicit --smol default is therefore part of the launcher contract.
+  launchSettings.overrideModelRoles({ smol: 'payg/environment-override' });
+  assert.equal(launchSettings.getModelRole('smol'), 'payg/environment-override');
+  launchSettings.overrideModelRoles({ smol: 'default' });
+  assert.equal(launchSettings.getModelRole('smol'), 'default');
+  launchSettings.cancelPendingSaves();
+} finally {
+  await rm(overlayRoot, { recursive: true, force: true });
+}
 assert.equal(networkAttempts, 0);
 console.log(JSON.stringify({
   loaded: loaded.extensions.length, errors: loaded.errors, label: extension.label,
   tools: [...extension.tools.keys()], commands: [...extension.commands.keys()], events: [...extension.handlers.keys()],
-  schemaValidation: 'passed', settingsScope: 'passed', networkAttempts,
+  schemaValidation: 'passed', settingsScope: 'passed', nativeHintOverlay: 'passed', networkAttempts,
 }));

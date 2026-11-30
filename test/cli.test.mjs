@@ -79,6 +79,71 @@ test('route is explicitly offline, uses normalized quota data and does not print
   assert.ok(!result.stdout.includes('private-fixture-account'));
 });
 
+test('work planning exposes quality requirements and uses the same policy in route and start', async t => {
+  const { root, base, profile } = await fixture(t);
+  await activeProject(root);
+  const planned = await run(['plan', '--config', profile, '--work', 'feature']);
+  assert.equal(planned.code, 0, planned.stderr);
+  const plan = JSON.parse(planned.stdout);
+  assert.equal(plan.mode, 'dry-run');
+  assert.equal(plan.reviewRequired, true);
+  assert.equal(plan.reserve.quantity, null);
+  assert.equal(plan.stages.implement.selected.id, model.id);
+  assert.equal(plan.stages.review.status, 'blocked');
+  assert.ok(!planned.stdout.includes('private-fixture-account'));
+  const quick = await run(['start', root, '--config', profile, '--work', 'quick', '--dry-run']);
+  assert.equal(quick.code, 0, quick.stderr);
+  assert.equal(JSON.parse(quick.stdout).workAssessment.type, 'routine');
+  const high = await run(['route', '--config', profile, '--work', 'high-risk', '--stage', 'routine']);
+  assert.equal(high.code, 2);
+  assert.equal(JSON.parse(high.stdout).selected, null);
+  const assessment = path.join(base, 'work.json');
+  await writeFile(assessment, JSON.stringify({ type: 'routine', complexity: 'low', risk: 'low', uncertainty: 'low', minContextTokens: 64000 }));
+  const custom = await run(['route', '--config', profile, '--assessment', assessment, '--stage', 'routine']);
+  assert.equal(custom.code, 2, 'Unknown context cannot satisfy an explicit context requirement');
+  assert.equal((await run(['plan', '--config', profile, '--work', 'quick', '--assessment', assessment])).code, 2);
+  assert.equal((await run(['plan', '--config', profile, '--work', 'constructor'])).code, 2);
+});
+
+test('startup guard is the last config overlay and remains before forwarded message delimiters', async t => {
+  const { root, base, profile } = await fixture(t);
+  await activeProject(root);
+  const bin = path.join(base, 'bin');
+  await mkdir(bin);
+  const userConfig = path.join(base, 'user.json');
+  const bytes = JSON.stringify({ modelRoles: { smol: 'unsafe/model', tiny: 'unsafe/model' } });
+  await writeFile(userConfig, bytes);
+  await writeFile(path.join(bin, 'omp'), `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);}console.log(JSON.stringify(process.argv.slice(2)));\n`, { mode: 0o755 });
+  const result = await run(['start', root, '--config', profile, '--stage', 'implement', '--', '--config', userConfig, '--', '--preset', 'literal task text'], {
+    env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+  });
+  assert.equal(result.code, 0, result.stderr);
+  const args = JSON.parse(result.stdout);
+  const separator = args.indexOf('--');
+  assert.deepEqual(args.slice(separator), ['--', '--preset', 'literal task text']);
+  assert.equal(args[args.indexOf('--config') + 1], userConfig);
+  const guarded = args[args.lastIndexOf('--config') + 1];
+  assert.notEqual(guarded, userConfig);
+  assert.ok(args.lastIndexOf('--config') < separator);
+  assert.equal(await readFile(userConfig, 'utf8'), bytes);
+  await assert.rejects(access(guarded), { code: 'ENOENT' });
+});
+
+test('work plan displays the applied explicit quality and context constraints', async t => {
+  const { profile } = await fixture(t);
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [], stages: {
+    plan: { minTier: 'strong', requiredCapabilities: ['code', 'tools', 'vision'], minContextTokens: 128000 },
+  } }));
+  const result = await run(['plan', '--config', profile, '--work', 'quick']);
+  assert.equal(result.code, 0, result.stderr);
+  const stage = JSON.parse(result.stdout).stages.plan;
+  assert.equal(stage.minTier, 'strong');
+  assert.equal(stage.maxTier, 'strong');
+  assert.deepEqual(stage.requiredCapabilities, ['code', 'tools', 'vision']);
+  assert.equal(stage.minContextTokens, 128000);
+  assert.ok(stage.rationale.some(reason => reason.includes('Explicit profile')));
+});
+
 test('check and verify infer the active task and detect a later code change', async t => {
   const { root } = await fixture(t);
   await activeProject(root);
@@ -145,9 +210,9 @@ test('start blocks empty profiles and launches an existing executor with extensi
   assert.equal(JSON.parse(blocked.stdout).status, 'blocked');
   const bin = path.join(base, 'bin');
   await mkdir(bin);
-  const fake = `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);} process.stdout.write(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),config:process.env.AI_SETUP_CONFIG,stage:process.env.AI_SETUP_STAGE,connectOnly:process.env.AI_SETUP_CONNECT_ONLY}));\n`;
+  const fake = `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);} const args=process.argv.slice(2);const overlay=args[args.lastIndexOf('--config')+1];process.stdout.write(JSON.stringify({args,cwd:process.cwd(),config:process.env.AI_SETUP_CONFIG,stage:process.env.AI_SETUP_STAGE,connectOnly:process.env.AI_SETUP_CONNECT_ONLY,work:process.env.AI_SETUP_WORK_ASSESSMENT,smol:process.env.PI_SMOL_MODEL,guard:JSON.parse(require('node:fs').readFileSync(overlay,'utf8')),mode:require('node:fs').statSync(overlay).mode & 511}));\n`;
   await writeFile(path.join(bin, 'omp'), fake, { mode: 0o755 });
-  const launched = await run(['start', root, '--config', profile, '--stage', 'implement', '--', '--fixture-flag'], { env: { ...process.env, AI_SETUP_CONNECT_ONLY: '1', PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  const launched = await run(['start', root, '--config', profile, '--stage', 'implement', '--work', 'feature', '--', '--fixture-flag'], { env: { ...process.env, AI_SETUP_CONNECT_ONLY: '1', PI_SMOL_MODEL: 'unsafe/model', PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
   assert.equal(launched.code, 0, launched.stderr);
   const invocation = JSON.parse(launched.stdout);
   assert.equal(invocation.args[0], '--trusted-extension');
@@ -159,6 +224,14 @@ test('start blocks empty profiles and launches an existing executor with extensi
   assert.equal(invocation.config, profile);
   assert.equal(invocation.stage, 'implement');
   assert.equal(invocation.connectOnly, '0');
+  assert.equal(invocation.smol, 'default');
+  assert.equal(JSON.parse(invocation.work).risk, 'medium');
+  assert.deepEqual(invocation.guard, { modelRoles: { smol: 'default', tiny: 'default' }, retry: { fallbackChains: { smol: [], tiny: [] } } });
+  assert.equal(invocation.mode, 0o600);
+  assert.equal(invocation.args[4], '--omp-profile-boundary');
+  assert.equal(invocation.args[5], '--config');
+  assert.deepEqual(invocation.args.slice(7), ['--smol', 'default']);
+  await assert.rejects(access(invocation.args[6]), { code: 'ENOENT' });
   assert.ok(!invocation.args.includes('--max-cost'));
 });
 
@@ -175,6 +248,11 @@ test('start includes explicit observer files and rejects extension flag conflict
     const result = await run(['start', root, '--config', profile, '--stage', 'implement', '--dry-run', '--', flag, observer]);
     assert.equal(result.code, 2);
     assert.match(result.stderr, /omp.trustedExtensions/u);
+  }
+  for (const args of [['--preset', 'unsafe'], ['--preset=unsafe'], ['--smol', 'unsafe/model'], ['--smol=unsafe/model']]) {
+    const result = await run(['start', root, '--config', profile, '--stage', 'implement', '--dry-run', '--', ...args]);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /startup helper guard/u);
   }
   await rm(observer);
   assert.equal((await run(['start', root, '--config', profile, '--stage', 'implement', '--dry-run'])).code, 2);
@@ -296,7 +374,9 @@ test('connect launches the required policy in diagnostic mode before a task or m
   assert.equal(connected.code, 0, connected.stderr);
   const invocation = JSON.parse(connected.stdout);
   assert.equal(invocation.args[0], '--trusted-extension');
-  assert.deepEqual(invocation.args.slice(2), ['--no-skills', '--tools', 'read', '--no-title']);
+  assert.deepEqual(invocation.args.slice(2, 8), ['--no-skills', '--tools', 'read', '--no-title', '--omp-profile-boundary', '--config']);
+  assert.deepEqual(invocation.args.slice(9), ['--smol', 'default']);
+  await assert.rejects(access(invocation.args[8]), { code: 'ENOENT' });
   assert.equal(invocation.connectOnly, '1');
   assert.equal(invocation.config, profile);
   await assert.rejects(access(path.join(root, 'AGENTS.md')), { code: 'ENOENT' });
@@ -351,7 +431,7 @@ test('attach previews an existing project without changes, then applies the non-
 test('version and portable agent guide are available without a configured profile', async () => {
   const version = await run(['--version']);
   assert.equal(version.code, 0, version.stderr);
-  assert.equal(version.stdout.trim(), 'ai-setup/0.2.1');
+  assert.equal(version.stdout.trim(), 'ai-setup/0.3.0');
   const location = await run(['guide', '--path']);
   assert.equal(location.code, 0, location.stderr);
   assert.ok(path.isAbsolute(location.stdout.trim()));

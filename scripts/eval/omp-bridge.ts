@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { appendFile, lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // This is an adaptive manual model bridge, not a subscription transport test.
@@ -18,6 +18,8 @@ const { Settings, findScopedSettings } = await import('@oh-my-pi/pi-coding-agent
 const { lookup } = await import('@oh-my-pi/pi-coding-agent/config/registry');
 const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-registry');
 const root = process.env.AI_SETUP_REPO_ROOT!;
+const outcomePath = join(root, 'scripts', 'eval', 'outcome.mjs');
+const { isExpectedResourceWait, runPromptSequence } = await import(pathToFileURL(outcomePath).href);
 const local = (file: string) => import(pathToFileURL(join(root, 'src', file)).href);
 const { registerFlowExtension, NATIVE_HINT_QUARANTINE } = await local('omp-adapter.mjs');
 const { validateConfig } = await local('config.mjs');
@@ -25,6 +27,12 @@ const state = await local('state.mjs');
 const { attachProject } = await local('project.mjs');
 const { listProjectTasks } = await local('task-store.mjs');
 const cfg = JSON.parse(await readFile(process.env.AI_SETUP_EVAL_CONFIG!, 'utf8'));
+const sourceHashes = {
+  adapterSha256: createHash('sha256').update(await readFile(join(root, 'src', 'omp-adapter.mjs'))).digest('hex'),
+  bridgeSha256: createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex'),
+  outcomeSha256: createHash('sha256').update(await readFile(outcomePath)).digest('hex'),
+  launcherSha256: cfg.launcherSha256,
+};
 const cwd = await realpath(cfg.project);
 const output = await realpath(cfg.output);
 const runId = randomUUID();
@@ -38,6 +46,15 @@ const messages: string[] = cfg.messages ?? [cfg.message];
 assert.ok(Array.isArray(messages) && messages.length > 0 && messages.every(message => typeof message === 'string' && message.trim()));
 const allowedCommands: string[] = cfg.allowedCommands ?? ['node --test', 'npm test', 'git diff', 'git diff --check', 'git status --short'];
 assert.ok(Array.isArray(allowedCommands) && allowedCommands.every(command => typeof command === 'string' && command.trim()));
+const catalogue: { id: string; tier: string }[] = cfg.catalog ?? [
+  { id: 'planner', tier: 'strong' }, { id: 'worker', tier: 'standard' }, { id: 'reviewer', tier: 'strong' },
+];
+assert.ok(Array.isArray(catalogue) && catalogue.length > 0 && catalogue.length <= 8, 'catalog must contain 1..8 logical fixture models');
+assert.ok(catalogue.every(model => model && typeof model.id === 'string' && /^[a-z][a-z0-9-]{0,40}$/u.test(model.id)
+  && ['economy', 'standard', 'strong'].includes(model.tier)), 'catalog entries require a simple id and a valid tier');
+assert.equal(new Set(catalogue.map(model => model.id)).size, catalogue.length, 'catalog IDs must be unique');
+const initialModel = catalogue.find(model => model.tier === 'strong')?.id;
+assert.ok(initialModel, 'The fixture needs a strong intake model');
 const requests = join(output, 'requests'), responses = join(output, 'responses');
 await mkdir(requests, { recursive: true, mode: 0o700 });
 await mkdir(responses, { recursive: true, mode: 0o700 });
@@ -55,11 +72,21 @@ let bridgeWaitMs = 0;
 const modelCalls: Record<string, number> = {};
 const errors: string[] = [];
 const terminalAnswers: any[] = [];
+const terminalIssues: { stopReason: string; message: string }[] = [];
 let interrupted = false;
+let preflightResourceWait = false;
 let session: any;
 let manager: any;
 let authStorage: any;
+let flowAdapter: any;
+let mainContext: any;
 let stateDirectory = join(output, 'state');
+let flowBeforeTeardown: unknown;
+let policyBeforeTeardown: any;
+let policyAtLastTransition: any;
+let usageRevision: number | undefined;
+let usageContents: string | undefined;
+let usageReadCount = 0;
 const abort = new AbortController();
 const requestStop = (reason: string) => {
   interrupted = true;
@@ -121,6 +148,27 @@ async function assertProjectPath(path: string) {
   }
 }
 
+async function readSyntheticUsage() {
+  if (cfg.usageFixture === undefined) return { quotas: [], diagnostics: [] };
+  const metadata = await lstat(cfg.usageFixture);
+  assert.ok(metadata.isFile() && !metadata.isSymbolicLink() && metadata.size <= 131072, 'usageFixture must be a regular JSON file no larger than 128 KiB');
+  const contents = await readFile(cfg.usageFixture, 'utf8');
+  const fixture = JSON.parse(contents);
+  assert.equal(fixture.schemaVersion, 1);
+  assert.equal(fixture.synthetic, true, 'Quota control must be explicitly synthetic');
+  assert.ok(Number.isSafeInteger(fixture.revision) && fixture.revision >= 0, 'Quota fixture revision must be a non-negative integer');
+  assert.ok(usageRevision === undefined || fixture.revision >= usageRevision, 'Quota fixture revision cannot move backwards within a run');
+  assert.ok(fixture.revision !== usageRevision || contents === usageContents, 'Changed quota fixture contents need a new revision');
+  assert.ok(Array.isArray(fixture.quotas) && fixture.quotas.every((quota: any) => quota
+    && catalogue.some(model => model.id === quota.poolId) && quota.source === 'eval-synthetic-quota'
+    && typeof quota.observedAt === 'string' && Array.isArray(quota.windows)), 'Use normalized synthetic snapshots for configured model pools');
+  usageReadCount++;
+  if (fixture.revision !== usageRevision) await log({ type: 'synthetic_usage', revision: fixture.revision, quotas: fixture.quotas });
+  usageRevision = fixture.revision;
+  usageContents = contents;
+  return { quotas: fixture.quotas, diagnostics: [{ code: 'synthetic-eval-usage', revision: fixture.revision }] };
+}
+
 try {
   await attachProject(cwd, { apply: true });
   const resumed = cfg.resumeSnapshot ? JSON.parse(await readFile(cfg.resumeSnapshot, 'utf8')) : null;
@@ -130,7 +178,7 @@ try {
     stateDirectory = resumed.stateDirectory;
     assert.ok(isAbsolute(stateDirectory));
   }
-  const models = ['planner', 'worker', 'reviewer'].map(id => createMockModel({ id, handler: (context: unknown, options: unknown) => bridge(id, context, options) }));
+  const models = catalogue.map(({ id }) => createMockModel({ id, handler: (context: unknown, options: unknown) => bridge(id, context, options) }));
   authStorage = await AuthStorage.create(':memory:');
   await authStorage.credentials.set('mock', { type: 'oauth', access: 'eval-fixture-not-a-credential', refresh: 'eval-no-refresh', expires: Date.now() + 86_400_000 });
   const settings = Settings.isolated({ 'retry.modelFallback': false, 'lsp.enabled': false,
@@ -146,16 +194,27 @@ try {
   const policy = validateConfig({ schemaVersion: 1, models: models.map(model => ({
     id: `mock/${model.id}`, provider: 'mock', modelId: model.id, physicalModel: `simulated-${model.id}`,
     accountId: 'eval-fixture', poolId: model.id, billing: 'subscription', enabled: true,
-    tier: model.id === 'worker' ? 'standard' : 'strong', capabilities: ['code', 'tools'],
+    tier: catalogue.find(entry => entry.id === model.id)!.tier, capabilities: ['code', 'tools'],
   })), stages: { plan: { minTier: 'strong', requiredCapabilities: ['code', 'tools'] } } });
   const allowedTools = ['read', 'grep', 'glob', 'write', 'edit', 'bash', 'flow_task', 'flow_stage'];
   const factory = (pi: any) => {
-    registerFlowExtension(pi, {
+    const rememberMainContext = (_event: any, ctx: any) => { if (ctx.agent.kind === 'main') mainContext = ctx; };
+    pi.on('session_start', rememberMainContext);
+    pi.on('before_agent_start', rememberMainContext);
+    flowAdapter = registerFlowExtension(pi, {
       lookup, getSettingsScope: () => findScopedSettings(), loadConfig: async () => policy,
-      readUsage: async () => ({ quotas: [], diagnostics: [] }),
+      readUsage: readSyntheticUsage,
       lifecycle: {
         beforeStart: (_ctx: any, details: any) => state.claimProject({ directory: stateDirectory, ...details }),
-        afterStage: (_ctx: any, details: any) => state.transitionProject({ directory: stateDirectory, ...details }),
+        afterStage: async (ctx: any, details: any) => {
+          const result = await state.transitionProject({ directory: stateDirectory, ...details });
+          // Observe the actual route before applyStage calls ctx.abort(). The
+          // native tool signal may then turn the public status into blocked;
+          // keep both observations rather than hiding that discrepancy.
+          policyAtLastTransition = flowAdapter?.status(ctx);
+          await log({ type: 'policy_transition', transition: details, policy: policyAtLastTransition });
+          return result;
+        },
         beginStop: (_ctx: any, details: any) => state.beginStopProject({ directory: stateDirectory, ...details }),
         endStop: (_ctx: any, details: any) => state.finishStopProject({ directory: stateDirectory, ...details }),
         readState: () => state.readState(stateDirectory),
@@ -183,14 +242,16 @@ try {
       if (ctx.agent.kind === 'main' && !event.willContinue && !event.awaitingAsyncWork) {
         const answer = [...event.messages].reverse().find((message: any) => message.role === 'assistant');
         terminalAnswers.push(answer);
-        if (!answer || ['error', 'aborted'].includes(answer.stopReason)) errors.push(`Terminal assistant result: ${answer?.errorMessage ?? answer?.stopReason ?? 'missing'}`);
+        if (!answer || ['error', 'aborted'].includes(answer.stopReason)) terminalIssues.push({
+          stopReason: answer?.stopReason ?? 'missing', message: answer?.errorMessage ?? answer?.stopReason ?? 'missing',
+        });
       }
     });
   };
   manager = SessionManager.inMemory(cwd);
   if (resumed) manager.restoreState(resumed.manager);
   ({ session } = await createAgentSession({
-    cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settings, model: registry.find('mock', 'planner'), modelRegistry: registry,
+    cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settings, model: registry.find('mock', initialModel), modelRegistry: registry,
     authStorage, getApiKey: async () => 'eval-fixture-not-a-credential', sessionManager: manager,
     extensions: [factory], disableExtensionDiscovery: true, enableMCP: false, enableLsp: false, enableIrc: false,
     noContextFiles: true, toolNames: allowedTools.filter(name => !name.startsWith('flow_')),
@@ -207,24 +268,39 @@ try {
     assert.ok(resumed && Number.isInteger(cfg.resumeRevision) && cfg.resumeRevision >= 0);
     await session.prompt(`/flow-resume --revision ${cfg.resumeRevision}${cfg.reconciled === true ? ' --reconciled' : ''}`);
   }
-  for (const message of messages) {
+  await runPromptSequence(messages, { terminalIssues, send: async (message: string) => {
     abort.signal.throwIfAborted();
     const terminalCount = terminalAnswers.length;
+    const dispatchCount = dispatches;
     await log({ type: 'user_message', message });
     await session.prompt(message);
     if (!message.startsWith('/')) {
+      // Admission may stop before the agent loop starts; there is then no
+      // assistant message or agent_end to wait for. A saved resource wait with
+      // zero new dispatches is a policy outcome, not a missing-host-event bug.
+      if (terminalAnswers.length === terminalCount && dispatches === dispatchCount) {
+        const admission = flowAdapter?.status(mainContext);
+        if (admission?.status === 'waiting') {
+          preflightResourceWait = true;
+          await log({ type: 'preflight_resource_wait', stage: admission.stage, reason: admission.reason });
+          return 'stop';
+        }
+        if (admission?.status === 'blocked') throw new Error(`Policy blocked before model dispatch: ${admission.reason}`);
+      }
       const endDeadline = Date.now() + 5000;
       while (terminalAnswers.length === terminalCount && Date.now() < endDeadline) await delay(25);
       if (terminalAnswers.length === terminalCount) throw new Error('No finalized agent_end observed');
     }
-  }
+  } });
 } catch (error: any) {
   errors.push(error.stack ?? String(error));
 } finally {
   clearTimeout(deadline);
   if (session) {
     try {
-      const owned = (await state.readState(stateDirectory)).projects[cwd];
+      flowBeforeTeardown = await state.readState(stateDirectory);
+      policyBeforeTeardown = flowAdapter?.status(mainContext);
+      const owned = (flowBeforeTeardown as any).projects[cwd];
       if (owned && !['completed', 'paused', 'cancelled'].includes(owned.status)) await session.prompt('/flow-pause');
       await atomic(join(output, 'snapshot.json'), { schemaVersion: 1, storage: 'OMP supported in-memory snapshot',
         project: cwd, stateDirectory, manager: manager.captureState() });
@@ -236,13 +312,23 @@ try {
   if (networkAttempts) errors.push(`Blocked unexpected network fetch attempts: ${networkAttempts}`);
   const taskBoard = await listProjectTasks(cwd).catch((error: any) => ({ error: error.message }));
   const flow = await state.readState(stateDirectory).catch((error: any) => ({ error: error.message }));
+  // Native ctx.abort reports the generic "Interrupted by user" text for a
+  // policy stop too. Preserve that diagnostic, but classify from the actual
+  // policy state before teardown. Explicit cancellation and infrastructure
+  // errors must never be laundered into an expected resource wait.
+  const before = (flowBeforeTeardown as any)?.projects?.[cwd];
+  const resourceWait = isExpectedResourceWait({ interrupted, errors, policy: policyBeforeTeardown,
+    ownership: before, preflightResourceWait, terminalIssues });
+  if (!resourceWait) for (const issue of terminalIssues) errors.push(`Terminal assistant result: ${issue.message}`);
   const summary = {
     schemaVersion: 1, runId, transport: 'adaptive-manual-bridge', physicalModels: 'simulated routing identities; decisions supplied by the external live responder',
+    sourceHashes,
+    logicalCatalog: catalogue, syntheticUsage: cfg.usageFixture !== undefined, usageReadCount, usageRevision,
     subscriptionsTested: false, nativeSessionStorage: 'in-memory with explicit JSON snapshot', nativeSubagentsTested: false,
-    status: errors.length || interrupted ? 'failed' : 'finished', project: cwd, dispatches, modelCalls, toolCalls,
+    status: resourceWait ? 'waiting' : errors.length || interrupted ? 'failed' : 'finished', project: cwd, dispatches, modelCalls, toolCalls,
     evaluatorBlockedTools: blockedTools, toolErrors,
-    networkAttempts, elapsedMs: Date.now() - startedAt, bridgeWaitMs, errors, terminalAnswers,
-    taskBoard, flow, snapshot: join(output, 'snapshot.json'),
+    networkAttempts, elapsedMs: Date.now() - startedAt, bridgeWaitMs, errors, terminalIssues, preflightResourceWait, terminalAnswers,
+    taskBoard, flowBeforeTeardown, policyBeforeTeardown, policyAtLastTransition, flow, snapshot: join(output, 'snapshot.json'),
     limitations: ['Provider HTTP and helper inference are disabled; no real quota or billing data.', 'Shell is restricted to the configured commands; this is not an OS network sandbox.', 'Logical reviewer separation does not prove a distinct physical model.'],
   };
   await atomic(join(output, 'summary.json'), summary);

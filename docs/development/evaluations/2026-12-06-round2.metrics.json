@@ -1,0 +1,434 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-06",
+  "round": 2,
+  "baselineCommit": "98cd858099fa310edf876c930a60b3c4f4c4f97b",
+  "resultVersion": "0.4.2",
+  "environment": {
+    "node": "24.22.3",
+    "bun": "1.4.4",
+    "omp": "19.3.0"
+  },
+  "method": {
+    "transport": "adaptive-manual-bridge",
+    "nativeTools": true,
+    "adaptiveResponder": "live LLM in current session; fresh contexts for each resumed adaptive run",
+    "nativeSessionStorage": "supported in-memory SessionManager with explicit JSON snapshot",
+    "realSubscriptionsTested": false,
+    "physicalModelSeparationProven": false,
+    "realQuotaData": false,
+    "nativeSubagentsInCodingRuns": false,
+    "automaticSupervisorTested": false,
+    "perRequestGuardTested": false
+  },
+  "fixtureBaseline": "../../../scripts/eval/fixtures/baseline2.json",
+  "runs": [
+    {
+      "case": "async-cache",
+      "run": "run-1",
+      "kind": "adaptive-coding",
+      "sourceHashes": {
+        "adapterSha256": "33441eb529864b121c5e757abcad334b6d94e054e89a1177fd3b1cc641ae5924",
+        "bridgeSha256": "1b3457c7c358a71a72a3c668a2f0e90be3836ddacc148f8eb5ebb32c1eca839d",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      },
+      "status": "failed",
+      "dispatches": 9,
+      "modelCalls": {
+        "planner": 4,
+        "worker-a": 2,
+        "worker-b": 3
+      },
+      "toolCalls": 14,
+      "toolErrors": 1,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0,
+      "elapsedMs": 319361,
+      "bridgeWaitMs": 317794,
+      "syntheticUsage": true,
+      "usageReadCount": 7,
+      "usageRevision": 4,
+      "terminalIssueKinds": [
+        "aborted"
+      ],
+      "errors": [
+        "Terminal assistant result: Interrupted by user"
+      ],
+      "policyBeforeTeardown": {
+        "status": "blocked",
+        "stage": "review",
+        "reason": "Flow preflight was cancelled."
+      },
+      "policyAtLastTransition": {
+        "status": "waiting",
+        "stage": "review",
+        "reason": "Capable models are waiting for quota recovery or usable quota data."
+      },
+      "flowBeforeTeardown": {
+        "status": "waiting",
+        "stage": "review"
+      },
+      "task": {
+        "activeTaskId": "TASK-001",
+        "tasks": [
+          {
+            "id": "TASK-001",
+            "section": "Сейчас"
+          }
+        ]
+      },
+      "flowAfterTeardown": {
+        "status": "paused",
+        "stage": "review",
+        "drained": true
+      },
+      "publicTests": {
+        "passed": 24,
+        "failed": 0,
+        "executedInThisRun": true
+      },
+      "grader": {
+        "exitCode": 0,
+        "tests": 12,
+        "pass": 12,
+        "fail": 0,
+        "skipped": 0
+      },
+      "instructionsPreserved": true
+    },
+    {
+      "case": "async-cache",
+      "run": "run-2-wait",
+      "kind": "zero-dispatch-admission-control",
+      "sourceHashes": {
+        "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535",
+        "bridgeSha256": "1b3457c7c358a71a72a3c668a2f0e90be3836ddacc148f8eb5ebb32c1eca839d",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      },
+      "status": "waiting",
+      "dispatches": 0,
+      "modelCalls": {},
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0,
+      "elapsedMs": 503,
+      "bridgeWaitMs": 0,
+      "syntheticUsage": true,
+      "usageReadCount": 2,
+      "usageRevision": 4,
+      "terminalIssueKinds": [],
+      "errors": [],
+      "policyBeforeTeardown": {
+        "status": "waiting",
+        "stage": "review",
+        "reason": "Capable models are waiting for quota recovery or usable quota data."
+      },
+      "policyAtLastTransition": {
+        "status": "waiting",
+        "stage": "review",
+        "reason": "Capable models are waiting for quota recovery or usable quota data."
+      },
+      "flowBeforeTeardown": {
+        "status": "waiting",
+        "stage": "review"
+      },
+      "task": {
+        "activeTaskId": "TASK-001",
+        "tasks": [
+          {
+            "id": "TASK-001",
+            "section": "Сейчас"
+          }
+        ]
+      },
+      "flowAfterTeardown": {
+        "status": "paused",
+        "stage": "review",
+        "drained": true
+      },
+      "publicTests": null,
+      "grader": null,
+      "instructionsPreserved": true
+    },
+    {
+      "case": "async-cache",
+      "run": "run-3-recover",
+      "kind": "adaptive-coding",
+      "sourceHashes": {
+        "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535",
+        "bridgeSha256": "1b3457c7c358a71a72a3c668a2f0e90be3836ddacc148f8eb5ebb32c1eca839d",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      },
+      "status": "finished",
+      "dispatches": 3,
+      "modelCalls": {
+        "reviewer": 3
+      },
+      "toolCalls": 2,
+      "toolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0,
+      "elapsedMs": 65519,
+      "bridgeWaitMs": 64706,
+      "syntheticUsage": true,
+      "usageReadCount": 3,
+      "usageRevision": 5,
+      "terminalIssueKinds": [],
+      "errors": [],
+      "policyBeforeTeardown": {
+        "status": "not-routed",
+        "stage": "plan",
+        "reason": null
+      },
+      "policyAtLastTransition": {
+        "status": "selected",
+        "stage": "review",
+        "reason": "Retained the eligible model within the same phase."
+      },
+      "flowBeforeTeardown": {
+        "status": "completed",
+        "stage": "review"
+      },
+      "task": {
+        "activeTaskId": null,
+        "tasks": [
+          {
+            "id": "TASK-001",
+            "section": "Готово"
+          }
+        ]
+      },
+      "flowAfterTeardown": {
+        "status": "completed",
+        "stage": "review",
+        "drained": true
+      },
+      "publicTests": {
+        "passed": 24,
+        "failed": 0,
+        "executedInThisRun": false
+      },
+      "grader": {
+        "exitCode": 0,
+        "tests": 12,
+        "pass": 12,
+        "fail": 0,
+        "skipped": 0
+      },
+      "instructionsPreserved": true
+    },
+    {
+      "case": "dependency-plan",
+      "run": "run-1",
+      "kind": "adaptive-coding",
+      "sourceHashes": {
+        "adapterSha256": "33441eb529864b121c5e757abcad334b6d94e054e89a1177fd3b1cc641ae5924",
+        "bridgeSha256": "6d7a885e37bba39f6b6635c02cfe6aa6e5cc87b9e8cb7c9739a133511bea3f8d",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      },
+      "status": "finished",
+      "dispatches": 10,
+      "modelCalls": {
+        "planner": 4,
+        "worker": 4,
+        "reviewer": 2
+      },
+      "toolCalls": 14,
+      "toolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0,
+      "elapsedMs": 220536,
+      "bridgeWaitMs": 218921,
+      "syntheticUsage": false,
+      "usageReadCount": 0,
+      "usageRevision": null,
+      "terminalIssueKinds": [],
+      "errors": [],
+      "policyBeforeTeardown": {
+        "status": "selected",
+        "stage": "review",
+        "reason": "Retained the eligible model within the same phase."
+      },
+      "policyAtLastTransition": {
+        "status": null,
+        "stage": null,
+        "reason": null
+      },
+      "flowBeforeTeardown": {
+        "status": "running",
+        "stage": "review"
+      },
+      "task": {
+        "activeTaskId": "TASK-001",
+        "tasks": [
+          {
+            "id": "TASK-001",
+            "section": "Сейчас"
+          }
+        ]
+      },
+      "flowAfterTeardown": {
+        "status": "paused",
+        "stage": "review",
+        "drained": true
+      },
+      "publicTests": {
+        "passed": 15,
+        "failed": 0,
+        "executedInThisRun": true
+      },
+      "grader": {
+        "exitCode": 0,
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0
+      },
+      "instructionsPreserved": true
+    },
+    {
+      "case": "dependency-plan",
+      "run": "run-2",
+      "kind": "adaptive-coding",
+      "sourceHashes": {
+        "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535",
+        "bridgeSha256": "1b3457c7c358a71a72a3c668a2f0e90be3836ddacc148f8eb5ebb32c1eca839d",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      },
+      "status": "finished",
+      "dispatches": 11,
+      "modelCalls": {
+        "reviewer": 4,
+        "worker": 7
+      },
+      "toolCalls": 13,
+      "toolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0,
+      "elapsedMs": 275079,
+      "bridgeWaitMs": 272992,
+      "syntheticUsage": false,
+      "usageReadCount": 0,
+      "usageRevision": null,
+      "terminalIssueKinds": [],
+      "errors": [],
+      "policyBeforeTeardown": {
+        "status": "not-routed",
+        "stage": "plan",
+        "reason": null
+      },
+      "policyAtLastTransition": {
+        "status": "selected",
+        "stage": "review",
+        "reason": "Selected by quota evidence, headroom and reset time among capable subscription models; economy tier breaks ties."
+      },
+      "flowBeforeTeardown": {
+        "status": "completed",
+        "stage": "review"
+      },
+      "task": {
+        "activeTaskId": null,
+        "tasks": [
+          {
+            "id": "TASK-001",
+            "section": "Готово"
+          }
+        ]
+      },
+      "flowAfterTeardown": {
+        "status": "completed",
+        "stage": "review",
+        "drained": true
+      },
+      "publicTests": {
+        "passed": 23,
+        "failed": 0,
+        "executedInThisRun": true
+      },
+      "grader": {
+        "graders": [
+          {
+            "grader": "dependency-plan",
+            "exitCode": 0,
+            "tests": 10,
+            "pass": 10,
+            "fail": 0,
+            "skipped": 0
+          },
+          {
+            "grader": "dependency-plan-completed",
+            "exitCode": 0,
+            "tests": 6,
+            "pass": 6,
+            "fail": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "instructionsPreserved": true
+    }
+  ],
+  "totals": {
+    "newProjects": 2,
+    "adaptiveRuns": 4,
+    "zeroDispatchControls": 1,
+    "dispatches": 33,
+    "toolCalls": 43,
+    "toolErrors": 1,
+    "evaluatorBlockedTools": 0,
+    "networkAttempts": 0,
+    "note": "Counts overlap across runs; grader cases must not be summed as unique tests."
+  },
+  "limitations": [
+    "Provider model calls, subscription authorization, billing and real quota depletion were not tested.",
+    "Synthetic usage is refreshed at phase boundaries; this is not per-request fallback.",
+    "Process starts and fresh usage observations are operator-driven, not automatic supervisor recovery.",
+    "Coding roles are logical fixtures; quality or speed differences between actual models cannot be inferred.",
+    "All coding runs use one user prompt; the separate multiprompt classifier defect did not affect their metrics."
+  ],
+  "validation": {
+    "behavioral": {
+      "tests": 287,
+      "pass": 287,
+      "fail": 0
+    },
+    "installedPackage": {
+      "version": "0.4.2",
+      "files": 21,
+      "providerCalls": 0,
+      "status": "passed"
+    },
+    "nativeHost": "passed",
+    "nativeRouting": {
+      "mainDispatches": 17,
+      "childDispatches": 2,
+      "helperCalls": 0,
+      "networkAttempts": 0,
+      "toolDrivenQuotaStop": "waiting preserved",
+      "depletedAdmission": "zero dispatch",
+      "recovery": "same task review"
+    },
+    "classifierRegression": {
+      "before": {
+        "pass": 2,
+        "fail": 7
+      },
+      "after": {
+        "pass": 9,
+        "fail": 0
+      }
+    },
+    "finalClassifierNativeAdmission": {
+      "status": "waiting",
+      "dispatches": 0,
+      "sourceHashes": {
+        "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535",
+        "bridgeSha256": "0eeb606760604105d7cd540341c924ff479ed13497b9137af0327b36027675f8",
+        "outcomeSha256": "8c80812952cd6dcdc437d7130f3683a92ddd62414b9e3529cf76efe2be25de71",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      }
+    },
+    "independentReview": "No remaining blockers found in changed runtime and classifier scope."
+  }
+}

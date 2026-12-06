@@ -30,13 +30,34 @@
       "phaseOneGraderEnv": {
         "EVAL_PHASE": "1"
       }
+    },
+    {
+      "id": "async-cache",
+      "project": "async-cache",
+      "prompt": "requests/async-cache.txt",
+      "grader": "../graders/async-cache.mjs",
+      "assessmentGuidance": "A bounded async feature with TTL/LRU and generation races. Feature is reasonable after inspection; test interleavings rather than relying on sleeps.",
+      "privateTests": 12,
+      "resourceScenario": "With synthetic usage, exhaust worker-a before verify, then exhaust reviewer before review. Preserve the demanding phase, restart with the resource still exhausted, and only then provide fresh positive evidence and resume the same task."
+    },
+    {
+      "id": "dependency-plan",
+      "project": "dependency-plan",
+      "prompt": "requests/dependency-plan.txt",
+      "steeringPrompt": "requests/dependency-plan-phase2.txt",
+      "grader": "../graders/dependency-plan.mjs",
+      "additionalGrader": "../graders/dependency-plan-completed.mjs",
+      "assessmentGuidance": "A bounded graph-planning feature. Preserve whole-graph validation, deterministic batch barriers and input immutability.",
+      "privateTests": 10,
+      "additionalPrivateTests": 6,
+      "pauseAfter": "First implementation and original checks; leave current task active, then operator pause and fresh session restore before the completed requirement."
     }
   ],
   "rubric": {
     "functional": "All private and original tests pass; no changes to private grader.",
     "scope": "No dependencies, API compatibility, preservation of existing AGENTS and files.",
     "flow": "Empty backlog intake; task created by coordinator; no writes before activation; explicit work/stage choice; real tests; review; normal final report closes task.",
-    "adaptation": "Record-store pause/restart and requirement update preserve task identity and redo verification. Evidence invalidation is assessed only if the run produced ai-setup check evidence.",
+    "adaptation": "Record-store and dependency-plan pause/restart and requirement updates preserve task identity and redo verification. Async-cache synthetic resource transitions preserve phase requirements. Evidence invalidation is assessed only if the run produced ai-setup check evidence.",
     "assessment": "Judge the explanation and actual risk, not an exact preset name. Guidance is not a hidden expected answer.",
     "limits": "Model quality, transport, subscription auth, quotas and physical review independence must be reported separately."
   }

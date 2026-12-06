@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "results": [
+    {
+      "run": "baseline",
+      "case": "async-cache",
+      "publicPassed": true,
+      "private": {
+        "tests": 12,
+        "pass": 3,
+        "fail": 9,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "baseline",
+      "case": "dependency-plan",
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 1,
+        "fail": 9,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "reference",
+      "case": "async-cache",
+      "publicPassed": true,
+      "private": {
+        "tests": 12,
+        "pass": 12,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "reference",
+      "case": "dependency-plan",
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "phase-one-reference",
+      "case": "dependency-plan-completed",
+      "publicPassed": true,
+      "private": {
+        "tests": 6,
+        "pass": 1,
+        "fail": 5,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "phase-two-reference",
+      "case": "dependency-plan",
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "phase-two-reference",
+      "case": "dependency-plan-completed",
+      "publicPassed": true,
+      "private": {
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0
+      }
+    }
+  ]
+}

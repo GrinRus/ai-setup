@@ -139,6 +139,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   let generation = 0;
   let turnSnapshotId = crypto.randomUUID();
   let pending = Promise.resolve();
+  const committedPolicyStops = new WeakSet();
   const settingBackups = new Map();
   const hintScopes = new Map();
   const dispatches = new Map();
@@ -223,10 +224,22 @@ export function registerFlowExtension(pi, dependencies = {}) {
       }
       return operation(signal);
     });
-    try { return await Promise.race([work, interrupted]); }
+    let settledNormally = false;
+    try {
+      const result = await Promise.race([work, interrupted]);
+      signal.throwIfAborted();
+      settledNormally = true;
+      return result;
+    }
     finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
+      const policyStop = committedPolicyStops.delete(signal);
+      // Native abort also cancels a running tool's signal. Stop only after
+      // this scoped operation settles and detaches its cancellation handler,
+      // preserving the committed routing reason. External cancellation or a
+      // timeout before settlement still takes the fail-closed path above.
+      if (settledNormally && policyStop) ctx.abort();
     }
   }
 
@@ -834,7 +847,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         preflightInterrupted = false;
         checkpoint(ctx, config);
         await transition(ctx, 'waiting', { reason: decision.reason }, signal);
-        ctx.abort();
+        committedPolicyStops.add(signal);
         return publicStatus(ctx, evaluation);
       }
       const ids = decision.candidates.map(candidate => candidate.model.id);

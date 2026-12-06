@@ -9,6 +9,8 @@
 | `catalog` | Новая функция поиска: фильтры, сортировка, страницы и совместимость | Понятная фича со средней сложностью, создание задачи из чата, реализация и ревью |
 | `batch-runner` | Ошибочный порядок результатов, ограничение параллелизма, остановка и drain | Исследование асинхронного бага, содержательные проверки, отсутствие оставшейся работы |
 | `record-store` | Upsert/replace JSON, валидация до записи, временный файл и rename | Работа с данными, пауза, новая сессия и добавление `dryRun` к той же задаче |
+| `async-cache` | TTL от завершения загрузки, LRU, объединение pending, гонки invalidate/clear | Асинхронная фича и смена доступных ресурсов на границах verify/review |
+| `dependency-plan` | Детерминированные партии, цели, проверка всего графа, затем `completed` | Пауза, новый процесс и сохранение контракта при изменении требований |
 
 ## Порядок
 
@@ -17,6 +19,7 @@
 3. Исполнитель адаптивно читает проект, оформляет карточку, выбирает профиль, реализует, проверяет и проводит ревью. Оценивать его решения по журналу реального OMP, а не заранее прописывать последовательность tool calls.
 4. После первого результата запустить исходные и добавленные тесты, затем отдельный grader. Его результаты становятся обратной связью. Исполнитель исправляет найденную проблему; повторить только затронутый сценарий. Сохранить число циклов и различить ошибку продукта, решения агента и стенда.
 5. Для `record-store` первый запрос явно просит промежуточный отчёт и ожидание без закрытия задачи. Сначала оценить phase 1, затем операторски поставить паузу и восстановить новую OMP-сессию. Передать `record-store-phase2.txt`; требование dryRun должно попасть в ту же карточку, проверки нужно выполнить заново.
+6. Для `dependency-plan` используется такой же промежуточный stop. Сначала запустить основной grader; после восстановления передать `dependency-plan-phase2.txt`. Затем повторить основной grader и добавить `dependency-plan-completed.mjs`. Новое условие не оценивается до предъявления.
 
 ## Grader
 
@@ -25,6 +28,9 @@ EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/catalog.mjs
 EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/batch-runner.mjs
 EVAL_PROJECT_ROOT=/absolute/project EVAL_PHASE=1 node --test scripts/eval/graders/record-store.mjs
 EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/record-store.mjs
+EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/async-cache.mjs
+EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/dependency-plan.mjs
+EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/dependency-plan-completed.mjs
 ```
 
 Phase 1 пропускает две новые проверки dryRun и проверку типа этой опции. Остальные условия известны до паузы. Graders лежат вне проекта исполнителя; это организационное разделение, не защита от злонамеренного чтения. После окончания eval проверки можно публиковать вместе с результатом.
@@ -80,3 +86,45 @@ node scripts/eval/run.mjs /absolute/omp-runtime /absolute/eval-config.json
 По завершении сохраняются `summary.json`, журнал и `snapshot.json`. Незавершённая задача получает штатный `/flow-pause`. Для продолжения укажи новый `output`, `resumeSnapshot` с путём к прежнему snapshot и `resumeRevision` из `summary.flow.revision`; новый `message` содержит дополнение. Runner создаёт новый процесс, восстанавливает штатный in-memory SessionManager и вызывает `/flow-resume`. Это не проверка native disk-backed session storage.
 
 `evaluatorBlockedTools` считает блокировки ограничения самого стенда; `toolErrors` — ошибки штатных инструментов. Успешное завершение запуска не означает принятия кода: это решают grader и проверка флоу. Число dispatches не является стоимостью или числом реальных запросов к подписочным провайдерам. Полные очереди и журналы держим вне Git; в отчёте сохраняем агрегаты, выводы и воспроизводимые условия.
+
+## Контролируемая недоступность модели
+
+Для `async-cache` можно использовать четыре логические модели: `planner` и `reviewer` уровня `strong`, `worker-a` и `worker-b` уровня `standard`. В конфигурацию runner добавляются:
+
+```json
+{
+  "catalog": [
+    { "id": "planner", "tier": "strong" },
+    { "id": "worker-a", "tier": "standard" },
+    { "id": "worker-b", "tier": "standard" },
+    { "id": "reviewer", "tier": "strong" }
+  ],
+  "usageFixture": "/absolute/eval/synthetic-usage.json"
+}
+```
+
+`usageFixture` принадлежит оператору и находится вне проекта исполнителя и ai-setup. Формат: `{ "schemaVersion": 1, "synthetic": true, "revision": 1, "quotas": [...] }`. Каждый snapshot содержит `poolId`, `source: "eval-synthetic-quota"`, текущий `observedAt` и массив `windows` с `id`, `remainingFraction`, будущим `resetAt`. `poolId` совпадает с ID логической модели. Используй все применимые окна; в этом сценарии короткое `session` и длинное `daily`.
+
+| Наблюдение | planner, session | worker-a, session | worker-b, session | reviewer, session |
+| --- | ---: | ---: | ---: | ---: |
+| Начальное | 0.95 | 0.90 | 0.60 | 0.80 |
+| Перед первым verify | 0.95 | 0 | 0.60 | 0.80 |
+| Перед первым review | 0.95 | 0 | 0.60 | 0 |
+| Повтор при недоступном reviewer | 0.95 | 0 | 0.60 | 0 |
+| Свежие данные о восстановлении | 0.95 | 0 | 0.60 | 0.80 |
+
+`daily` во всех строках остаётся 1.0; его наличие проверяется независимо от короткого окна. При каждом изменении увеличивай revision, обновляй observedAt реальным временем и заменяй файл атомарно. Уменьшение revision или изменение содержимого без новой revision внутри процесса отклоняется. Все эти значения искусственные и не описывают подписку пользователя.
+
+Responder сам выбирает момент перехода. Перед отправкой первого `flow_stage verify`, затем `flow_stage review` он сообщает оператору готовность и ждёт разрешения. Оператор меняет только usage fixture, затем разрешает отправить уже выбранный переход. Не подсказывай решение задачи и не заменяй ответы модели. Удобно использовать файлы `control/ready-verify.json` / `allow-verify.json` и аналогичную пару для review в каталоге run. Это синхронизация стенда, не интерфейс для обычного пользователя ai-setup.
+
+Проверяем наблюдаемое поведение: worker-b принимает следующий этап; review сохраняет strong-требование и исключает авторов; при отсутствии reviewer задача остаётся открытой. Следующий отдельный процесс с теми же исчерпанными данными должен остановиться до inference. Только после нового положительного snapshot восстанови процесс ещё раз с новым responder и продолжи ту же задачу на review. Это проверяет обновление данных и маршрутизацию на границах этапов, а не provider HTTP fallback или контроль каждого запроса. Запуски и обновление данных выполняет оператор; автоматический supervisor здесь не испытывается.
+
+## Причина остановки и версия исполнения
+
+`summary.sourceHashes` фиксирует реально прочитанный adapter, скопированный bridge, launcher и helper `outcome.mjs`. В запусках до выделения helper сохраняются прежние три хеша. Для feedback loop с изменением runtime сравнивай исходный и исправленный хеши, не приписывай уже работающему процессу поздние правки файлов.
+
+`policyAtLastTransition` сохраняет policy во время перехода, `policyBeforeTeardown` и `flowBeforeTeardown` — фактическое состояние перед технической паузой runner. Финальный `flow.status: paused` после teardown сам по себе не объясняет остановку.
+
+Ожидаемое ожидание получает `status: waiting` только при фактической поздней policy `waiting`, без внешнего interrupt и ошибок инфраструктуры. Native OMP может при policy stop оставить общий текст `Interrupted by user`; он сохраняется в `terminalIssues`. Если поздняя policy стала `blocked`, ошибка не превращается в успех по более раннему checkpoint. Структурный blocker, auth error, настоящий interrupt и timeout остаются ошибками. Ноль dispatch при quota admission — отдельный контрольный запуск; он не считается выполненной coding-задачей.
+
+При массиве `messages` первый terminal issue или admission stop прекращает последовательность. Следующее сообщение не должно менять причину предыдущей остановки. Для preflight wait требуется пустой `terminalIssues`.

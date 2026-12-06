@@ -62,6 +62,17 @@ const starts: { kind: string; id: string }[] = [];
 const lifecycleEvents: { status: string }[] = [];
 const runtimeErrors: unknown[] = [];
 const terminalAnswers: string[] = [];
+const stageResults: any[] = [];
+let mainAdapter: any, mainContext: any;
+let quotaClock = Date.now();
+let quotas: any[] = [];
+const observeQuotas = (fractions: Record<string, number>) => {
+  quotaClock++;
+  quotas = Object.entries(fractions).map(([poolId, remainingFraction]) => ({
+    poolId, source: 'omp:routing-smoke-synthetic', observedAt: new Date(quotaClock).toISOString(),
+    windows: [{ id: 'session', remainingFraction, resetAt: new Date(quotaClock + 60_000).toISOString() }],
+  }));
+};
 const handoff = (context: any) => {
   const text = (item: any) => typeof item.content === 'string' ? item.content : item.content?.map((part: any) => part.text ?? '').join('\n') ?? '';
   const message = context.messages.findLast((item: any) => item.role === 'developer' && text(item).includes('# ai-setup runtime handoff'));
@@ -85,12 +96,16 @@ const mcpFixture = {
   execute: async () => ({ content: [{ type: 'text' as const, text: 'fixture' }] }),
 };
 const factory = (pi: any) => {
-  pi.on('before_agent_start', (_event: any, ctx: any) => { starts.push({ kind: ctx.agent.kind, id: ctx.agent.id }); });
+  let adapter: any;
+  pi.on('before_agent_start', (_event: any, ctx: any) => {
+    starts.push({ kind: ctx.agent.kind, id: ctx.agent.id });
+    if (ctx.agent.kind === 'main') { mainAdapter = adapter; mainContext = ctx; }
+  });
   pi.events.on('task:subagent:lifecycle', (event: any) => { lifecycleEvents.push(event); });
-  registerFlowExtension(pi, {
+  adapter = registerFlowExtension(pi, {
     initialWork: 'feature',
     lookup, getSettingsScope: () => findScopedSettings(), loadConfig: async () => config,
-    readUsage: async () => ({ quotas: [], diagnostics: [] }),
+    now: () => quotaClock, readUsage: async () => ({ quotas: structuredClone(quotas), diagnostics: [] }),
     lifecycle: {
       beforeStart: (_ctx: any, details: any) => state.claimProject({ directory, ...details }),
       afterStage: (_ctx: any, details: any) => state.transitionProject({ directory, ...details }),
@@ -100,6 +115,7 @@ const factory = (pi: any) => {
       resume: (_ctx: any, details: any) => state.resumeProject({ directory, ...details }),
     },
   });
+  pi.on('tool_result', (event: any) => { if (event.toolName === 'flow_stage') stageResults.push(event.details); });
   pi.on('agent_end', (event: any, ctx: any) => {
     if (ctx.agent.kind === 'main' && !event.willContinue && !event.awaitingAsyncWork) {
       terminalAnswers.push([...event.messages].reverse().find((message: any) => message.role === 'assistant')?.stopReason ?? 'missing');
@@ -123,6 +139,14 @@ try {
   assert.match((await session.buildUserSkillPrompt(skill, { args: 'Inspect the fixture.' })).message, /Preserve every recorded exclusion/);
   assert.ok(session.getAllToolNames().includes(mcpFixture.name));
   assert.ok(session.getAdvertisedEvalPreludes().some(prelude => prelude.name === 'routing_fixture'));
+  observeQuotas({ planner: 0, worker: 0.8, reviewer: 0 });
+  await session.prompt('Discuss the feature when a capable planning model becomes available.');
+  assert.equal(mainAdapter.status(mainContext).status, 'waiting');
+  assert.equal(mainAdapter.status(mainContext).mode, 'intake');
+  assert.equal(models.reduce((total, model) => total + model.calls.length, 0), 0, 'Quota admission stops before the first dispatch.');
+  assert.equal((await state.readState(directory)).projects[cwd], undefined);
+  assert.equal((await listProjectTasks(cwd)).activeTaskId, null);
+  observeQuotas({ planner: 0.95, worker: 0.8, reviewer: 0.7 });
   await session.prompt('Discuss a small feature; do not make a task card by hand.');
   assert.equal((await state.readState(directory)).projects[cwd], undefined, 'Discussion does not acquire task ownership.');
   assert.equal((await listProjectTasks(cwd)).activeTaskId, null);
@@ -185,11 +209,30 @@ try {
   assert.equal(lifecycleEvents.filter(event => event.status === 'completed').length, 2);
   assert.equal(compressor.modelKey(), undefined);
   assert.equal(hintModel.calls.length, 0);
+  observeQuotas({ planner: 0.95, worker: 0.8, reviewer: 0 });
   models[1].push({ content: [{ type: 'toolCall', id: 'tool-review-stage', name: 'flow_stage', arguments: { stage: 'review' } }] });
-  await session.prompt('Select independent review and return a word in the same user turn.');
+  await session.prompt('Select independent review; wait if its resource is exhausted.');
+  assert.equal(stageResults.at(-1).status, 'waiting', 'The native tool signal cancellation must not erase the committed quota decision.');
+  assert.match(stageResults.at(-1).reason, /quota recovery/);
+  assert.equal(mainAdapter.status(mainContext).status, 'waiting');
+  assert.equal(mainAdapter.status(mainContext).stage, 'review');
+  assert.equal((await state.readState(directory)).projects[cwd].status, 'waiting');
+  assert.equal((await state.readState(directory)).projects[cwd].stage, 'review');
+  assert.equal(models[2].calls.length, 0);
+  assert.deepEqual(lookup('retry.fallbackChains')!.get(settings).default, []);
+  const waitingCounts = models.map(model => model.calls.length);
+  await session.prompt('Continue the same review only if its resource is available.');
+  assert.deepEqual(models.map(model => model.calls.length), waitingCounts, 'Waiting admission dispatches neither the reviewer nor a weak fallback.');
+  assert.equal(mainAdapter.status(mainContext).status, 'waiting');
+  quotaClock += 60_001;
+  observeQuotas({ planner: 0.95, worker: 0.8, reviewer: 0.7 });
+  models[2].push({ content: [{ type: 'toolCall', id: 'tool-review-recovered', name: 'flow_stage', arguments: { stage: 'review' } }] });
+  await session.prompt('Continue this same task after fresh quota recovery; confirm review and return a word.');
   assert.equal(session.model?.id, 'reviewer', 'Independent review excludes every previously admitted planner/worker fallback.');
   assert.equal(handoff(models[2].calls.at(-1)!.context).stage, 'review');
   assert.equal(handoff(models[2].calls.at(-1)!.context).taskId, nativeTask);
+  assert.equal((await listProjectTasks(cwd)).activeTaskId, nativeTask);
+  assert.equal((await state.readState(directory)).projects[cwd].status, 'running');
 
   // The phase barrier must release after the children finish. A phase change
   // and a write generated together by the old model must never execute as one
@@ -249,7 +292,9 @@ console.log(JSON.stringify({ nativeRouting: 'passed', mainDispatches: models.red
   modelTransition: 'intake -> planner -> worker -> reviewer -> planner -> reviewer -> intake',
   memoryChildren: 2, childDispatches: 2, childStorage: 'in-memory', mixedPhaseBatch: 'blocked', nativeHintCalls: hintModel.calls.length,
   skillsAndMcp: 'preserved', classifiedWork: 'feature', independentReview: 'passed', chatActivation: 'passed', sameTurnStateHandoff: 'passed',
-  intakeWrites: 'blocked', interruptedFinish: 'blocked', terminalFinish: 'passed', networkAttempts }));
+  intakeWrites: 'blocked', interruptedFinish: 'blocked', terminalFinish: 'passed',
+  syntheticQuota: { intakeAdmission: 'zero dispatch', toolStop: 'waiting preserved', demandingPhase: 'review retained',
+    depletedAdmission: 'zero dispatch', recovery: 'fresh snapshot; same task reviewer' }, networkAttempts }));
 // The pinned host keeps idle background timers after disposal. Only leave here
 // after every assertion and awaited cleanup succeeded; never exit in finally.
 process.exit(0);

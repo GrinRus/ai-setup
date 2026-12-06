@@ -111,7 +111,7 @@ function host(options = {}) {
     } },
     ui: { notify: (message, level) => notices.push({ message, level }) },
     addAdditionalContext: context => additionalContexts.push(context),
-    abort: () => { aborted++; order.push('abort'); }, waitForIdle: async () => {},
+    abort: () => { aborted++; order.push('abort'); options.onAbort?.(); }, waitForIdle: async () => {},
     isIdle: () => idle,
     getAsyncJobSnapshot: () => structuredClone(snapshot),
     cancelAsyncJob: id => {
@@ -192,6 +192,7 @@ function host(options = {}) {
         transitions.push(details); order.push(details.status);
         runtimeState.revision++;
         Object.assign(runtimeState.projects['/project'], details);
+        await options.afterStage?.(details);
       },
       beginStop: async (_ctx, details) => {
         const record = { ...details, status: 'stopping', stopIntent: details.targetStatus, drained: false };
@@ -1121,6 +1122,105 @@ test('a waiting demanding phase is persisted instead of silently restoring the p
   await restored.events.get('before_agent_start')({ systemPrompt: [] }, restored.ctx);
   assert.equal(restored.adapter.status(restored.ctx).stage, 'review');
   assert.equal(restored.switched.length, 0);
+});
+
+test('a committed tool quota stop survives native cancellation of its tool signal and recovers at the same review', async () => {
+  const nativeTool = new AbortController();
+  const h = host({ initialWork: 'feature', models: [model('worker', 'standard'), model('reviewer', 'strong')],
+    onAbort: () => nativeTool.abort(),
+  });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  const exhausted = { poolId: 'reviewer', source: 'omp:test', observedAt: new Date(instant).toISOString(),
+    windows: [{ id: 'session', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }],
+  };
+  h.setQuotas([exhausted]);
+  const result = await h.tools.get('flow_stage').execute('quota-review', { stage: 'review' }, nativeTool.signal, undefined, h.ctx);
+  assert.equal(nativeTool.signal.aborted, true, 'Native stop still cancels the running agent/tool.');
+  assert.equal(result.details.status, 'waiting');
+  assert.match(result.details.reason, /quota recovery/);
+  assert.equal(h.adapter.status(h.ctx).status, 'waiting');
+  assert.equal(h.runtimeState.projects['/project'].stage, 'review');
+  assert.equal(h.runtimeState.projects['/project'].status, 'waiting');
+  assert.equal(h.entries.at(-1).data.stage, 'review');
+  assert.equal(h.switched.length, 1, 'No reviewer or weak substitute is dispatched after exhaustion.');
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope).default, []);
+  assert.equal(h.events.get('tool_call')({ toolName: 'write' }, h.ctx).block, true);
+
+  const restored = host({ initialWork: 'feature', models: h.config.models, entries: h.entries,
+    runtimeState: h.runtimeState, initialStage: 'implement', quotas: [exhausted] });
+  await restored.events.get('before_agent_start')({ systemPrompt: [] }, restored.ctx);
+  assert.equal(restored.adapter.status(restored.ctx).status, 'waiting');
+  assert.equal(restored.adapter.status(restored.ctx).stage, 'review');
+  assert.equal(restored.switched.length, 0, 'Admission stays stopped while the reviewer is exhausted.');
+
+  restored.setClock(instant + 60_001);
+  restored.setQuotas([{ ...exhausted, observedAt: new Date(instant + 60_001).toISOString(),
+    windows: [{ id: 'session', remainingFraction: 0.8, resetAt: new Date(instant + 120_000).toISOString() }],
+  }]);
+  await restored.events.get('before_agent_start')({ systemPrompt: [] }, restored.ctx);
+  assert.equal(restored.adapter.status(restored.ctx).status, 'selected');
+  assert.equal(restored.adapter.status(restored.ctx).taskId, 'TASK-1');
+  assert.equal(restored.adapter.status(restored.ctx).stage, 'review');
+  assert.equal(restored.ctx.models.current().id, 'reviewer');
+});
+
+test('a committed structural or authentication stop keeps its policy reason when native abort cancels the tool', async () => {
+  for (const options of [
+    { models: [model('strong', 'strong')], initialWork: 'feature' },
+    { authSource: { kind: 'env', concrete: true } },
+  ]) {
+    const nativeTool = new AbortController();
+    const h = host({ ...options, onAbort: () => nativeTool.abort() });
+    const result = await h.tools.get('flow_stage').execute('unusable-models', { stage: 'implement' }, nativeTool.signal, undefined, h.ctx);
+    assert.equal(result.details.status, 'blocked');
+    assert.match(result.details.reason, /No enabled subscription model|independent/);
+    assert.doesNotMatch(result.details.reason, /cancelled|interrupted/);
+    assert.equal(h.adapter.status(h.ctx).reason, result.details.reason);
+    assert.equal(h.switched.length, 0);
+    assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope).default, []);
+  }
+});
+
+test('external cancellation during a quota transition remains blocked instead of becoming an expected policy stop', async () => {
+  const external = new AbortController();
+  const h = host({ models: [model('worker', 'standard'), model('reviewer', 'strong')],
+    quotas: [{ poolId: 'reviewer', source: 'omp:test', observedAt: new Date(instant).toISOString(),
+      windows: [{ id: 'session', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }],
+    }],
+    afterStage: details => { if (details.status === 'waiting') external.abort(new Error('Operator cancelled routing')); },
+    onAbort: () => external.abort(),
+  });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  const result = await h.tools.get('flow_stage').execute('cancel-review', { stage: 'review' }, external.signal, undefined, h.ctx);
+  assert.equal(result.isError, true);
+  assert.equal(result.details.status, 'blocked');
+  assert.match(result.content[0].text, /Operator cancelled routing/);
+  assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+  assert.match(h.adapter.status(h.ctx).reason, /Operator cancelled routing/);
+  assert.equal(h.switched.length, 1);
+  assert.equal(h.events.get('tool_call')({ toolName: 'write' }, h.ctx).block, true);
+});
+
+test('a hanging quota transition times out and cannot become an expected wait after settling late', async () => {
+  const gate = Promise.withResolvers();
+  const nativeTool = new AbortController();
+  const h = host({ preflightTimeoutMs: 20, models: [model('worker', 'standard'), model('reviewer', 'strong')],
+    quotas: [{ poolId: 'reviewer', source: 'omp:test', observedAt: new Date(instant).toISOString(),
+      windows: [{ id: 'session', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }],
+    }],
+    afterStage: details => details.status === 'waiting' ? gate.promise : undefined,
+    onAbort: () => nativeTool.abort(),
+  });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  const result = await h.tools.get('flow_stage').execute('hung-quota-transition', { stage: 'review' }, nativeTool.signal, undefined, h.ctx);
+  assert.equal(result.details.status, 'blocked');
+  assert.match(result.content[0].text, /preflight timed out/);
+  gate.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+  assert.match(h.adapter.status(h.ctx).reason, /preflight timed out/);
+  assert.equal(h.switched.length, 1);
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope).default, []);
 });
 
 test('status exposes every safe quota window and remains inspectable while paused', async () => {

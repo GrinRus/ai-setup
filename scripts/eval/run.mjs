@@ -1,5 +1,6 @@
 import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,6 +15,7 @@ try {
   }
   const runtime = await realpath(resolve(runtimeArg));
   const configuration = JSON.parse(await readFile(resolve(configArg), 'utf8'));
+  configuration.launcherSha256 = createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex');
   if (!isAbsolute(configuration.project ?? '') || !isAbsolute(configuration.output ?? '')) {
     throw new Error('project and output must be absolute paths');
   }
@@ -23,6 +25,13 @@ try {
   const inside = (parent, child) => { const rel = relative(parent, child); return rel === '' || !rel.startsWith('..') && !isAbsolute(rel); };
   if (inside(root, configuration.project) || inside(configuration.project, root)) throw new Error('Use an isolated fixture project, not the ai-setup checkout or its parent');
   if (inside(configuration.project, configuration.output) || inside(root, configuration.output)) throw new Error('Keep raw eval output outside both the fixture project and ai-setup checkout');
+  if (configuration.usageFixture !== undefined) {
+    if (!isAbsolute(configuration.usageFixture)) throw new Error('usageFixture must be an absolute operator-owned file path');
+    configuration.usageFixture = await realpath(configuration.usageFixture);
+    if (inside(configuration.project, configuration.usageFixture) || inside(root, configuration.usageFixture)) {
+      throw new Error('Keep synthetic quota control outside the fixture project and ai-setup checkout');
+    }
+  }
   const bun = join(runtime, 'node_modules', '.bin', 'bun');
   await access(bun);
   const installed = JSON.parse(await readFile(join(runtime, 'node_modules', '@oh-my-pi', 'pi-coding-agent', 'package.json'), 'utf8'));

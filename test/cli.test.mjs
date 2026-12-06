@@ -468,7 +468,8 @@ test('attach previews an existing project without changes, then applies the non-
 test('version and portable agent guide are available without a configured profile', async () => {
   const version = await run(['--version']);
   assert.equal(version.code, 0, version.stderr);
-  assert.equal(version.stdout.trim(), 'ai-setup/0.4.0');
+  const packageVersion = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
+  assert.equal(version.stdout.trim(), `ai-setup/${packageVersion}`);
   const location = await run(['guide', '--path']);
   assert.equal(location.code, 0, location.stderr);
   assert.ok(path.isAbsolute(location.stdout.trim()));

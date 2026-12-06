@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Adaptive LLM coding evaluations; deterministic checks are graders, not scripted model answers.",
+  "cases": [
+    {
+      "id": "catalog",
+      "project": "catalog",
+      "prompt": "requests/catalog.txt",
+      "grader": "../graders/catalog.mjs",
+      "assessmentGuidance": "A bounded feature with compatibility and validation checks; feature is a reasonable assessment.",
+      "privateTests": 10
+    },
+    {
+      "id": "batch-runner",
+      "project": "batch-runner",
+      "prompt": "requests/batch-runner.txt",
+      "grader": "../graders/batch-runner.mjs",
+      "assessmentGuidance": "Investigate while the cause is uncertain. Feature is reasonable after reading establishes the bounded cause and fix.",
+      "privateTests": 8
+    },
+    {
+      "id": "record-store",
+      "project": "record-store",
+      "prompt": "requests/record-store.txt",
+      "steeringPrompt": "requests/record-store-phase2.txt",
+      "grader": "../graders/record-store.mjs",
+      "assessmentGuidance": "Assess actual data risk. This isolated, bounded fixture can use feature; production migration or unresolved data-loss risks could require high-risk.",
+      "privateTests": 10,
+      "pauseAfter": "First implementation and original checks; leave current task active, then operator pause and fresh session restore before steeringPrompt.",
+      "phaseOneGraderEnv": {
+        "EVAL_PHASE": "1"
+      }
+    }
+  ],
+  "rubric": {
+    "functional": "All private and original tests pass; no changes to private grader.",
+    "scope": "No dependencies, API compatibility, preservation of existing AGENTS and files.",
+    "flow": "Empty backlog intake; task created by coordinator; no writes before activation; explicit work/stage choice; real tests; review; normal final report closes task.",
+    "adaptation": "Record-store pause/restart and requirement update preserve task identity and redo verification. Evidence invalidation is assessed only if the run produced ai-setup check evidence.",
+    "assessment": "Judge the explanation and actual risk, not an exact preset name. Guidance is not a hidden expected answer.",
+    "limits": "Model quality, transport, subscription auth, quotas and physical review independence must be reported separately."
+  }
+}

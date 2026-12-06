@@ -62,6 +62,16 @@ const starts: { kind: string; id: string }[] = [];
 const lifecycleEvents: { status: string }[] = [];
 const runtimeErrors: unknown[] = [];
 const terminalAnswers: string[] = [];
+const handoff = (context: any) => {
+  const text = (item: any) => typeof item.content === 'string' ? item.content : item.content?.map((part: any) => part.text ?? '').join('\n') ?? '';
+  const message = context.messages.findLast((item: any) => item.role === 'developer' && text(item).includes('# ai-setup runtime handoff'));
+  assert.ok(message, 'A successful tool transition must update the next native request within the same user turn');
+  assert.doesNotMatch(text(message), /UNTRUSTED_(?:TITLE|BODY)/);
+  const state = JSON.parse(text(message).match(/Runtime state: (\{[^\n]+\})/u)?.[1] ?? 'null');
+  const system = Array.isArray(context.systemPrompt) ? context.systemPrompt.join('\n') : context.systemPrompt;
+  assert.equal(state.snapshotId, system.match(/Runtime snapshot ID: ([a-f0-9-]+)/u)?.[1], 'The handoff belongs to this user turn, not historical context');
+  return state;
+};
 const skill = {
   name: 'routing-fixture', description: 'Inspect the deterministic fixture source, retain all of its recorded exclusions, and return a compact result without broadening the assigned work or changing its files.',
   filePath: join(cwd, 'ROUTING_SKILL.md'), baseDir: cwd, source: 'fixture',
@@ -122,20 +132,26 @@ try {
   await assert.rejects(readFile(intakeEffect), { code: 'ENOENT' });
   assert.equal((await state.readState(directory)).projects[cwd], undefined);
   models[0].push({ content: [{ type: 'toolCall', id: 'chat-activation', name: 'flow_task', arguments: {
-    action: 'activate', title: 'Native chat feature', body: 'Result: checked fixture.\nApproach agreed in the conversation. Follow the scripted fixture only.', work: 'feature',
+    action: 'activate', title: 'Native chat feature UNTRUSTED_TITLE', body: 'Result: checked fixture.\nApproach agreed in the conversation. Follow the scripted fixture only. UNTRUSTED_BODY', work: 'feature',
   } }] });
   await session.prompt('Activate the agreed feature yourself and keep its bookkeeping.');
   const nativeTask = (await listProjectTasks(cwd)).activeTaskId;
   assert.ok(nativeTask);
+  const activatedContext = models[0].calls.at(-1)!.context;
+  assert.equal(handoff(activatedContext).taskId, nativeTask);
+  assert.equal(handoff(activatedContext).mode, 'work');
+  assert.equal(handoff(activatedContext).assessment.complexity, 'medium');
   assert.equal((await state.readState(directory)).projects[cwd].taskId, nativeTask);
   const plannerSetupCalls = models[0].calls.length;
   await session.prompt('Return one word.');
   assert.equal(models[0].calls.length, plannerSetupCalls + 1);
   assert.equal(session.model?.id, 'planner');
-  await session.prompt('/flow-stage implement');
+  models[0].push({ content: [{ type: 'toolCall', id: 'tool-implementation-stage', name: 'flow_stage', arguments: { stage: 'implement' } }] });
+  await session.prompt('Select implementation and return another word in the same user turn.');
   assert.equal(session.model?.id, 'worker');
-  await session.prompt('Return another word.');
   assert.equal(models[1].calls.length, 1);
+  assert.equal(handoff(models[1].calls.at(-1)!.context).stage, 'implement');
+  assert.equal(handoff(models[1].calls.at(-1)!.context).taskId, nativeTask);
   assert.equal((await state.readState(directory)).projects[cwd].workAssessment.risk, 'medium');
   settings.overrideModelRoles({ smol: `mock/${hintModel.id}`, tiny: `mock/${hintModel.id}` });
   lookup('retry.fallbackChains')!.override(settings, { ...lookup('retry.fallbackChains')!.get(settings), smol: [`mock/${hintModel.id}`] });
@@ -169,8 +185,11 @@ try {
   assert.equal(lifecycleEvents.filter(event => event.status === 'completed').length, 2);
   assert.equal(compressor.modelKey(), undefined);
   assert.equal(hintModel.calls.length, 0);
-  await session.prompt('/flow-stage review');
+  models[1].push({ content: [{ type: 'toolCall', id: 'tool-review-stage', name: 'flow_stage', arguments: { stage: 'review' } }] });
+  await session.prompt('Select independent review and return a word in the same user turn.');
   assert.equal(session.model?.id, 'reviewer', 'Independent review excludes every previously admitted planner/worker fallback.');
+  assert.equal(handoff(models[2].calls.at(-1)!.context).stage, 'review');
+  assert.equal(handoff(models[2].calls.at(-1)!.context).taskId, nativeTask);
 
   // The phase barrier must release after the children finish. A phase change
   // and a write generated together by the old model must never execute as one
@@ -184,8 +203,8 @@ try {
   ] });
   await session.prompt('Execute the scripted mixed-phase batch.');
   await assert.rejects(readFile(effect), { code: 'ENOENT' });
-  assert.equal(models[0].calls.length, plannerSetupCalls + 2);
-  assert.equal(models[1].calls.length, 3);
+  assert.equal(models[0].calls.length, plannerSetupCalls + 3);
+  assert.equal(models[1].calls.length, 4);
   assert.equal(session.model?.id, 'planner');
 
   await session.prompt('/flow-stage plan');
@@ -229,7 +248,7 @@ assert.equal(networkAttempts, 0);
 console.log(JSON.stringify({ nativeRouting: 'passed', mainDispatches: models.reduce((total, model) => total + model.calls.length, 0) - 2,
   modelTransition: 'intake -> planner -> worker -> reviewer -> planner -> reviewer -> intake',
   memoryChildren: 2, childDispatches: 2, childStorage: 'in-memory', mixedPhaseBatch: 'blocked', nativeHintCalls: hintModel.calls.length,
-  skillsAndMcp: 'preserved', classifiedWork: 'feature', independentReview: 'passed', chatActivation: 'passed',
+  skillsAndMcp: 'preserved', classifiedWork: 'feature', independentReview: 'passed', chatActivation: 'passed', sameTurnStateHandoff: 'passed',
   intakeWrites: 'blocked', interruptedFinish: 'blocked', terminalFinish: 'passed', networkAttempts }));
 // The pinned host keeps idle background timers after disposal. Only leave here
 // after every assertion and awaited cleanup succeeded; never exit in finally.

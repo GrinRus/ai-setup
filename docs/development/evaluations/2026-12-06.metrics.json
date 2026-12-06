@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-06",
+  "baselineVersion": "0.4.0",
+  "baselineCommit": "07b132e82a66ca7e4ccdce90f8366f53f2e60efa",
+  "resultVersion": "0.4.1",
+  "host": {
+    "omp": "19.3.0",
+    "bun": "1.4.4",
+    "node": "24.22.3"
+  },
+  "method": "Real OMP tools and ai-setup policy; adaptive live LLM responder over a manual file bridge. Logical models, auth and quota sources are fixtures.",
+  "subscriptionsTested": false,
+  "distinctPhysicalModelsTested": false,
+  "nativeDiskSessionsTested": false,
+  "nativeSubagentsInAdaptiveRuns": false,
+  "runs": [
+    {
+      "id": "catalog-initial",
+      "dispatches": 12,
+      "logicalModelCalls": {
+        "planner": 4,
+        "worker": 5,
+        "reviewer": 3
+      },
+      "toolCalls": 16,
+      "nativeToolErrorsRecovered": 0,
+      "evaluatorBlocks": 0,
+      "networkAttempts": 0,
+      "publicTestsPassed": 10,
+      "grader": {
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0
+      },
+      "taskStatus": "completed",
+      "drained": true,
+      "taskId": "TASK-001",
+      "activeTaskId": null
+    },
+    {
+      "id": "batch-runner",
+      "dispatches": 18,
+      "logicalModelCalls": {
+        "planner": 4,
+        "worker": 10,
+        "reviewer": 4
+      },
+      "toolCalls": 19,
+      "nativeToolErrorsRecovered": 1,
+      "evaluatorBlocks": 0,
+      "networkAttempts": 0,
+      "publicTestsPassed": 11,
+      "grader": {
+        "tests": 8,
+        "pass": 8,
+        "fail": 0,
+        "skipped": 0
+      },
+      "taskStatus": "completed",
+      "drained": true,
+      "taskId": "TASK-001",
+      "activeTaskId": null
+    },
+    {
+      "id": "record-store-base",
+      "dispatches": 11,
+      "logicalModelCalls": {
+        "planner": 4,
+        "worker": 4,
+        "reviewer": 3
+      },
+      "toolCalls": 13,
+      "nativeToolErrorsRecovered": 0,
+      "evaluatorBlocks": 0,
+      "networkAttempts": 0,
+      "publicTestsPassed": 9,
+      "grader": {
+        "tests": 10,
+        "pass": 8,
+        "fail": 0,
+        "skipped": 2
+      },
+      "taskStatus": "paused",
+      "drained": true,
+      "taskId": "TASK-001",
+      "activeTaskId": "TASK-001"
+    },
+    {
+      "id": "record-store-resume",
+      "dispatches": 10,
+      "logicalModelCalls": {
+        "reviewer": 3,
+        "worker": 7
+      },
+      "toolCalls": 10,
+      "nativeToolErrorsRecovered": 1,
+      "evaluatorBlocks": 0,
+      "networkAttempts": 0,
+      "publicTestsPassed": 12,
+      "grader": {
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0
+      },
+      "taskStatus": "completed",
+      "drained": true,
+      "taskId": "TASK-001",
+      "activeTaskId": null
+    },
+    {
+      "id": "catalog-after-handoff-fix",
+      "dispatches": 11,
+      "logicalModelCalls": {
+        "planner": 4,
+        "worker": 4,
+        "reviewer": 3
+      },
+      "toolCalls": 14,
+      "nativeToolErrorsRecovered": 0,
+      "evaluatorBlocks": 0,
+      "networkAttempts": 0,
+      "publicTestsPassed": 17,
+      "grader": {
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0
+      },
+      "taskStatus": "completed",
+      "drained": true,
+      "taskId": "TASK-001",
+      "activeTaskId": null
+    }
+  ],
+  "totals": {
+    "adaptiveRuns": 5,
+    "scenarios": 3,
+    "dispatches": 62,
+    "toolCalls": 72,
+    "recoveredToolErrors": 2
+  },
+  "regressions": {
+    "projectTestsPassed": 274,
+    "installedPackage": "passed; 21 runtime/user files; 0 provider calls",
+    "nativeHost": "passed; same-turn state handoff, scoped snapshotId, children, review reservation, phase barrier, interrupted finish, usage fixtures",
+    "independentPatchReview": "no confirmed remaining blocker in the changed scope"
+  }
+}

@@ -37,6 +37,7 @@ function host(options = {}) {
   const commands = new Map();
   const tools = new Map();
   const notices = [];
+  const additionalContexts = [];
   const switched = [];
   const transitions = [];
   const order = [];
@@ -109,6 +110,7 @@ function host(options = {}) {
       credentials: { hasSubscription: () => options.nativeSubscription !== false },
     } },
     ui: { notify: (message, level) => notices.push({ message, level }) },
+    addAdditionalContext: context => additionalContexts.push(context),
     abort: () => { aborted++; order.push('abort'); }, waitForIdle: async () => {},
     isIdle: () => idle,
     getAsyncJobSnapshot: () => structuredClone(snapshot),
@@ -215,7 +217,7 @@ function host(options = {}) {
     },
   });
   return {
-    config, ctx, pi, scope, lookup, events, commands, tools, entries, switched, notices, transitions, adapter, order, runtimeState, bus,
+    config, ctx, pi, scope, lookup, events, commands, tools, entries, switched, notices, additionalContexts, transitions, adapter, order, runtimeState, bus,
     setQuotas: value => { quotas = value; },
     setBillingEvidence: value => { billingEvidence = value; },
     setClock: value => { clock = value; },
@@ -661,6 +663,48 @@ test('empty backlog admits discussion with subscription routing but no ownership
 
 const taskCall = (h, params) => h.tools.get('flow_task').execute('task-call', params, undefined, undefined, h.ctx);
 const finalAnswer = (extra = {}) => ({ messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Checked diff and report.' }], stopReason: 'stop' }], ...extra });
+
+test('same-turn task and phase handoffs refresh trusted runtime facts without elevating task text', async () => {
+  const h = host({ noActive: true, contextText: 'No active task.', taskSource: { kind: 'board', path: 'backlog/README.md' } });
+  const initial = await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  const latest = () => {
+    const text = h.additionalContexts.at(-1);
+    assert.ok(text, 'Each successful task or phase tool must attach the current state to the next request');
+    assert.doesNotMatch(text, /UNTRUSTED_(?:TITLE|BODY|PROGRESS|REASON)/);
+    return JSON.parse(text.match(/Runtime state: (\{[^\n]+\})/u)?.[1] ?? 'null');
+  };
+  assert.equal(h.additionalContexts.length, 0, 'Initial admission is already represented by the start-of-turn snapshot');
+  const activated = await taskCall(h, { action: 'activate', title: 'UNTRUSTED_TITLE', body: 'UNTRUSTED_BODY', work: 'feature', reason: 'UNTRUSTED_REASON' });
+  assert.equal(activated.isError, false);
+  assert.deepEqual({ mode: latest().mode, taskId: latest().taskId, stage: latest().stage, assessment: latest().assessment }, {
+    mode: 'work', taskId: activated.details.id, stage: 'plan',
+    assessment: { type: 'implementation', complexity: 'medium', risk: 'medium', uncertainty: 'low' },
+  });
+  assert.match(initial.systemPrompt.join('\n'), /start-of-turn snapshot/);
+  assert.equal(latest().snapshotId, initial.systemPrompt.join('\n').match(/Runtime snapshot ID: ([a-f0-9-]+)/u)?.[1]);
+  const implemented = await h.tools.get('flow_stage').execute('phase', { stage: 'implement' }, undefined, undefined, h.ctx);
+  assert.equal(implemented.isError, false);
+  assert.equal(latest().stage, 'implement');
+  assert.equal(latest().reviewRequired, true);
+  const progress = await taskCall(h, { action: 'update', progress: 'UNTRUSTED_PROGRESS' });
+  assert.equal(progress.isError, false);
+  assert.equal(latest().taskRevision, progress.details.revision);
+  const review = await h.tools.get('flow_stage').execute('phase', { stage: 'review' }, undefined, undefined, h.ctx);
+  assert.equal(review.isError, false);
+  assert.equal(latest().stage, 'review');
+  const count = h.additionalContexts.length;
+  const rejected = await taskCall(h, { action: 'update', body: 'UNTRUSTED_BODY', expectedRevision: h.taskInventory().revision });
+  assert.equal(rejected.isError, true);
+  assert.equal(h.additionalContexts.length, count, 'Rejected updates cannot publish a successful state handoff');
+  const finishing = await taskCall(h, { action: 'finish', progress: 'UNTRUSTED_PROGRESS' });
+  assert.equal(finishing.isError, false);
+  assert.equal(latest().completionPending, true);
+  const completedSnapshot = latest().snapshotId;
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  const nextTurn = await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  assert.notEqual(nextTurn.systemPrompt.join('\n').match(/Runtime snapshot ID: ([a-f0-9-]+)/u)?.[1], completedSnapshot,
+    'Historical handoffs cannot override a new user turn after completion');
+});
 
 test('a chat request becomes a draft and then agent-classified owned work without a manual task card', async () => {
   const h = host({ noActive: true, taskSource: { kind: 'board', path: 'backlog/README.md' } });

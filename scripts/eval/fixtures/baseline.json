@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "results": [
+    {
+      "run": "baseline",
+      "case": "catalog",
+      "phase": 2,
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 1,
+        "fail": 9,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "baseline",
+      "case": "batch-runner",
+      "phase": 2,
+      "publicPassed": true,
+      "private": {
+        "tests": 8,
+        "pass": 3,
+        "fail": 5,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "baseline",
+      "case": "record-store",
+      "phase": 1,
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 0,
+        "fail": 8,
+        "skipped": 2
+      }
+    },
+    {
+      "run": "baseline",
+      "case": "record-store",
+      "phase": 2,
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 0,
+        "fail": 10,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "reference",
+      "case": "catalog",
+      "phase": 2,
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "reference",
+      "case": "batch-runner",
+      "phase": 2,
+      "publicPassed": true,
+      "private": {
+        "tests": 8,
+        "pass": 8,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "reference",
+      "case": "record-store",
+      "phase": 1,
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 8,
+        "fail": 0,
+        "skipped": 2
+      }
+    },
+    {
+      "run": "reference",
+      "case": "record-store",
+      "phase": 2,
+      "publicPassed": true,
+      "private": {
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0
+      }
+    }
+  ]
+}

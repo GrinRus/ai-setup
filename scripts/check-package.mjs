@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 // Exercise the installed package, not a symlink to this source checkout.
@@ -21,7 +21,7 @@ try {
   const packed = JSON.parse((await call('npm', ['pack', '--json', '--pack-destination', temporary], source)).stdout)[0];
   const files = packed.files.map(file => file.path);
   for (const required of ['src/cli.mjs', 'extensions/omp/index.ts', 'config/upstream.json', 'templates/project/AGENTS.md',
-    'skills/ai-setup/SKILL.md', 'docs/configuration.md', 'docs/model-policy.md', 'src/work-planning.mjs']) assert.ok(files.includes(required), `Package includes ${required}`);
+    'skills/ai-setup/SKILL.md', 'docs/configuration.md', 'docs/model-policy.md', 'src/work-planning.mjs', 'src/task-store.mjs']) assert.ok(files.includes(required), `Package includes ${required}`);
   assert.ok(files.every(file => !/^(?:AGENTS\.md$|BACKLOG\.md$|\.github\/|test\/|scripts\/|docs\/development\/)/u.test(file)), 'Maintainer-only files are not installed');
   await call('npm', ['install', '--global', '--prefix', prefix, '--ignore-scripts', '--no-audit', '--no-fund', path.join(temporary, packed.filename)]);
   const binary = path.join(prefix, 'bin', 'ai-setup');
@@ -53,7 +53,24 @@ try {
   assert.ok(guidePath.startsWith(`${prefix}${path.sep}`), 'Guide is resolved from the installed package');
   assert.equal(await run(['guide']), await readFile(guidePath, 'utf8'));
 
-  await writeFile(path.join(project, '.ai-setup', 'TASK.md'), '# PACK-1 — Installed CLI smoke\n\nРезультат: source resources resolve from the installed package.\n\nГотово, когда: the local check passes.\n\nПодход согласован: verify the packed CLI without providers.\n\nПрогресс:\n- Проверяем установленную команду.\n');
+  await writeFile(setup.profile.path, JSON.stringify({ schemaVersion: 1, models: [{
+    id: 'fixture/strong', provider: 'fixture', modelId: 'strong', accountId: 'fixture-account',
+    poolId: 'fixture-pool', physicalModel: 'fixture-model', tier: 'strong', capabilities: ['code', 'tools'],
+    billing: 'subscription', enabled: true,
+  }] }));
+  const discussion = await json(['start', '--dry-run']);
+  assert.equal(discussion.status, 'launch_ready');
+  assert.equal(discussion.workMode, 'intake');
+  assert.equal(discussion.taskId, null);
+  // Use the installed task store, just as flow_task does. The user need not
+  // prepare a task card or know its path before opening the conversation.
+  const { saveProjectTask, listProjectTasks } = await import(new URL('./task-store.mjs', pathToFileURL(await realpath(binary))).href);
+  const snapshot = await listProjectTasks(project);
+  const draft = await saveProjectTask(project, { id: 'PACK-1', title: 'Installed CLI smoke',
+    body: 'Результат: source resources resolve from the installed package.\n\nГотово, когда: the local check passes.\n\nПодход согласован: verify the packed CLI without providers.\n\nПрогресс:\n- Проверяем установленную команду.',
+    expectedRevision: snapshot.revision });
+  assert.equal(draft.activeTaskId, null);
+  await saveProjectTask(project, { id: draft.id, section: 'Сейчас', expectedRevision: draft.revision });
   await writeFile(path.join(project, 'feature.txt'), 'checked input\n');
   const context = await run(['context']);
   assert.match(context, /Existing team rules/u);
@@ -62,18 +79,15 @@ try {
   assert.equal(check.status, 'passed');
   assert.equal((await json(['verify', '--evidence', check.reportPath])).valid, true);
 
-  await writeFile(setup.profile.path, JSON.stringify({ schemaVersion: 1, models: [{
-    id: 'fixture/strong', provider: 'fixture', modelId: 'strong', accountId: 'fixture-account',
-    poolId: 'fixture-pool', physicalModel: 'fixture-model', tier: 'strong', capabilities: ['code', 'tools'],
-    billing: 'subscription', enabled: true,
-  }] }));
   const start = await json(['start', '--dry-run']);
   assert.equal(start.status, 'launch_ready');
+  assert.equal(start.workMode, 'work');
+  assert.equal(start.taskId, 'PACK-1');
   assert.ok(start.extension.startsWith(`${prefix}${path.sep}`), 'Policy is resolved from the installed package');
   assert.equal(env.HOME, process.env.HOME, 'The user HOME was not replaced');
   process.stdout.write(`${JSON.stringify({ status: 'passed', version, packageFiles: files.length,
     tested: ['installed executable', 'setup idempotency', 'attachment preview/apply', 'preserved project files',
-      'diagnostic connect', 'portable guide', 'task-aware plan', 'task context', 'check/verify', 'start dry run'], providerCalls: 0 })}\n`);
+      'diagnostic connect', 'portable guide', 'task-aware plan', 'discussion without a task', 'separate task cards', 'task context', 'check/verify', 'start dry run'], providerCalls: 0 })}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 1;

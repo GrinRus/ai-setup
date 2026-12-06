@@ -3,6 +3,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 
 let networkAttempts = 0;
 globalThis.fetch = async () => { networkAttempts++; throw new Error('Network forbidden in native routing smoke'); };
@@ -21,10 +22,13 @@ const local = (file: string) => import(pathToFileURL(join(root, 'src', file)).hr
 const { registerFlowExtension, NATIVE_HINT_QUARANTINE } = await local('omp-adapter.mjs');
 const { validateConfig } = await local('config.mjs');
 const state = await local('state.mjs');
+const { attachProject } = await local('project.mjs');
+const { listProjectTasks } = await local('task-store.mjs');
 // Match loadProjectContext's canonical-root contract. On macOS /var is an
 // alias of /private/var, while durable project ownership is keyed by realpath.
 const cwd = await realpath(await mkdtemp(join(tmpdir(), 'omp-routing-smoke-')));
 const directory = join(cwd, 'runtime');
+await attachProject(cwd, { apply: true });
 const models = ['planner', 'worker', 'reviewer'].map(id => createMockModel({ id, handler: { content: [`${id} completed`] } }));
 const hintModel = createMockModel({ id: 'unconfigured-helper', handler: { content: ['This helper must never run.'] } });
 const nativeModels = [...models, hintModel];
@@ -57,6 +61,7 @@ const config = validateConfig({ schemaVersion: 1, models: models.map((model, ind
 const starts: { kind: string; id: string }[] = [];
 const lifecycleEvents: { status: string }[] = [];
 const runtimeErrors: unknown[] = [];
+const terminalAnswers: string[] = [];
 const skill = {
   name: 'routing-fixture', description: 'Inspect the deterministic fixture source, retain all of its recorded exclusions, and return a compact result without broadening the assigned work or changing its files.',
   filePath: join(cwd, 'ROUTING_SKILL.md'), baseDir: cwd, source: 'fixture',
@@ -75,7 +80,6 @@ const factory = (pi: any) => {
   registerFlowExtension(pi, {
     initialWork: 'feature',
     lookup, getSettingsScope: () => findScopedSettings(), loadConfig: async () => config,
-    loadContext: async () => ({ root: cwd, active: { id: 'TASK-1' }, context: 'Mock task. Approach agreed. Follow the scripted fixture only.' }),
     readUsage: async () => ({ quotas: [], diagnostics: [] }),
     lifecycle: {
       beforeStart: (_ctx: any, details: any) => state.claimProject({ directory, ...details }),
@@ -85,6 +89,11 @@ const factory = (pi: any) => {
       readState: () => state.readState(directory),
       resume: (_ctx: any, details: any) => state.resumeProject({ directory, ...details }),
     },
+  });
+  pi.on('agent_end', (event: any, ctx: any) => {
+    if (ctx.agent.kind === 'main' && !event.willContinue && !event.awaitingAsyncWork) {
+      terminalAnswers.push([...event.messages].reverse().find((message: any) => message.role === 'assistant')?.stopReason ?? 'missing');
+    }
   });
 };
 const { session, eventBus } = await createAgentSession({
@@ -104,8 +113,24 @@ try {
   assert.match((await session.buildUserSkillPrompt(skill, { args: 'Inspect the fixture.' })).message, /Preserve every recorded exclusion/);
   assert.ok(session.getAllToolNames().includes(mcpFixture.name));
   assert.ok(session.getAdvertisedEvalPreludes().some(prelude => prelude.name === 'routing_fixture'));
+  await session.prompt('Discuss a small feature; do not make a task card by hand.');
+  assert.equal((await state.readState(directory)).projects[cwd], undefined, 'Discussion does not acquire task ownership.');
+  assert.equal((await listProjectTasks(cwd)).activeTaskId, null);
+  const intakeEffect = join(cwd, 'intake-write-effect.txt');
+  models[0].push({ content: [{ type: 'toolCall', id: 'intake-write', name: 'write', arguments: { path: intakeEffect, content: 'must not be written' } }] });
+  await session.prompt('Exercise the rejected intake write.');
+  await assert.rejects(readFile(intakeEffect), { code: 'ENOENT' });
+  assert.equal((await state.readState(directory)).projects[cwd], undefined);
+  models[0].push({ content: [{ type: 'toolCall', id: 'chat-activation', name: 'flow_task', arguments: {
+    action: 'activate', title: 'Native chat feature', body: 'Result: checked fixture.\nApproach agreed in the conversation. Follow the scripted fixture only.', work: 'feature',
+  } }] });
+  await session.prompt('Activate the agreed feature yourself and keep its bookkeeping.');
+  const nativeTask = (await listProjectTasks(cwd)).activeTaskId;
+  assert.ok(nativeTask);
+  assert.equal((await state.readState(directory)).projects[cwd].taskId, nativeTask);
+  const plannerSetupCalls = models[0].calls.length;
   await session.prompt('Return one word.');
-  assert.equal(models[0].calls.length, 1);
+  assert.equal(models[0].calls.length, plannerSetupCalls + 1);
   assert.equal(session.model?.id, 'planner');
   await session.prompt('/flow-stage implement');
   assert.equal(session.model?.id, 'worker');
@@ -159,9 +184,37 @@ try {
   ] });
   await session.prompt('Execute the scripted mixed-phase batch.');
   await assert.rejects(readFile(effect), { code: 'ENOENT' });
-  assert.equal(models[0].calls.length, 2);
+  assert.equal(models[0].calls.length, plannerSetupCalls + 2);
   assert.equal(models[1].calls.length, 3);
   assert.equal(session.model?.id, 'planner');
+
+  await session.prompt('/flow-stage plan');
+  const endsBeforeAbort = terminalAnswers.length;
+  models[0].push({ content: [{ type: 'toolCall', id: 'interrupted-finish', name: 'flow_task', arguments: {
+    action: 'finish', progress: 'Prepared result; the following report is deliberately aborted.',
+  } }] });
+  models[0].push({ content: [], stopReason: 'aborted' });
+  await session.prompt('Exercise an interrupted final report.');
+  for (let attempt = 0; attempt < 200 && terminalAnswers.length === endsBeforeAbort; attempt++) await delay(5);
+  assert.equal(terminalAnswers.at(-1), 'aborted');
+  assert.equal((await listProjectTasks(cwd)).activeTaskId, nativeTask, 'An aborted answer cannot complete its task.');
+  assert.notEqual((await state.readState(directory)).projects[cwd].status, 'completed');
+
+  await session.prompt('/flow-stage review');
+  models[2].push({ content: [{ type: 'toolCall', id: 'checked-finish', name: 'flow_task', arguments: {
+    action: 'finish', progress: 'Checked fixture: native routing and both children passed; independent review complete.',
+  } }] });
+  await session.prompt('Record the checked result and return the final report.');
+  for (let attempt = 0; attempt < 200 && (await listProjectTasks(cwd)).activeTaskId !== null; attempt++) await delay(5);
+  assert.equal((await state.readState(directory)).projects[cwd].status, 'completed');
+  assert.equal((await state.readState(directory)).projects[cwd].drained, true);
+  const finished = await listProjectTasks(cwd);
+  assert.equal(finished.activeTaskId, null);
+  assert.equal(finished.tasks.find((task: any) => task.id === nativeTask).section, 'Готово');
+  assert.equal(hintModel.calls.length, 0);
+  await session.prompt('Discuss a future idea without activating it.');
+  assert.equal((await listProjectTasks(cwd)).activeTaskId, null, 'The same chat returns to discussion without starting the next task.');
+  assert.equal((await state.readState(directory)).projects[cwd].status, 'completed');
 } finally {
   await session.dispose();
   assert.equal(compressor.modelKey(), undefined);
@@ -173,9 +226,11 @@ try {
 // Assert after teardown as well so a swallowed host error cannot pass the check.
 assert.deepEqual(runtimeErrors, []);
 assert.equal(networkAttempts, 0);
-console.log(JSON.stringify({ nativeRouting: 'passed', mainDispatches: 3, modelTransition: 'planner -> worker -> reviewer -> planner',
+console.log(JSON.stringify({ nativeRouting: 'passed', mainDispatches: models.reduce((total, model) => total + model.calls.length, 0) - 2,
+  modelTransition: 'intake -> planner -> worker -> reviewer -> planner -> reviewer -> intake',
   memoryChildren: 2, childDispatches: 2, childStorage: 'in-memory', mixedPhaseBatch: 'blocked', nativeHintCalls: hintModel.calls.length,
-  skillsAndMcp: 'preserved', classifiedWork: 'feature', independentReview: 'passed', networkAttempts }));
+  skillsAndMcp: 'preserved', classifiedWork: 'feature', independentReview: 'passed', chatActivation: 'passed',
+  intakeWrites: 'blocked', interruptedFinish: 'blocked', terminalFinish: 'passed', networkAttempts }));
 // The pinned host keeps idle background timers after disposal. Only leave here
 // after every assertion and awaited cleanup succeeded; never exit in finally.
 process.exit(0);

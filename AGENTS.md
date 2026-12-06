@@ -4,9 +4,9 @@ These instructions are for contributors to this repository. They are not install
 
 ## Work
 
-- Read the active item in `docs/development/BACKLOG.md`, selected by this repository's `.ai-setup/project.json`. Agree the approach, then implement and check the agreed task autonomously.
+- Read the task index in `docs/development/BACKLOG.md` and the selected card in `docs/development/tasks/`, configured by this repository's `.ai-setup/project.json`. Users describe requests in chat; maintain the card and choose the work profile yourself. Agree a missing approach, then implement and check the agreed task autonomously.
 - Keep one main task per project. Delegate bounded independent work; avoid competing edits to the same files.
-- Preserve each project's existing rules and backlog organization. Reuse a compatible task source; otherwise keep only the selected task contract in a small project-local card. Do not impose the template or migrate an existing backlog automatically.
+- Preserve each project's existing rules and backlog organization. Reuse a compatible task source; otherwise attach a small managed index with separate task cards beside it. Do not impose the template or migrate an existing backlog automatically.
 - Research only a consequential unknown. Preserve useful findings briefly; independent improvements become backlog items.
 - Use subscription resources only. Capability requirements precede quota ranking. Unknown usage must stay visibly unknown.
 - Treat cancellation, quota exhaustion, authentication, runner failure, and lack of engineering progress as different conditions.

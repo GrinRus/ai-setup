@@ -235,6 +235,37 @@ test('start blocks empty profiles and launches an existing executor with extensi
   assert.ok(!invocation.args.includes('--max-cost'));
 });
 
+test('start opens discussion without a prepared task while implementation and checks still need one', async t => {
+  const { root, base, profile } = await fixture(t);
+  await run(['init', root]);
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [{ ...model, id: 'fixture/planner', modelId: 'planner', tier: 'strong' }] }));
+  const before = await readFile(path.join(root, 'BACKLOG.md'), 'utf8');
+  const dry = await run(['start', root, '--config', profile, '--dry-run']);
+  assert.equal(dry.code, 0, dry.stderr);
+  const status = JSON.parse(dry.stdout);
+  assert.equal(status.status, 'launch_ready');
+  assert.equal(status.workMode, 'intake');
+  assert.equal(status.taskId, null);
+  assert.equal(status.stage, 'plan');
+  assert.equal(status.workAssessment, undefined, 'The coordinator classifies the request after reading the conversation');
+  assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), before, 'Starting discussion does not invent a task');
+
+  const rejected = await run(['start', root, '--config', profile, '--stage', 'implement', '--dry-run']);
+  assert.equal(rejected.code, 2);
+  assert.match(rejected.stderr, /records and activates/u);
+  const marker = path.join(base, 'check-ran');
+  const checked = await run(['check', root, '--', process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)},'unexpected')`]);
+  assert.equal(checked.code, 2);
+  await assert.rejects(access(marker), { code: 'ENOENT' });
+
+  const bin = path.join(base, 'bin');
+  await mkdir(bin);
+  await writeFile(path.join(bin, 'omp'), `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);}console.log(JSON.stringify({stage:process.env.AI_SETUP_STAGE,work:process.env.AI_SETUP_WORK_ASSESSMENT,connectOnly:process.env.AI_SETUP_CONNECT_ONLY}));\n`, { mode: 0o755 });
+  const live = await run(['start', root, '--config', profile], { env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  assert.equal(live.code, 0, live.stderr);
+  assert.deepEqual(JSON.parse(live.stdout), { stage: 'plan', work: '', connectOnly: '0' });
+});
+
 test('start includes explicit observer files and rejects extension flag conflicts before launching', async t => {
   const { root, base, profile } = await fixture(t);
   await activeProject(root);
@@ -398,8 +429,14 @@ test('doctor separates an installed runtime, an empty profile and a project with
   assert.equal(status.installation.status, 'ready');
   assert.equal(status.profile.status, 'needs_models');
   assert.equal(status.project.status, 'ready');
-  assert.equal(status.task.status, 'needs_task');
+  assert.equal(status.task.status, 'not_selected');
   assert.ok(status.nextActions.some(action => action.args?.[0] === 'connect'));
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [{ ...model, id: 'fixture/strong', modelId: 'strong', tier: 'strong' }] }));
+  const discussion = await run(['doctor', root, '--config', profile], { env });
+  assert.equal(discussion.code, 0, discussion.stderr);
+  assert.equal(JSON.parse(discussion.stdout).status, 'ready_for_discussion');
+  assert.equal(JSON.parse(discussion.stdout).task.activeTaskId, null);
+  assert.ok(JSON.parse(discussion.stdout).nextActions.some(action => action.args?.[0] === 'start'));
   await writeFile(path.join(bin, 'omp'), `#!${process.execPath}\nconsole.log('omp/19.2.0');\n`, { mode: 0o755 });
   const incompatible = JSON.parse((await run(['doctor', root, '--config', profile], { env })).stdout);
   assert.equal(incompatible.installation.status, 'needs_setup');
@@ -431,7 +468,7 @@ test('attach previews an existing project without changes, then applies the non-
 test('version and portable agent guide are available without a configured profile', async () => {
   const version = await run(['--version']);
   assert.equal(version.code, 0, version.stderr);
-  assert.equal(version.stdout.trim(), 'ai-setup/0.3.0');
+  assert.equal(version.stdout.trim(), 'ai-setup/0.4.0');
   const location = await run(['guide', '--path']);
   assert.equal(location.code, 0, location.stderr);
   assert.ok(path.isAbsolute(location.stdout.trim()));

@@ -20,6 +20,12 @@ const tool = extension.tools.get('flow_stage')?.definition;
 assert.ok(tool);
 assert.equal(tool.parameters.safeParse({ stage: 'implement' }).success, true);
 assert.equal(tool.parameters.safeParse({ stage: 'invalid' }).success, false);
+const taskTool = extension.tools.get('flow_task')?.definition;
+assert.ok(taskTool);
+assert.equal(taskTool.approval, 'write');
+assert.equal(taskTool.parameters.safeParse({ action: 'activate', title: 'A feature', body: 'Approach agreed.', work: 'feature' }).success, true);
+assert.equal(taskTool.parameters.safeParse({ action: 'finish', progress: 'Checked result.' }).success, true);
+assert.equal(taskTool.parameters.safeParse({ action: 'unknown' }).success, false);
 
 const scope = Settings.isolated();
 const values = {

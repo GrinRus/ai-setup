@@ -68,7 +68,7 @@ const skill = {
 await writeFile(skill.filePath, '# Fixture skill\n\nRead the fixture catalogue. Preserve every recorded exclusion.\n');
 
 try {
-  for (const scenario of ['control', 'config-error', 'no-active', 'hanging-config', 'connect-only', 'launcher-overlay']) {
+  for (const scenario of ['control', 'config-error', 'empty-profile', 'hanging-config', 'connect-only', 'launcher-overlay']) {
     const judgeAttemptsBefore = nativeJudgeAttempts;
     const authStorage = await AuthStorage.create(':memory:');
     authStorage.keys.setRuntime('mock', 'mock-not-a-credential');

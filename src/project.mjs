@@ -6,8 +6,8 @@ export const BACKLOG_SECTIONS = ['Сейчас', 'Далее', 'Идеи', 'Го
 const templateDirectory = new URL('../templates/project/', import.meta.url);
 const taskPattern = /^([A-Za-z][A-Za-z0-9_-]*-\d+)\s+[—–-]\s+(.+?)\s*$/u;
 export const PROJECT_DESCRIPTOR = '.ai-setup/project.json';
+export const DEFAULT_TASK_BOARD = 'backlog/README.md';
 const taskFile = '.ai-setup/TASK.md';
-const emptyTask = '# Текущая задача\n\nНет активной задачи. Выберите одну задачу из существующего бэклога проекта и замените этот пример её карточкой. Сам бэклог переносить не нужно.\n\n```md\n# APP-1 — Название задачи\n\nРезультат: наблюдаемое изменение.\nГотово, когда: проверяемые критерии.\nПодход согласован: выбранное решение и границы.\n\nПрогресс:\n- Сделано: ...\n- Далее: ...\n- Блокер: ...\n```\n';
 
 function fail(message, code = 'INVALID_BACKLOG') {
   const error = new Error(message);
@@ -29,17 +29,17 @@ function inside(root, candidate) {
   return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
 }
 
-function relativeFile(name) {
+export function relativeProjectFile(name) {
   if (typeof name !== 'string' || !name || /[\\\0\r\n]/u.test(name) || path.isAbsolute(name)
-      || name.split('/').some(part => !part || ['.', '..', '.git', '.agent-flow', '.ai-setup-local'].includes(part))) {
+      || name.split('/').some(part => !part || ['.', '..', '.git', '.agent-flow', '.ai-setup-local'].includes(part.toLowerCase()))) {
     fail('Project sources must be relative file paths inside the project, outside Git/runtime metadata.', 'INVALID_PROJECT_CONFIG');
   }
   return name;
 }
 
 /** Check each existing parent too, including a missing file below an escaping symlink. */
-async function projectLocation(root, name, { optional = false, directory = false } = {}) {
-  relativeFile(name);
+export async function projectLocation(root, name, { optional = false, directory = false } = {}) {
+  relativeProjectFile(name);
   let current = root;
   const parts = name.split('/');
   for (const [index, part] of parts.entries()) {
@@ -54,6 +54,9 @@ async function projectLocation(root, name, { optional = false, directory = false
       throw error;
     }
     if (!inside(root, resolved)) fail(`${name} points outside the project.`, 'UNSAFE_PROJECT_PATH');
+    if (path.relative(root, resolved).split(path.sep).some(part => ['.git', '.agent-flow', '.ai-setup-local'].includes(part.toLowerCase()))) {
+      fail(`${name} points into Git/runtime metadata.`, 'UNSAFE_PROJECT_PATH');
+    }
     const metadata = await stat(resolved);
     const expectDirectory = index < parts.length - 1 || directory;
     if (expectDirectory ? !metadata.isDirectory() : !metadata.isFile()) fail(`${name} has an unexpected file type.`, 'INVALID_PROJECT_CONFIG');
@@ -61,18 +64,55 @@ async function projectLocation(root, name, { optional = false, directory = false
   return realpath(current);
 }
 
-async function readProjectFile(root, name, options) {
+export async function readProjectFile(root, name, options) {
   const location = await projectLocation(root, name, options);
   return location === null ? null : readFile(location, 'utf8');
 }
 
+/** Creation must not follow even an internal alias into another project area. */
+async function assertCreationPath(root, name) {
+  relativeProjectFile(name);
+  let current = root;
+  const parts = name.split('/');
+  for (const [index, part] of parts.entries()) {
+    current = path.join(current, part);
+    let metadata;
+    try { metadata = await lstat(current); } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error;
+    }
+    if (metadata.isSymbolicLink()) fail(`Attachment cannot create files through a symlink: ${name}.`, 'UNSAFE_PROJECT_PATH');
+    if (index < parts.length - 1 && !metadata.isDirectory()) fail(`Attachment parent is not a directory: ${name}.`, 'INVALID_PROJECT_CONFIG');
+  }
+}
+
+async function selectTaskBoard(root) {
+  const preserved = [];
+  for (let index = 0; index < 100; index++) {
+    const name = index === 0 ? DEFAULT_TASK_BOARD : `.ai-setup/backlog${index === 1 ? '' : `-${index}`}/README.md`;
+    const source = { kind: 'board', path: name };
+    const content = await readProjectFile(root, name, { optional: true });
+    if (content !== null) {
+      try { await readBoard(root, source, content); }
+      catch (error) {
+        if (!['INVALID_TASK_BOARD', 'MULTIPLE_ACTIVE_TASKS', 'INVALID_TASK_FILE'].includes(error.code)) throw error;
+        preserved.push(name);
+        continue;
+      }
+    }
+    await assertCreationPath(root, name);
+    return { source, content, preserved };
+  }
+  fail('No free managed task-board path was found; existing planning files were preserved.', 'PROJECT_SOURCE_CONFLICT');
+}
+
 function validateBinding(value) {
   if (!value || typeof value !== 'object' || value.schemaVersion !== 1 || !Array.isArray(value.instructions)
-      || !value.task || !['backlog', 'file'].includes(value.task.kind)) {
+      || !value.task || !['backlog', 'file', 'board'].includes(value.task.kind)) {
     fail('Project configuration requires schemaVersion 1, instructions[], and task {kind, path}.', 'INVALID_PROJECT_CONFIG');
   }
-  const instructions = value.instructions.map(relativeFile);
-  const task = { kind: value.task.kind, path: relativeFile(value.task.path) };
+  const instructions = value.instructions.map(relativeProjectFile);
+  const task = { kind: value.task.kind, path: relativeProjectFile(value.task.path) };
   if (new Set(instructions).size !== instructions.length || instructions.includes(task.path)
       || [...instructions, task.path].includes(PROJECT_DESCRIPTOR)) {
     fail('Project instructions and task must name distinct source files.', 'INVALID_PROJECT_CONFIG');
@@ -138,12 +178,16 @@ export async function attachProject(root, { apply = false } = {}) {
       if (!['INVALID_BACKLOG', 'MULTIPLE_ACTIVE_TASKS', 'AMBIGUOUS_ACTIVE_TASK'].includes(error.code)) throw error;
     }
   }
-  const task = compatibleBacklog ? { kind: 'backlog', path: 'BACKLOG.md' } : { kind: 'file', path: taskFile };
-  const existingTask = task.kind === 'file' ? await readProjectFile(projectRoot, task.path, { optional: true }) : backlog;
+  const previousCard = compatibleBacklog ? null : await readProjectFile(projectRoot, taskFile, { optional: true });
+  const board = compatibleBacklog || previousCard !== null ? null : await selectTaskBoard(projectRoot);
+  const task = compatibleBacklog ? { kind: 'backlog', path: 'BACKLOG.md' }
+    : previousCard !== null ? { kind: 'file', path: taskFile } : board.source;
+  const existingTask = task.kind === 'backlog' ? backlog : task.kind === 'file' ? previousCard : board.content;
   if (task.kind === 'file' && existingTask !== null) parseTaskFile(existingTask);
   const binding = validateBinding({ schemaVersion: 1, instructions, task });
-  const preserved = [...new Set([...instructions, ...(backlog === null ? [] : ['BACKLOG.md']), ...(existingTask === null ? [] : [task.path])])];
+  const preserved = [...new Set([...instructions, ...(backlog === null ? [] : ['BACKLOG.md']), ...(board?.preserved ?? []), ...(existingTask === null ? [] : [task.path])])];
   const create = [...(existingTask === null ? [task.path] : []), PROJECT_DESCRIPTOR];
+  for (const name of create) await assertCreationPath(projectRoot, name);
   const planned = [...preserved.map(file => ({ path: file, action: 'preserve' })), ...create.map(file => ({ path: file, action: 'create' }))];
   const created = [];
   if (apply) {
@@ -152,8 +196,15 @@ export async function attachProject(root, { apply = false } = {}) {
     try { await mkdir(path.join(projectRoot, '.ai-setup')); } catch (error) { if (error.code !== 'EEXIST') throw error; }
     await projectLocation(projectRoot, '.ai-setup', { directory: true });
     for (const name of create) {
+      await assertCreationPath(projectRoot, name);
+      for (let count = 1; count < name.split('/').length; count++) {
+        const directory = name.split('/').slice(0, count).join('/');
+        await projectLocation(projectRoot, directory, { optional: true, directory: true });
+        try { await mkdir(path.join(projectRoot, directory)); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+        await projectLocation(projectRoot, directory, { directory: true });
+      }
       await projectLocation(projectRoot, name, { optional: true });
-      const content = name === PROJECT_DESCRIPTOR ? `${JSON.stringify(binding, null, 2)}\n` : emptyTask;
+      const content = name === PROJECT_DESCRIPTOR ? `${JSON.stringify(binding, null, 2)}\n` : emptyTaskBoard();
       try {
         await writeFile(path.join(projectRoot, name), content, { flag: 'wx', mode: 0o644 });
         created.push(name);
@@ -241,6 +292,81 @@ export function parseBacklog(text) {
   return { active, sections, tasks };
 }
 
+export function emptyTaskBoard() {
+  return '# Задачи\n\n## Сейчас\n\n## Далее\n\n## Идеи\n\n## Готово\n';
+}
+
+/** A small, human-readable index; task state exists only in its section. */
+export function parseTaskBoard(text) {
+  if (typeof text !== 'string') fail('Task board must be text.', 'INVALID_TASK_BOARD');
+  const lines = text.split(/\r?\n/u);
+  const sections = Object.fromEntries(BACKLOG_SECTIONS.map(name => [name, { name, body: '', tasks: [] }]));
+  const tasks = [];
+  const seenSections = new Set();
+  const seenIds = new Set();
+  const ranges = [];
+  let section = null;
+  let fence = null;
+  for (const [index, line] of lines.entries()) {
+    const marker = markdownFenceMarker(line);
+    if (fence) {
+      if (marker && marker[0] === fence.character && marker.length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
+      continue;
+    }
+    if (marker) { fence = { character: marker[0], length: marker.length }; continue; }
+    const heading = line.match(/^##\s+(.+?)\s*#*\s*$/u);
+    if (heading) {
+      if (ranges.length) ranges.at(-1).end = index;
+      section = BACKLOG_SECTIONS.includes(heading[1]) ? heading[1] : null;
+      ranges.push({ name: section, start: index + 1, end: lines.length });
+      if (section) {
+        if (seenSections.has(section)) fail(`Duplicate task board section: ${section}.`, 'INVALID_TASK_BOARD');
+        seenSections.add(section);
+      }
+      continue;
+    }
+    const link = line.match(/^ {0,3}[-*+]\s+\[([^\[\]\r\n]+)\]\(([^\s()]+)\)\s*$/u);
+    if (!link) {
+      // Do not silently hide a malformed task link from ownership/evidence.
+      if (/^(?: {0,3}[-*+]\s+\[?|#{1,3}\s+)[A-Za-z][A-Za-z0-9_-]*-\d+\b/u.test(line)) fail('Task board entries must be links to tasks/<ID>.md.', 'INVALID_TASK_BOARD');
+      continue;
+    }
+    const match = link[1].match(taskPattern);
+    if (!match) continue;
+    if (!section) fail(`Task ${match[1]} is outside a task board section.`, 'INVALID_TASK_BOARD');
+    const id = match[1];
+    if (link[2] !== `tasks/${id}.md`) fail(`Task ${id} must link to tasks/${id}.md.`, 'UNSAFE_PROJECT_PATH');
+    if (seenIds.has(id.toUpperCase())) fail(`Duplicate task ID: ${id}.`, 'INVALID_TASK_BOARD');
+    seenIds.add(id.toUpperCase());
+    const task = { id, title: match[2], body: '', section, format: 'link', line: index + 1, reference: link[2] };
+    tasks.push(task);
+    sections[section].tasks.push(task);
+  }
+  const missing = BACKLOG_SECTIONS.filter(name => !seenSections.has(name));
+  if (missing.length) fail(`Missing task board sections: ${missing.join(', ')}.`, 'INVALID_TASK_BOARD');
+  for (const range of ranges) if (range.name) sections[range.name].body = lines.slice(range.start, range.end).join('\n').trim();
+  if (sections['Сейчас'].tasks.length > 1) fail('Only one main task is allowed in Сейчас.', 'MULTIPLE_ACTIVE_TASKS');
+  return { active: sections['Сейчас'].tasks[0] ?? null, sections, tasks };
+}
+
+async function readBoard(root, source, text) {
+  const parsed = parseTaskBoard(text);
+  const files = [];
+  for (const task of parsed.tasks) {
+    const name = relativeProjectFile(path.posix.join(path.posix.dirname(source.path), task.reference));
+    const location = await projectLocation(root, name);
+    const body = await readFile(location, 'utf8');
+    const card = parseTaskFile(body);
+    if (card.tasks.length !== 1 || card.tasks[0].id !== task.id || card.tasks[0].title !== task.title) {
+      fail(`Task board entry ${task.id} does not match its card.`, 'INVALID_TASK_BOARD');
+    }
+    const canonicalPath = path.relative(root, location).split(path.sep).join('/');
+    Object.assign(task, { body: card.tasks[0].body, path: name, canonicalPath });
+    files.push({ path: name, canonicalPath, text: body });
+  }
+  return { ...parsed, files };
+}
+
 /** One task card for adoption; future tasks stay in the project's existing planning files. */
 export function parseTaskFile(text) {
   if (typeof text !== 'string') fail('Task file must be text.', 'INVALID_TASK_FILE');
@@ -258,7 +384,13 @@ export function parseTaskFile(text) {
     if (match) tasks.push({ id: match[1], title: match[2], body: text.trim(), format: 'heading', line: index + 1, section: null });
   }
   if (tasks.length > 1) fail('A task card may contain only one main task.', 'MULTIPLE_ACTIVE_TASKS');
-  return { active: tasks[0] ?? null, tasks, sections: {} };
+  const firstLine = lines.find(line => line.trim()) ?? '';
+  const marker = firstLine.match(/^<!-- ai-setup-task-status: (draft|done)(?:; section: (Далее|Идеи))? -->$/u);
+  if (firstLine.startsWith('<!-- ai-setup-task-status:') && !marker) fail('Invalid task-card status marker.', 'INVALID_TASK_FILE');
+  if (marker?.[1] === 'done' && marker[2]) fail('A completed card cannot have a draft section.', 'INVALID_TASK_FILE');
+  const section = marker?.[1] === 'done' ? 'Готово' : marker?.[1] === 'draft' ? marker[2] ?? 'Далее' : 'Сейчас';
+  if (tasks[0]) tasks[0].section = section;
+  return { active: section === 'Сейчас' ? tasks[0] ?? null : null, tasks, sections: {} };
 }
 
 /** Read only the selected task source; evidence does not require instruction files. */
@@ -267,10 +399,15 @@ export async function loadTaskContext(root, { allowMissingLegacy = false } = {})
   const location = await projectLocation(selected.root, selected.taskSource.path, { optional: allowMissingLegacy && !selected.descriptor });
   const text = location === null ? null : await readFile(location, 'utf8');
   const parsed = text === null ? { active: null, sections: {}, tasks: [] }
-    : selected.taskSource.kind === 'backlog' ? parseBacklog(text) : parseTaskFile(text);
-  const canonicalTaskPath = location === null ? null : path.relative(selected.root, location).split(path.sep).join('/');
-  return { ...selected, ...parsed, taskText: text, canonicalTaskPath,
-    taskPaths: [...new Set([selected.taskSource.path, ...(canonicalTaskPath ? [canonicalTaskPath] : [])])] };
+    : selected.taskSource.kind === 'backlog' ? parseBacklog(text)
+      : selected.taskSource.kind === 'board' ? await readBoard(selected.root, selected.taskSource, text) : parseTaskFile(text);
+  const canonicalSourcePath = location === null ? null : path.relative(selected.root, location).split(path.sep).join('/');
+  const canonicalTaskPath = parsed.active?.canonicalPath ?? canonicalSourcePath;
+  const planningFiles = [{ path: selected.taskSource.path, canonicalPath: canonicalSourcePath, text }, ...(parsed.files ?? [])];
+  const taskRevision = createHash('sha256').update(JSON.stringify({ binding: selected.binding, files: planningFiles })).digest('hex');
+  for (const task of parsed.tasks) task.path ??= selected.taskSource.path;
+  return { ...selected, ...parsed, taskText: text, canonicalTaskPath, taskRevision, planningFiles,
+    taskPaths: [...new Set(planningFiles.flatMap(file => [file.path, ...(file.canonicalPath ? [file.canonicalPath] : [])]))] };
 }
 
 /** Load the selected instructions and complete active item without rewriting planning files. */
@@ -279,15 +416,18 @@ export async function loadProjectContext(root) {
   const { root: projectRoot, active, sections, tasks, taskSource, sources } = loaded;
   const instructionBodies = await Promise.all(sources.instructions.map(name => readProjectFile(projectRoot, name)));
   const instructions = instructionBodies.join('\n\n');
-  const backlog = taskSource.kind === 'backlog' ? loaded.taskText : '';
+  const backlog = ['backlog', 'board'].includes(taskSource.kind) ? loaded.taskText : '';
   const context = [
     '# Project instructions', instructions.trim() || 'No extra project instruction file is configured. Preserve the existing project conventions.',
-    '# Task source', `Keep the active task, agreed approach, and progress in ${taskSource.path}. Preserve the existing project backlog and other planning files.`,
-    '# Active task', active?.body ?? 'No active task. Do not start the next main task automatically.',
+    '# Task source', taskSource.kind === 'board'
+      ? `Keep the active task, agreed approach, and progress in ${active?.path ?? `its separate card under ${path.posix.join(path.posix.dirname(taskSource.path), 'tasks')}`}. ${taskSource.path} is only the task index. Preserve existing planning notes and other project backlog files.`
+      : `Keep the active task, agreed approach, and progress in ${taskSource.path}. Preserve the existing project backlog and other planning files.`,
+    '# Active task', active?.body ?? 'No active task. Discuss the user request, investigate consequential unknowns, and save or select the task yourself from that conversation. Do not ask the user to fill a task template. Do not start the next main task automatically.',
   ].join('\n\n');
   return {
     root: projectRoot, instructions, backlog, active, sections, tasks, context, taskSource, sources,
     taskText: loaded.taskText,
+    taskRevision: loaded.taskRevision,
     backlogHash: createHash('sha256').update(backlog).digest('hex'),
   };
 }

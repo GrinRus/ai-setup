@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { fingerprintProject, runCheck, verifyEvidence } from '../src/evidence.mjs';
 import { attachProject } from '../src/project.mjs';
+import { listProjectTasks, saveProjectTask } from '../src/task-store.mjs';
 
 const exec = promisify(execFile);
 const backlog = (criterion = 'Returns the expected result.', progress = 'Implementation ready.') => `# Backlog\n\n## Сейчас\n\n### DEV-01 — Feature\n\nГотово, когда: ${criterion}\n\nПодход: small change.\n\nПрогресс:\n- ${progress}\n\n## Далее\n\n## Идеи\n\n## Готово\n`;
@@ -359,8 +360,9 @@ const taskCard = (criterion = 'Returns the expected result.', progress = 'Implem
 async function attachedRepository(t) {
   const root = await repository(t);
   await writeFile(path.join(root, 'BACKLOG.md'), '# Our existing roadmap\n- Keep this format.\n');
-  await attachProject(root, { apply: true });
+  await mkdir(path.join(root, '.ai-setup'));
   await writeFile(path.join(root, '.ai-setup/TASK.md'), taskCard());
+  await attachProject(root, { apply: true });
   return root;
 }
 
@@ -405,4 +407,61 @@ test('configured task-file removal cannot turn a required contract into an optio
   await rm(path.join(root, '.ai-setup/TASK.md'));
   assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, false);
   await assert.rejects(check(root), { code: 'ENOENT' });
+});
+
+async function boardRepository(t) {
+  const root = await repository(t);
+  await rm(path.join(root, 'BACKLOG.md'));
+  await attachProject(root, { apply: true });
+  await saveProjectTask(root, {
+    id: 'DEV-01', title: 'Feature', section: 'Сейчас',
+    body: 'Готово, когда: Returns the expected result.\n\nПодход согласован: small change.\n\nПрогресс:\n- Implementation ready.',
+  });
+  return root;
+}
+
+test('board progress and registered sibling tasks preserve evidence while active criteria invalidate it', async t => {
+  const root = await boardRepository(t);
+  const result = await check(root);
+  assert.equal(result.status, 'passed');
+  assert.ok(result.before.excludedPaths.includes('backlog/README.md'));
+  assert.ok(result.before.excludedPaths.includes('backlog/tasks/DEV-01.md'));
+  const snapshot = await listProjectTasks(root);
+  await saveProjectTask(root, {
+    id: 'DEV-01', expectedRevision: snapshot.revision,
+    body: 'Готово, когда: Returns the expected result.\n\nПодход согласован: small change.\n\nПрогресс:\n- Checks passed.',
+  });
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+  await saveProjectTask(root, { id: 'DEV-02', title: 'Future idea', body: 'Details of a different task.' });
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+  await saveProjectTask(root, { id: 'DEV-02', body: 'Refined future idea.' });
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+  await saveProjectTask(root, {
+    id: 'DEV-01',
+    body: 'Готово, когда: Handles another edge case.\n\nПодход согласован: small change.\n\nПрогресс:\n- Checks passed.',
+  });
+  const invalid = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+  assert.equal(invalid.valid, false);
+  assert.match(invalid.reason, /contract changed/u);
+});
+
+test('unregistered board files and actual code changes remain checked inputs', async t => {
+  const root = await boardRepository(t);
+  const result = await check(root);
+  await writeFile(path.join(root, 'backlog/tasks/notes.mjs'), 'export const important = true;\n');
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, false);
+  await rm(path.join(root, 'backlog/tasks/notes.mjs'));
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, true);
+  await writeFile(path.join(root, 'code.mjs'), 'export const value = 2;\n');
+  assert.equal((await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' })).valid, false);
+});
+
+test('changing the selected board card invalidates the previous task evidence', async t => {
+  const root = await boardRepository(t);
+  const result = await check(root);
+  await saveProjectTask(root, { id: 'DEV-01', section: 'Готово' });
+  await saveProjectTask(root, { id: 'DEV-02', title: 'Replacement', section: 'Сейчас', body: 'New work.' });
+  const invalid = await verifyEvidence({ root, evidence: result, taskId: 'DEV-01' });
+  assert.equal(invalid.valid, false);
+  assert.match(invalid.reason, /TASK_MISMATCH/u);
 });

@@ -50,13 +50,17 @@ export async function fingerprintProject(root, { excludePaths = [] } = {}) {
   // explicitly still makes their bytes check inputs, just as the task contract
   // remains an input even when its card is ignored.
   const names = [...new Set([...gitNames, ...task.sources.instructions, ...(task.descriptor ? [task.descriptor] : [])])].sort();
+  const explicitInputs = new Set([...task.sources.instructions, ...(task.descriptor ? [task.descriptor] : [])]);
   let head = null;
   try { head = (await git(projectRoot, ['rev-parse', '--verify', 'HEAD'])).trim(); } catch { /* An unborn repository is supported. */ }
   const entries = [];
 
   for (const name of names) {
     const normalized = name.replaceAll(path.sep, '/');
-    if (ignored.some(entry => normalized === entry || normalized.startsWith(`${entry}/`))) continue;
+    // A planning card may also have been explicitly selected as project rules.
+    // In that role its full bytes remain inputs, even when ordinary planning
+    // updates are otherwise excluded from the code fingerprint.
+    if (!explicitInputs.has(normalized) && ignored.some(entry => normalized === entry || normalized.startsWith(`${entry}/`))) continue;
     const file = path.resolve(projectRoot, name);
     if (!inside(projectRoot, file)) fail('Git returned a path outside the project.', 'UNSAFE_PROJECT_PATH');
     let metadata;
@@ -329,11 +333,20 @@ export async function verifyEvidence({ root, evidence, taskId }) {
   if (evidence.status !== 'passed' || evidence.runHealth !== 'healthy' || evidence.exitCode !== 0) return invalid('Check did not pass on a healthy runner.');
   if (!evidence.before?.digest || evidence.before.digest !== evidence.after?.digest || evidence.taskContractDigest !== evidence.taskContractAfter) return invalid('Inputs changed during the check.');
   const projectRoot = await realpath(root);
+  // Planning exclusions follow the current binding. Replaying all exclusions
+  // from an old snapshot would permanently hide a card after it was removed
+  // from the board, including later changes to that now ordinary project file.
+  // Only this check's own report and temporary report remain excluded by name.
+  if (typeof evidence.reportPath !== 'string' || !evidence.reportPath) return invalid('Evidence is missing its report path.');
+  const reportPath = path.resolve(projectRoot, evidence.reportPath);
+  if (reportPath === projectRoot || !inside(projectRoot, reportPath)) return invalid('Evidence report path is outside the project.');
+  const reportRelative = path.relative(projectRoot, reportPath);
+  if (reportRelative.split(path.sep).some(part => part.toLowerCase() === '.git')) return invalid('Evidence report path cannot be Git metadata.');
   let current;
   let contract;
   try {
     [current, contract] = await Promise.all([
-      fingerprintProject(projectRoot, { excludePaths: evidence.before.excludedPaths ?? [] }),
+      fingerprintProject(projectRoot, { excludePaths: [reportRelative, `${reportRelative}.tmp`] }),
       taskContract(projectRoot, taskId),
     ]);
   } catch (error) { return invalid(`Current inputs cannot be verified: ${error.code ?? 'SNAPSHOT_FAILED'}.`); }

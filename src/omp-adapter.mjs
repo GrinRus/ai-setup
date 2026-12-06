@@ -1,7 +1,8 @@
 import { loadConfig as readConfig, buildRequest } from './config.mjs';
 import { buildWorkRequest, deriveWorkPlan, normalizeWorkAssessment, reserveIndependentReviewer, WORK_PRESETS, WORK_LEVELS } from './work-planning.mjs';
 import { selectModel as routeModel } from './routing.mjs';
-import { loadProjectContext } from './project.mjs';
+import { loadProjectContext, markdownFenceMarker } from './project.mjs';
+import { listProjectTasks, saveProjectTask } from './task-store.mjs';
 import { readNativeUsage, usageInventory } from './usage.mjs';
 import { claimProject, transitionProject, readState, resumeProject, beginStopProject, finishStopProject } from './state.mjs';
 
@@ -16,12 +17,14 @@ export const NATIVE_HINT_QUARANTINE = Object.freeze({
 const ENTRY = 'ai-setup.flow.v1';
 const STAGES = ['plan', 'research', 'routine', 'implement', 'verify', 'review', 'escalate'];
 const AUTHOR_STAGES = new Set(['routine', 'implement', 'escalate']);
+const INTAKE_STAGES = new Set(['plan', 'research']);
+const INTAKE_READ_TOOLS = new Set(['read', 'grep', 'glob', 'ls', 'find', 'fetch', 'web_search', 'ask']);
 const selector = model => model ? `${model.provider}/${model.id}` : undefined;
 const clone = value => structuredClone(value);
 // Older callers have no binding metadata and retain the conventional backlog.
 // The project resolver validates configured sources before they reach the host.
 const taskSourceOf = context => ({
-  kind: context?.taskSource?.kind === 'file' ? 'file' : 'backlog',
+  kind: ['file', 'board'].includes(context?.taskSource?.kind) ? context.taskSource.kind : 'backlog',
   path: typeof context?.taskSource?.path === 'string' && context.taskSource.path.trim()
     ? context.taskSource.path : 'BACKLOG.md',
 });
@@ -85,6 +88,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
     getSettingsScope,
     loadConfig = readConfig,
     loadContext = loadProjectContext,
+    listTasks = listProjectTasks,
+    saveTask = saveProjectTask,
     selectModel = routeModel,
     readUsage = readNativeUsage,
     now = Date.now,
@@ -139,8 +144,11 @@ export function registerFlowExtension(pi, dependencies = {}) {
   const ownerGroup = crypto.randomUUID();
   const drainPending = new Map();
   let binding;
+  let pendingCompletion;
 
   const main = ctx => ctx.agent?.kind === 'main';
+  const launchAssessment = () => initialWork === undefined ? undefined : normalizeWorkAssessment(
+    typeof initialWork === 'string' && initialWork.trim().startsWith('{') ? JSON.parse(initialWork) : initialWork);
   const physical = model => typeof model.physicalModel === 'string' && model.physicalModel.trim() ? model.physicalModel : undefined;
   const addAuthor = model => {
     const identity = physical(model);
@@ -355,7 +363,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     override(ctx, 'contextPromotion.enabled', false);
   }
 
-  function recover(ctx, context, { force = false, retain } = {}) {
+  function recover(ctx, context, { force = false, retain, resources } = {}) {
     const currentSessionId = ctx.sessionManager.getSessionId();
     const currentSessionFile = ctx.sessionManager.getSessionFile?.();
     const currentTaskId = context.active?.id ?? null;
@@ -371,8 +379,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     sessionFile = currentSessionFile;
     taskId = currentTaskId;
     stage = initialStage;
-    workAssessment = initialWork === undefined ? undefined : normalizeWorkAssessment(
-      typeof initialWork === 'string' && initialWork.trim().startsWith('{') ? JSON.parse(initialWork) : initialWork);
+    workAssessment = launchAssessment();
     workReason = workAssessment ? 'Declared at launch.' : undefined;
     authors = new Set();
     authorProvenanceUnknown = false;
@@ -388,12 +395,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
     admittedRouting = undefined;
     blockedReason = undefined;
     historyReconcile = false;
+    pendingCompletion = undefined;
     const entries = ctx.sessionManager.getBranch?.() ?? [];
     for (const entry of entries) {
       if (entry.type !== 'custom' || entry.customType !== ENTRY || entry.data?.taskId !== taskId) continue;
       const data = entry.data;
-      if (data.workAssessment) workAssessment = normalizeWorkAssessment(data.workAssessment);
-      if (typeof data.workReason === 'string') workReason = data.workReason;
+      if (Object.hasOwn(data, 'workAssessment')) workAssessment = data.workAssessment === null ? undefined : normalizeWorkAssessment(data.workAssessment);
+      if (Object.hasOwn(data, 'workReason')) workReason = typeof data.workReason === 'string' ? data.workReason : undefined;
       if (STAGES.includes(data.stage) || !main(ctx) && data.stage === 'inherited') {
         stage = data.stage;
         restoredStage = true;
@@ -405,6 +413,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       if (Array.isArray(data.childAllowed) && !main(ctx)) childAllowed = data.childAllowed.filter(id => typeof id === 'string');
       if (data.needsReconcile === true) historyReconcile = true;
       if (data.needsReconcile === false) historyReconcile = false;
+      // A completion intent is not proof that its report or metadata commit
+      // settled. Never replay a previous turn's terminal action on restoration.
+      if (data.completionPending === true) historyReconcile = true;
       if (Array.isArray(data.quotas)) quotaHistory.push(...data.quotas);
       recordBillingEvidence(data.billingEvidence ?? [], { restoring: true });
       if (typeof data.stopped === 'boolean') {
@@ -436,6 +447,15 @@ export function registerFlowExtension(pi, dependencies = {}) {
       recordBillingEvidence(retain.billingEvidence, { restoring: true });
       historyReconcile = true;
     }
+    if (resources) {
+      quotaHistory.push(...clone(resources.quotas ?? []));
+      recordBillingEvidence(resources.billingEvidence ?? [], { restoring: true });
+    }
+    // Handoffs checkpoint the full history under a new task identity. Replaying
+    // an older discussion and retaining the current task can include the same
+    // observations twice; keep every distinct observation without amplifying
+    // identical evidence on each successive task or cold restart.
+    quotaHistory = [...new Map(quotaHistory.map(snapshot => [JSON.stringify(snapshot), snapshot])).values()];
     if (binding) liveBindings.delete(binding);
     binding = { ctx, project: context.root, taskId, group: childContract?.ownerGroup ?? ownerGroup, coordinator: main(ctx),
       isChangingPhase: () => changingPhase,
@@ -459,7 +479,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
       schemaVersion: 1, taskId, stage, authors: [...authors], authorProvenanceUnknown, quotas: clone(quotas), stopped, stopStatus,
       billingEvidence: clone([...billingEvidence.values()]),
       needsReconcile: historyReconcile,
-      ...(workAssessment ? { workAssessment: clone(workAssessment), workReason } : {}),
+      completionPending: Boolean(pendingCompletion),
+      workAssessment: workAssessment ? clone(workAssessment) : null, workReason: workReason ?? null,
       ...(childContract ? { childContract: clone(childContract) } : {}),
       ...(childAllowed ? { childAllowed: [...childAllowed] } : {}),
       policyRevision: config.revision, at: new Date(now()).toISOString(),
@@ -537,6 +558,11 @@ export function registerFlowExtension(pi, dependencies = {}) {
     signal?.throwIfAborted();
     if (generation !== startGeneration) throw new Error('Flow changed while loading its policy or task.');
     recover(ctx, context);
+    const intake = main(ctx) && !context.active;
+    const effectiveStage = requestedStage ?? stage;
+    if (intake && !INTAKE_STAGES.has(effectiveStage)) {
+      throw new Error('Describe and discuss the request first. Use flow_task to save and activate its agreed task before implementation. Discussion supports plan and research.');
+    }
     const prospective = prospectiveWork(ctx, workChange);
     const workPlan = prospective.assessment ? deriveWorkPlan(prospective.assessment) : undefined;
     const token = generation;
@@ -584,7 +610,6 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const nonSubscriptionPools = new Set([...billingEvidence.values()].filter(item => !item.subscription).map(item => item.poolId));
     const reviewCatalog = catalog.filter(model => !nonSubscriptionPools.has(model.poolId));
     const models = scopedModels.filter(model => !nonSubscriptionPools.has(model.poolId));
-    const effectiveStage = requestedStage ?? stage;
     const requestOverrides = {
       ...(effectiveStage === 'review' ? { excludePhysicalModels: [...authors] } : {}),
       ...(effectiveStage === stage ? { samePhase: true, previousModelId: selector(ctx.models.current()) } : {}),
@@ -597,9 +622,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       ? { status: 'blocked', selected: null, candidates: [], rejected: [], reason: 'Author physical model identity is unknown; independent review cannot be established.' }
       : selectModel({ models, quotas: quotaHistory, request, policy: config.routing, now: now() });
     let reviewReserve;
-    let mutatingToolsBlocked = false;
+    let mutatingToolsBlocked = intake;
     let reservationReason;
-    if (workPlan?.reviewRequired && effectiveStage !== 'review') {
+    if (!intake && workPlan?.reviewRequired && effectiveStage !== 'review') {
       const reviewRequest = buildWorkRequest(config, 'review', prospective.assessment, { excludePhysicalModels: [...authors] });
       const reservation = reserveIndependentReviewer({
         writeDecision: decision,
@@ -618,7 +643,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       reservationReason = reservation.reason;
     }
     const billingDiagnostics = [...nonSubscriptionPools].map(poolId => ({ poolId, code: 'subscription-billing-disqualified', observedAt: billingEvidence.get(poolId).observedAt }));
-    last = { config, context, decision, request, workPlan, workReason: prospective.reason, reviewReserve, mutatingToolsBlocked, reservationReason,
+    last = { config, context, decision, request, intake, workPlan, workReason: prospective.reason, reviewReserve, mutatingToolsBlocked, reservationReason,
       diagnostics: [...authCatalog.diagnostics, ...(usage.diagnostics ?? []), ...billingDiagnostics], requestedStage: effectiveStage, live };
     // A status-only poll may discover a billing disqualification too. Record
     // that evidence without claiming work, so a restart cannot erase it.
@@ -744,17 +769,19 @@ export function registerFlowExtension(pi, dependencies = {}) {
       });
     }
     return {
-      mode: connectOnly ? 'connect' : 'work',
+      mode: connectOnly ? 'connect' : evaluation?.intake || taskId === null ? 'intake' : 'work',
       hintCompression: hintScopes.size ? 'disabled; native previews retained' : 'awaiting-session-guard',
       stage: evaluation?.requestedStage ?? stage, taskId, currentModel: selector(ctx.models.current()),
       workAssessment: evaluation?.workPlan?.assessment ?? workAssessment ?? null,
       reviewRequired: evaluation?.workPlan?.reviewRequired ?? (workAssessment ? deriveWorkPlan(workAssessment).reviewRequired : null),
       reviewReserve: admittedRouting ? admittedRouting.reviewReserve : evaluation?.reviewReserve ?? null,
-      mutatingToolsBlocked: admittedRouting ? admittedRouting.mutatingToolsBlocked : Boolean(workAssessment),
+      mutatingToolsBlocked: Boolean(pendingCompletion) || (admittedRouting ? admittedRouting.mutatingToolsBlocked : taskId === null || Boolean(workAssessment)),
+      completionPending: Boolean(pendingCompletion),
       admittedRouting: admittedRouting ? clone(admittedRouting) : null,
       ...(evaluation?.mutatingToolsBlocked ? { reservationReason: evaluation.reservationReason } : {}),
       ...(evaluation?.workPlan ? { stageRequirements: clone(evaluation.request), workReason: evaluation.workReason } : {}),
       ...(evaluation?.context ? { taskSource: taskSourceOf(evaluation.context) } : {}),
+      ...(evaluation?.context?.taskRevision ? { taskRevision: evaluation.context.taskRevision } : {}),
       status: connectOnly ? 'diagnostic' : stopped ? stopStatus ?? 'paused-or-cancelled' : blockedReason || preflightInterrupted ? 'blocked' : evaluation?.decision.status ?? 'not-routed',
       selected: connectOnly ? null : evaluation?.decision.selected?.id ?? null,
       fallback: evaluation?.decision.candidates.map(candidate => ({
@@ -786,10 +813,6 @@ export function registerFlowExtension(pi, dependencies = {}) {
       if (dispatches.size || hasLiveChild) {
         throw new Error('Wait for the current child assignments to settle before changing phase; use /flow-pause to stop and drain them.');
       }
-    }
-    if (main(ctx) && !evaluation.context.active) {
-      ctx.abort();
-      throw new Error(`No active task in ${taskSourceOf(evaluation.context).path}; agree and activate one before running the flow.`);
     }
     const phaseChange = Boolean(requestedStage && requestedStage !== stage || assessmentChange);
     if (phaseChange) changingPhase = true;
@@ -848,6 +871,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   }
 
   function recordPotentialAuthors(ctx, evaluation) {
+    if (evaluation.intake) return;
     // A plan/research/verification chain can execute shell/eval as well. Reserve
     // independence against every model already admitted to such a chain, even
     // before an active child uses a later native fallback. Actual-only authors
@@ -857,10 +881,225 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (canMutate) for (const candidate of evaluation.decision.candidates) rememberAuthor(candidate.model);
   }
 
+  const taskResult = details => ({ content: [{ type: 'text', text: JSON.stringify(details, null, 2) }], details, isError: false });
+  const resourcesToRetain = () => ({ quotas: clone(quotaHistory), billingEvidence: clone([...billingEvidence.values()]) });
+  const runtimeState = ctx => lifecycle.readState ? lifecycle.readState(ctx) : readState();
+  const ownerMatches = record => record?.ownerId === sessionId && record.pid === process.pid && record.taskId === taskId;
+  const liveChildren = root => {
+    const group = childContract?.ownerGroup ?? ownerGroup;
+    return dispatches.size > 0 || [...liveBindings].some(item => !item.coordinator && item !== binding
+      && item.group === group && item.project === root && item.taskId === taskId && !item.isStopped() && item.isActive());
+  };
+  const progressJournal = (task, progress) => {
+    const body = task?.body ?? '';
+    let fence;
+    for (const line of body.split(/\r?\n/u)) {
+      const marker = markdownFenceMarker(line);
+      if (fence) {
+        if (marker && marker[0] === fence[0] && marker.length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = undefined;
+      } else if (marker) fence = marker;
+    }
+    if (fence) throw new Error('The task body has an unclosed code fence. Correct that task formatting in planning before appending progress.');
+    // Every append re-enters the journal after any later acceptance section.
+    // Quoted lines cannot introduce task headings, contract labels or fences.
+    const journal = progress.trim().split(/\r?\n/u).map(line => `> ${line}`).join('\n');
+    return `Прогресс:\n${journal}\n`;
+  };
+
+  async function guardTaskWrite(ctx, root, metadata, signal, { completing = false, activating = false } = {}) {
+    signal?.throwIfAborted();
+    if (!sameSession(ctx) || !main(ctx)) throw new Error('Only the current coordinator can update the project task store.');
+    const state = await runtimeState(ctx);
+    signal?.throwIfAborted();
+    const record = state.projects[root];
+    if (completing) {
+      if (!ownerMatches(record) || record.status !== 'completed' || record.drained !== true) {
+        throw new Error('Completion metadata requires the same confirmed, drained task owner.');
+      }
+      return;
+    }
+    if (record && (!record.drained || ['running', 'waiting', 'stopping', 'needs_reconcile'].includes(record.status))) {
+      if (ownedProject !== root || !ownerMatches(record) || !['running', 'waiting'].includes(record.status)) {
+        throw new Error('Another or unreconciled flow owns this project. Use its coordinator before changing the backlog.');
+      }
+    }
+    if (metadata.previousActiveTaskId !== taskId) throw new Error('The active task changed before the backlog write; inspect it again.');
+    if (!activating && metadata.nextActiveTaskId !== taskId) throw new Error('A task update cannot release or replace active work; use the controlled activation or completion path.');
+  }
+
+  async function taskOperation(ctx, params, signal) {
+    requireWorkMode(ctx);
+    if (!main(ctx)) throw new Error('Only the coordinator manages the backlog; report task updates to it.');
+    if (stopped || historyReconcile || preflightInterrupted) throw new Error('Resume or reconcile the stopped flow before updating its task.');
+    const evaluation = await evaluate(ctx, undefined, signal, { persistUsage: true });
+    const root = evaluation.context.root;
+    const inventory = await listTasks(root);
+    signal?.throwIfAborted();
+    if (params.action === 'list') return taskResult(inventory);
+    if (pendingCompletion) throw new Error('Completion is pending. Return the checked diff and report without further task or code changes.');
+    if (!admittedRouting?.modelIds.includes(selector(ctx.models.current()))) throw new Error('Apply the current phase before updating the backlog from this model.');
+    if (params.expectedRevision !== undefined && params.expectedRevision !== inventory.revision) throw new Error('The backlog revision changed; read it again before updating the task.');
+    if (params.progress !== undefined && (typeof params.progress !== 'string' || !params.progress.trim())) throw new Error('Progress must contain a short substantive update.');
+    const active = inventory.activeTask;
+    const requestedId = params.id ?? (['update', 'finish'].includes(params.action) ? active?.id : undefined);
+    const existing = inventory.tasks.find(item => item.id.toUpperCase() === requestedId?.toUpperCase());
+    const id = existing?.id ?? requestedId;
+    if (params.body !== undefined && existing && params.expectedRevision === undefined) {
+      throw new Error('Read the task and supply its expectedRevision when replacing an existing body. Use progress for a journal update.');
+    }
+    if (params.action === 'draft' && existing?.id === inventory.activeTaskId) throw new Error('Use update for the current task; a draft cannot replace active work.');
+    if (['update', 'finish'].includes(params.action) && (!active || id !== active.id)) throw new Error('Update and finish apply to the current active task. Save other ideas as drafts.');
+    if (params.action === 'update' && stage === 'review' && (params.body !== undefined || params.title !== undefined || !params.progress)) {
+      throw new Error('Independent review may append findings through progress, but cannot rewrite the task criteria or approach.');
+    }
+    if (params.action === 'finish' && (!params.progress || params.body !== undefined || params.title !== undefined)) {
+      throw new Error('Finish requires the checked result in progress; it cannot rewrite task criteria.');
+    }
+    if (params.action === 'activate' && (!params.work || !Object.hasOwn(WORK_PRESETS, params.work))) throw new Error('Choose the work profile yourself when activating the task: quick, feature, investigate, design, high-risk.');
+    if (params.action !== 'activate' && params.work !== undefined) throw new Error('Use flow_stage for an active task assessment; work belongs to task activation.');
+    if (['activate', 'finish'].includes(params.action) && liveChildren(root) || params.action === 'update' && params.body !== undefined && liveChildren(root)) {
+      throw new Error('Wait for the current child assignments before activating work or changing its task contract.');
+    }
+    if (params.action === 'activate' && stage === 'review' && (params.body !== undefined || params.title !== undefined)) {
+      throw new Error('Independent review reports findings; change to a planning phase before rewriting task criteria.');
+    }
+    const prospective = params.action === 'activate' ? prospectiveWork(ctx, { work: params.work, reason: params.reason }) : undefined;
+    const update = {
+      ...(id ? { id } : {}),
+      ...(params.title !== undefined ? { title: params.title } : {}),
+      ...(params.body !== undefined ? { body: params.body } : {}),
+      ...(params.action === 'draft' ? { section: 'Идеи' } : {}),
+      ...(params.action === 'activate' ? { section: 'Сейчас' } : {}),
+      expectedRevision: inventory.revision,
+    };
+    if (params.progress !== undefined) {
+      if (!['update', 'finish'].includes(params.action)) throw new Error('Use body for a draft or activation and progress for current-task updates.');
+      if (params.body !== undefined) throw new Error('Use body or progress, not both.');
+      update.journal = progressJournal(active, params.progress);
+    }
+    if (params.action === 'update' && params.body === undefined && params.title === undefined && params.progress === undefined) throw new Error('Provide a substantive task or progress update.');
+    let claimedTask;
+    let result;
+    try {
+      result = await saveTask(root, update, { beforeWrite: async metadata => {
+        await guardTaskWrite(ctx, root, metadata, signal, { activating: params.action === 'activate' });
+        if (params.action !== 'activate') return;
+        if (metadata.nextActiveTaskId !== metadata.id) throw new Error('Task activation did not select the requested task.');
+        const details = { project: root, taskId: metadata.id, ownerId: sessionId, pid: process.pid,
+          stage: 'plan', policyRevision: evaluation.config.revision };
+        if (lifecycle.beforeStart) await lifecycle.beforeStart(ctx, details);
+        else await claimProject(details);
+        // Record ownership before cancellation can be observed: a sent state
+        // commit has no cancellation API and must never become an orphan here.
+        ownedProject = root;
+        claimedTask = metadata.id;
+        signal?.throwIfAborted();
+      } });
+      signal?.throwIfAborted();
+      if (params.action === 'activate') {
+        const resources = resourcesToRetain();
+        const context = await loadContext(ctx.cwd);
+        signal?.throwIfAborted();
+        if (context.active?.id !== result.id) throw new Error('The selected task changed while activating its flow.');
+        if (taskId !== result.id) recover(ctx, context, { force: true, resources });
+        workAssessment = clone(prospective.assessment);
+        workReason = prospective.reason;
+        // The journal restores entries by task ID. Persist the carried resource
+        // history under the new ID so a cold restart cannot erase depletion.
+        checkpoint(ctx, evaluation.config, quotaHistory);
+        const route = await applyStage(ctx, 'plan', signal);
+        return taskResult({ ...result, mode: 'work', route, instruction: 'Continue the agreed task. Choose the next phase yourself through flow_stage.' });
+      }
+      if (params.action === 'finish') {
+        pendingCompletion = { taskId, root, revision: result.revision, policyRevision: evaluation.config.revision };
+        checkpoint(ctx, evaluation.config);
+        return taskResult({ ...result, status: 'completion_pending',
+          instruction: 'Return the checked diff and report in your final answer. Make no further task or code changes. The task moves to Done only after a normal terminal answer and confirmed native drain.' });
+      }
+      return taskResult(result);
+    } catch (error) {
+      if (claimedTask || error.code === 'TASK_WRITE_UNCERTAIN') {
+        if (claimedTask) {
+          taskId = claimedTask;
+          stage = 'plan';
+          workAssessment = clone(prospective.assessment);
+          workReason = prospective.reason;
+          await transition(ctx, 'needs_reconcile', { reason: 'Task activation did not settle; inspect the saved task and owner before continuing.' }).catch(() => {});
+        }
+        historyReconcile = true;
+        checkpoint(ctx, evaluation.config);
+        failClosed(ctx, error);
+      }
+      throw error;
+    }
+  }
+
+  async function completeTask(ctx, signal, message) {
+    requireWorkMode(ctx);
+    if (!main(ctx) || !ownedProject || !sameSession(ctx)) throw new Error('Only the current task owner can finish its backlog item.');
+    const root = ownedProject;
+    const inventory = await listTasks(root);
+    signal?.throwIfAborted();
+    const intent = pendingCompletion ?? { taskId, root, revision: inventory.revision };
+    if (intent.taskId !== taskId || intent.root !== root) throw new Error('Completion belongs to a different task.');
+    const item = inventory.tasks.find(item => item.id === taskId);
+    if (item?.section !== 'Готово' && inventory.activeTaskId !== taskId) throw new Error('The active backlog task changed before completion.');
+    if (item?.section !== 'Готово' && inventory.revision !== intent.revision) throw new Error('The task changed after the final report was prepared. Inspect it before explicitly finishing.');
+    const config = last?.config ?? await loadConfig();
+    pendingCompletion = intent;
+    try {
+      if (item?.section === 'Готово') {
+        await guardTaskWrite(ctx, root, {}, signal, { completing: true });
+      } else {
+        await saveTask(root, { id: taskId, section: 'Готово', expectedRevision: inventory.revision }, { beforeWrite: async metadata => {
+          if (metadata.previousActiveTaskId !== taskId) throw new Error('The active task changed before its completion commit.');
+          await stopFlow(ctx, 'completed', message, signal);
+          await guardTaskWrite(ctx, root, metadata, signal, { completing: true });
+        } });
+      }
+      signal?.throwIfAborted();
+      const completedTaskId = taskId;
+      pendingCompletion = undefined;
+      checkpoint(ctx, config);
+      const resources = resourcesToRetain();
+      const context = await loadContext(ctx.cwd);
+      signal?.throwIfAborted();
+      if (context.active) throw new Error('A different task was activated during completion; start it only after an explicit user request.');
+      ownedProject = undefined;
+      recover(ctx, context, { force: true, resources });
+      stage = 'plan';
+      workAssessment = launchAssessment();
+      workReason = workAssessment ? 'Declared at launch.' : undefined;
+      // Wait for the next user prompt; completion itself dispatches no model.
+      installChain(ctx, [], config);
+      checkpoint(ctx, config, quotaHistory);
+      notify(ctx, `Task ${completedTaskId} completed and recorded in ${inventory.taskSource.path}. The next task is not selected; describe new work in chat when ready.`);
+    } catch (error) {
+      pendingCompletion = intent;
+      historyReconcile = true;
+      checkpoint(ctx, config);
+      failClosed(ctx, new Error(`Completion did not settle in the backlog: ${reason(error)} Inspect the owner and task before retrying /flow-finish.`));
+      throw error;
+    }
+  }
+
   pi.setLabel?.('ai-setup');
   pi.on('session_start', (_event, ctx) => {
     try { protectPromptAdmission(ctx); }
     catch (error) { failClosed(ctx, error); throw error; }
+  });
+  pi.registerTool({
+    name: 'flow_task', label: 'Project task', loadMode: 'essential', approval: 'write',
+    description: 'Manage the repository backlog on the user’s behalf. Call alone. list reads tasks and revision; draft saves an idea without starting it; activate selects agreed work and requires your chosen work profile; update appends progress or updates the active task; finish records the checked result in progress and completes after your final report and native drain. Body omits the generated ID heading. Supply expectedRevision to replace an existing body. During review use progress only. Preserve existing planning conventions; never ask the user to fill a card or choose a technical profile.',
+    parameters: z.object({ action: z.enum(['list', 'draft', 'activate', 'update', 'finish']),
+      id: z.string().optional(), title: z.string().optional(), body: z.string().optional(), progress: z.string().optional(),
+      work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional(), expectedRevision: z.string().optional() }),
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      try { return await bounded(ctx, scopedSignal => taskOperation(ctx, params, scopedSignal), signal); }
+      catch (error) {
+        return { content: [{ type: 'text', text: reason(error) }], details: { status: 'blocked', reason: reason(error) }, isError: true };
+      }
+    },
   });
   pi.registerTool({
     name: 'flow_stage', label: 'Flow stage', loadMode: 'essential', approval: 'read',
@@ -936,6 +1175,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
       handler: async (_args, ctx) => {
         if (connectOnly) { ctx.abort(); notify(ctx, connectReason, 'error'); return; }
         if (!main(ctx)) { notify(ctx, 'Only the coordinator owns project lifecycle commands.', 'error'); return; }
+        if (!ownedProject && taskId === null && status === 'completed') {
+          notify(ctx, 'No active task to finish. Describe the next request in chat.');
+          return;
+        }
         // Invalidate any stage switch already awaiting the host before waiting
         // for the serialized state write. Native abort fences prompt setup too.
         stopped = true;
@@ -944,9 +1187,19 @@ export function registerFlowExtension(pi, dependencies = {}) {
         ctx.abort();
         try {
           await bounded(ctx, async signal => {
+            if (status === 'completed') {
+              await completeTask(ctx, signal, `Explicit ${command}`);
+              return;
+            }
+            pendingCompletion = undefined;
+            if (!ownedProject && taskId === null) {
+              stopStatus = status;
+              if (last) checkpoint(ctx, last.config);
+              notify(ctx, `Discussion ${status}. Use /flow-resume to continue it.`);
+              return;
+            }
             await stopFlow(ctx, status, `Explicit ${command}`, signal);
-            notify(ctx, status === 'completed' ? `Flow completed. Record the checked result in ${taskSourceOf(last?.context).path} and its original planning source if applicable; select the next task explicitly.`
-              : `Flow ${status}. Inspect /flow-resume before explicitly resuming.`);
+            notify(ctx, `Flow ${status}. Inspect /flow-resume before explicitly resuming.`);
           });
         } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }
       },
@@ -966,6 +1219,19 @@ export function registerFlowExtension(pi, dependencies = {}) {
           ]);
           signal.throwIfAborted();
           recover(ctx, context);
+          if (!context.active && !ownedProject) {
+            if (args.trim()) throw new Error('Discussion has no task ownership revision. Use /flow-resume without arguments.');
+            stopped = false;
+            stopStatus = undefined;
+            blockedReason = undefined;
+            preflightInterrupted = false;
+            historyReconcile = false;
+            stage = INTAKE_STAGES.has(stage) ? stage : 'plan';
+            const route = await applyStage(ctx, stage, signal);
+            notify(ctx, route.status === 'selected' ? 'Discussion resumed. Describe the request; the agent will maintain the backlog.' : route.reason,
+              route.status === 'selected' ? 'info' : 'error');
+            return;
+          }
           if (!context.active) throw new Error(`No active task in ${taskSourceOf(context).path}.`);
           const saved = state.projects[context.root];
           if (!saved || saved.taskId !== context.active.id) throw new Error('No saved owner for the current active task.');
@@ -1030,13 +1296,19 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const instructions = [
         initial.context.context,
         '# ai-setup flow',
-        `Agree the approach once, then implement and verify it. Research consequential unknowns only. Keep the active approach and progress in ${taskSourceOf(initial.context).path}. Preserve existing project instructions and backlog organization.`,
+        initial.intake
+          ? 'The user starts with an ordinary chat request. Understand the desired result, inspect the project, brainstorm or research consequential unknowns when useful. Ask only necessary questions. You own task bookkeeping: save a concise draft when useful, or activate directly with a title, body and your chosen work profile when the requested approach is already clear and authorized. Record the approach agreed in this conversation. Do not ask the user to fill Markdown, invent an ID, or select a technical profile. Existing authorization counts; do not request the same approval again. An unrelated backlog item is never selected automatically. Until activation only reading, questions and the dedicated task tool are available; no implementation or child dispatch.'
+          : main(ctx) ? `Agree the approach once, then implement and verify it. Research consequential unknowns only. Maintain the active task through flow_task; use progress for findings and journal updates. Preserve existing project instructions and backlog organization in ${taskSourceOf(initial.context).path}.`
+            : 'Work only within the assigned child scope. Return findings and progress to the coordinator; it owns backlog updates and project completion.',
+        main(ctx) ? 'Use flow_task alone to list, draft, activate or update tasks. You choose the work profile from the actual complexity, risk and uncertainty. Keep useful research with its task rather than creating mandatory specification documents.' : '',
         'Choose the work phase and call flow_stage alone at each phase boundary; the policy selects its capable subscription model and native fallback. Use plan for agreement, research for consequential unknowns, routine for small mechanical work, implement for the agreed change, verify for checks, review for independent review, and escalate when engineering progress stalls.',
         initial.workPlan
           ? `Declared task assessment: ${JSON.stringify(initial.workPlan.assessment)}. Independent review required: ${initial.workPlan.reviewRequired}. The router reserves reviewer authorship independence, not quota capacity. Do not lower task risk or complexity to obtain a cheaper model. After investigation, explain any reduced uncertainty via flow_stage work/reason. After two substantive failed approaches, explicitly use escalate, then ask the user if still blocked.`
-          : 'Classify the active task once with the work field of flow_stage: quick for a known low-risk mechanical edit, feature for a bounded material change, investigate for high uncertainty, design for complex architecture, high-risk for sensitive changes. This enables task-aware floors; do not label a risky task quick to save quota. Explain substantive reassessment; a task plan is not a new mandatory document.',
+          : main(ctx) ? 'Classify the active task once with the work field of flow_stage: quick for a known low-risk mechanical edit, feature for a bounded material change, investigate for high uncertainty, design for complex architecture, high-risk for sensitive changes. This enables task-aware floors; do not label a risky task quick to save quota. Explain substantive reassessment; a task plan is not a new mandatory document.'
+            : 'The coordinator selects the task assessment. Preserve the inherited phase and model bounds.',
         'Defer a blocked demanding phase; do not silently lower its quality floor. Use independent review for substantial or risky changes. A skill or written plan does not enforce model routing; only the loaded runtime policy does.',
-        'A successful finish means a checked diff and report. Do not start the next backlog item automatically.',
+        main(ctx) ? 'A successful finish means a checked diff and report. After checks and any required independent review, call flow_task finish with the result in progress, then return the report without further tools. The runtime confirms native work drained before moving the task to Done. Do not start the next backlog item automatically.'
+          : 'Return a checked result for your bounded assignment. Do not call flow_task or finish the parent project; report any newly discovered work to the coordinator.',
         main(ctx) ? '' : 'You are a bounded child task. Preserve the assigned scope; ask the coordinator if it requires another model set.',
       ].filter(Boolean).join('\n\n');
       return { systemPrompt: [...event.systemPrompt, instructions] };
@@ -1050,12 +1322,25 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
 
   pi.on('agent_start', (_event, ctx) => { if (!main(ctx)) activeChildTurn = true; });
-  pi.on('agent_end', (_event, ctx) => { if (!main(ctx)) activeChildTurn = false; });
+  pi.on('agent_end', async (event, ctx) => {
+    if (!main(ctx)) { activeChildTurn = false; return; }
+    if (!pendingCompletion || event.willContinue || event.awaitingAsyncWork || stopped || !sameSession(ctx)) return;
+    const answer = [...(event.messages ?? [])].reverse().find(message => message.role === 'assistant');
+    if (!answer || ['error', 'aborted'].includes(answer.stopReason) || answer.content?.some(item => item.type === 'toolCall') || ctx.isIdle?.() !== true) {
+      pendingCompletion = undefined;
+      if (last) checkpoint(ctx, last.config);
+      notify(ctx, 'The final report was interrupted; the task remains active. Inspect the result before finishing again.');
+      return;
+    }
+    try { await bounded(ctx, signal => completeTask(ctx, signal, 'Agent reported the checked result and ended normally')); }
+    catch (error) { notify(ctx, reason(error), 'error'); }
+  });
 
   pi.on('before_subagent_spawn', async (event, ctx) => {
     try { return await bounded(ctx, async signal => {
       requireWorkMode(ctx);
       if (preflightInterrupted) throw new Error(interruptedReason);
+      if (pendingCompletion) return { block: true, reason: 'Finish the pending report before starting other work.' };
       const evaluation = await evaluate(ctx, stage, signal, { persistUsage: true });
       if (main(ctx) && !evaluation.context.active) return { block: true, reason: `No active task in ${taskSourceOf(evaluation.context).path}.` };
       if (evaluation.decision.status !== 'selected') return { block: true, reason: evaluation.decision.reason };
@@ -1094,10 +1379,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   pi.on('assistant_message', (event, ctx) => {
     const calls = event.message?.content?.filter(item => item.type === 'toolCall') ?? [];
-    if (calls.length > 1 && calls.some(call => call.name === 'flow_stage')) {
+    if (calls.length > 1 && calls.some(call => ['flow_stage', 'flow_task'].includes(call.name))) {
       // Native tool_call hooks run during argument preparation. The finalized
       // message hook is still before dispatch, so it can fence the whole batch.
-      failClosed(ctx, new Error('Call flow_stage alone before tools for the next phase; retry the phase switch in its own response.'));
+      failClosed(ctx, new Error('Call flow_stage or flow_task alone before other tools; retry the transition in its own response.'));
     }
   });
 
@@ -1105,6 +1390,15 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (connectOnly) return { block: true, reason: connectReason };
     if (!sameSession(ctx) || stopped || blockedReason || preflightInterrupted || historyReconcile) {
       return { block: true, reason: blockedReason ?? 'The flow is stopped or its session changed; resume it at a controlled boundary.' };
+    }
+    if (taskId === null || pendingCompletion) {
+      if (taskId === null && ['flow_task', 'flow_stage'].includes(event.toolName)) return;
+      if (pendingCompletion && event.toolName === 'flow_task' && event.input?.action === 'list') return;
+      const source = pi.getAllTools?.().find(tool => tool.name === event.toolName)?.sourceInfo?.source;
+      if (INTAKE_READ_TOOLS.has(event.toolName) && source === 'builtin') return;
+      return { block: true, reason: pendingCompletion
+        ? 'Completion is pending. Return the checked diff and report without further changes.'
+        : 'Discussion allows reading and questions. Save and activate the agreed task through flow_task before implementation, commands or delegation.' };
     }
     // Record the serving model even if an agent used a write tool before declaring
     // an implementation phase. Shell/eval may write too: conservatively count them
@@ -1133,6 +1427,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     generation++;
     ctx.abort();
     try { return await bounded(ctx, async signal => {
+        pendingCompletion = undefined;
         // Branch/tree changes can retain the session ID. Capture the current
         // branch first; a later event invalidates every phase/evidence cache.
         if (sessionId === undefined) {
@@ -1160,6 +1455,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
   }).catch(error => { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }));
   const historyChanged = async (_event, ctx) => bounded(ctx, async signal => {
     const retain = retainedEvidence();
+    const intake = taskId === null && !ownedProject;
+    const resources = resourcesToRetain();
     // /clear has no cancellable before event. Hold ownership until native
     // children and active work have really settled, just like an explicit stop.
     if (ownedProject && (!stopped || stopStatus === 'stopping')) {
@@ -1169,12 +1466,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
     protectPromptAdmission(ctx);
     const context = await loadContext(ctx.cwd);
     signal.throwIfAborted();
-    recover(ctx, context, { force: true, retain });
-    historyReconcile = true;
+    recover(ctx, context, { force: true, ...(intake ? { resources } : { retain }) });
+    historyReconcile = !(intake && !context.active);
     const config = await loadConfig();
     signal.throwIfAborted();
     checkpoint(ctx, config, quotaHistory);
-    notify(ctx, 'Session history changed. Inspect /flow-resume, then resume with --revision N --reconciled.');
+    notify(ctx, historyReconcile ? 'Session history changed. Inspect /flow-resume, then resume with --revision N --reconciled.'
+      : 'Discussion history changed. Describe or continue the request; saved drafts and quota evidence are retained.');
   }).catch(error => { failClosed(ctx, error); notify(ctx, reason(error), 'error'); });
   pi.on('session_branch', historyChanged);
   pi.on('session_tree', historyChanged);

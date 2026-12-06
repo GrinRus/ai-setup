@@ -64,6 +64,7 @@ connect opens a guarded login/catalog session; it cannot execute a development p
 guide prints the portable agent instructions; --path prints their installed location.
 doctor probes local version commands and reports installation, profile, project and task readiness.
 init is the legacy command for creating root AGENTS.md/BACKLOG.md in a new project.
+start opens a conversation even when no task is selected. Describe what you want; the coordinator records the task and chooses its work profile.
 plan previews stage requirements and eligible models; its default work preset is feature.
 Work presets: quick, feature, investigate, design, high-risk. Assessment JSON can describe other work.
 plan and route are offline previews; quota files contain a JSON array of normalized snapshots.
@@ -123,7 +124,7 @@ function configPath(flags) {
 
 async function currentTask(root, requestedTask) {
   const context = await loadProjectContext(root);
-  if (!context.active) throw new Error(`No active task in ${context.taskSource?.path ?? 'BACKLOG.md'}. Agree one task before starting work; ai-setup guide explains the format.`);
+  if (!context.active) throw new Error('No active task is selected for this check. Run ai-setup start and describe the task in chat; the coordinator records and activates it.');
   if (requestedTask && requestedTask !== context.active.id) throw new Error(`Task ${requestedTask} is not the active task ${context.active.id}.`);
   return context;
 }
@@ -212,17 +213,17 @@ async function doctor(root, flags) {
   try {
     const context = await loadProjectContext(root);
     result.project = { status: 'ready', root: context.root, sources: context.sources ?? { instructions: ['AGENTS.md'], task: 'BACKLOG.md' } };
-    result.task = { status: context.active ? 'ready' : 'needs_task', activeTaskId: context.active?.id ?? null,
+    result.task = { status: context.active ? 'ready' : 'not_selected', activeTaskId: context.active?.id ?? null,
       source: context.taskSource ?? { kind: 'backlog', path: 'BACKLOG.md' } };
-    if (!context.active) result.nextActions.push({ command: 'ai-setup', args: ['guide'],
-      reason: `Agree one active task in ${result.task.source.path}; the CLI installation itself is independent of a task.` });
+    if (!context.active) result.nextActions.push({ command: 'ai-setup', args: ['start', root],
+      reason: 'Describe the feature or question in chat. The coordinator records the task and selects a work profile; no handwritten task card is required.' });
   } catch (error) {
     result.project = { status: 'needs_attention', root, issue: errorText(error) };
     result.task = { status: 'unavailable', activeTaskId: null };
     result.nextActions.push({ command: 'ai-setup', args: ['attach', root], reason: 'Preview the project binding without modifying existing documents.' });
   }
-  const ready = installation.status === 'ready' && profile.planModelAvailable && result.project.status === 'ready' && result.task.status === 'ready';
-  if (ready) result.status = 'ready_for_local_start';
+  const ready = installation.status === 'ready' && profile.planModelAvailable && result.project.status === 'ready';
+  if (ready) result.status = result.task.status === 'ready' ? 'ready_for_local_start' : 'ready_for_discussion';
   print(result);
   return ready ? 0 : 2;
 }
@@ -403,11 +404,14 @@ async function main(argv) {
     return 0;
   }
   if (command === 'start') {
-    const context = await currentTask(root);
+    const context = await loadProjectContext(root);
     const profile = configPath(flags);
     const config = await loadConfig(profile);
     const extensionArguments = await trustedExtensionArguments(config, passthrough);
     const stage = flags.stage ?? 'plan';
+    if (!context.active && !['plan', 'research'].includes(stage)) {
+      throw new Error('Without an active task, start with plan or research and describe your request in chat. The coordinator records and activates the task before implementation.');
+    }
     const assessment = await workAssessment(flags);
     const request = assessment ? buildWorkRequest(config, stage, assessment) : buildRequest(config, stage);
     const eligibility = selectModel({ models: config.models, quotas: [], request, policy: { ...config.routing, allowUnknown: true } });
@@ -416,9 +420,11 @@ async function main(argv) {
       return 2;
     }
     if (flags['dry-run']) {
-      print({ mode: 'dry-run', status: 'launch_ready', executable: 'omp', extension, trustedExtensionCount: extensionArguments.length / 2, project: context.root, config: profile, stage,
+      print({ mode: 'dry-run', status: 'launch_ready', workMode: context.active ? 'work' : 'intake', executable: 'omp', extension, trustedExtensionCount: extensionArguments.length / 2, project: context.root, config: profile, stage,
         ...(assessment ? { workAssessment: assessment, reviewRequired: deriveWorkPlan(assessment).reviewRequired, stageRequirements: request } : {}),
-        taskId: context.active.id, enabledModels: config.models.filter(model => model.enabled).length, forwardedArguments: passthrough.length, note: 'No process or provider call was started. Live quota, authentication and OMP integration are still to be checked.' });
+        taskId: context.active?.id ?? null, enabledModels: config.models.filter(model => model.enabled).length, forwardedArguments: passthrough.length,
+        ...(!context.active ? { next: 'Describe the desired change in chat. The coordinator handles task files and work classification before implementation.' } : {}),
+        note: 'No process or provider call was started. Live quota, authentication and OMP integration are still to be checked.' });
       return 0;
     }
     return launchOmp(context.root, profile, stage, extensionArguments, passthrough, { assessment });

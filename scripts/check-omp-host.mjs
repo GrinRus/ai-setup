@@ -27,12 +27,13 @@ if (!runtime || process.argv.length !== 3) {
     await copyFile(join(root, 'scripts', 'omp-host-smoke.ts'), join(temporary, 'smoke.ts'));
     await copyFile(join(root, 'scripts', 'omp-prompt-smoke.ts'), join(temporary, 'prompt-smoke.ts'));
     await copyFile(join(root, 'scripts', 'omp-routing-smoke.ts'), join(temporary, 'routing-smoke.ts'));
+    await copyFile(join(root, 'scripts', 'eval', 'native-recovery-smoke.ts'), join(temporary, 'recovery-smoke.ts'));
     await copyFile(join(root, 'scripts', 'omp-usage-smoke.ts'), join(temporary, 'usage-smoke.ts'));
     const inherited = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR'];
     const env = Object.fromEntries(inherited.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     Object.assign(env, { PI_CODING_AGENT_DIR: agentDirectory, AI_SETUP_REPO_ROOT: root, NO_COLOR: '1', TERM: 'dumb' });
-    const run = args => new Promise((resolveRun, reject) => {
-      const child = spawn(bun, args, { cwd: runtime, env, stdio: 'inherit', shell: false, timeout: 45000 });
+    const run = (args, extraEnv = {}) => new Promise((resolveRun, reject) => {
+      const child = spawn(bun, args, { cwd: runtime, env: { ...env, ...extraEnv }, stdio: 'inherit', shell: false, timeout: 45000 });
       child.once('error', reject);
       child.once('close', (code, signal) => code === 0 ? resolveRun() : reject(new Error(`Host smoke failed (${signal ?? code})`)));
     });
@@ -40,6 +41,7 @@ if (!runtime || process.argv.length !== 3) {
     await run([join(temporary, 'smoke.ts')]);
     await run([join(temporary, 'prompt-smoke.ts')]);
     await run([join(temporary, 'routing-smoke.ts')]);
+    await run([join(temporary, 'recovery-smoke.ts')], { AI_SETUP_PROBE_ROOT: join(temporary, 'recovery') });
     await run([join(temporary, 'usage-smoke.ts')]);
     // Exercise the real CLI's fail-closed path, not merely registration with a mock.
     const broken = join(temporary, 'broken-policy.ts');

@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "results": [
+    {
+      "run": "baseline",
+      "case": "stream-import",
+      "publicPassed": true,
+      "private": {
+        "tests": 12,
+        "pass": 2,
+        "fail": 10,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "reference",
+      "case": "stream-import",
+      "publicPassed": true,
+      "private": {
+        "tests": 12,
+        "pass": 12,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "baseline",
+      "case": "layered-config",
+      "publicPassed": true,
+      "private": {
+        "tests": 11,
+        "pass": 1,
+        "fail": 10,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "phase-one-reference",
+      "case": "layered-config",
+      "publicPassed": true,
+      "private": {
+        "tests": 11,
+        "pass": 11,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "phase-one-reference",
+      "case": "layered-config-overrides",
+      "publicPassed": true,
+      "private": {
+        "tests": 6,
+        "pass": 1,
+        "fail": 5,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "phase-two-reference",
+      "case": "layered-config",
+      "publicPassed": true,
+      "private": {
+        "tests": 11,
+        "pass": 11,
+        "fail": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "run": "phase-two-reference",
+      "case": "layered-config-overrides",
+      "publicPassed": true,
+      "private": {
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0
+      }
+    }
+  ]
+}

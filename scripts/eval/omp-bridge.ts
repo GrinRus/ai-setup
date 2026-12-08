@@ -20,6 +20,8 @@ const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-r
 const root = process.env.AI_SETUP_REPO_ROOT!;
 const outcomePath = join(root, 'scripts', 'eval', 'outcome.mjs');
 const { isExpectedResourceWait, runPromptSequence } = await import(pathToFileURL(outcomePath).href);
+const toolMetricsPath = join(root, 'scripts', 'eval', 'tool-metrics.mjs');
+const { createToolMetrics } = await import(pathToFileURL(toolMetricsPath).href);
 const local = (file: string) => import(pathToFileURL(join(root, 'src', file)).href);
 const { registerFlowExtension, NATIVE_HINT_QUARANTINE } = await local('omp-adapter.mjs');
 const { validateConfig } = await local('config.mjs');
@@ -31,6 +33,7 @@ const sourceHashes = {
   adapterSha256: createHash('sha256').update(await readFile(join(root, 'src', 'omp-adapter.mjs'))).digest('hex'),
   bridgeSha256: createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex'),
   outcomeSha256: createHash('sha256').update(await readFile(outcomePath)).digest('hex'),
+  toolMetricsSha256: createHash('sha256').update(await readFile(toolMetricsPath)).digest('hex'),
   launcherSha256: cfg.launcherSha256,
 };
 const cwd = await realpath(cfg.project);
@@ -77,6 +80,7 @@ let interrupted = false;
 let preflightResourceWait = false;
 let session: any;
 let manager: any;
+let toolMetrics = createToolMetrics();
 let authStorage: any;
 let flowAdapter: any;
 let mainContext: any;
@@ -98,6 +102,7 @@ process.on('SIGTERM', () => requestStop('SIGTERM'));
 const deadline = setTimeout(() => requestStop('Evaluation deadline exceeded'), totalTimeoutMs);
 
 async function bridge(modelId: string, context: unknown, options: any) {
+  toolMetrics.observeMessages((context as any)?.messages);
   if (dispatches >= maxDispatches) {
     requestStop(`Dispatch limit ${maxDispatches} exceeded`);
     throw new Error(`Dispatch limit ${maxDispatches} exceeded`);
@@ -130,6 +135,9 @@ async function bridge(modelId: string, context: unknown, options: any) {
       }
     }
     assert.ok(response.stopReason === undefined || ['stop', 'toolUse', 'aborted', 'error'].includes(response.stopReason));
+    // Count only fully validated responses. Policy may reject an entire
+    // accepted batch before its calls reach a hook or persisted history.
+    toolMetrics.acceptResponse(response.content);
     bridgeWaitMs += Date.now() - waitStart;
     await log({ type: 'response', requestId, content: response.content, stopReason: response.stopReason });
     return { content: response.content, ...(response.stopReason ? { stopReason: response.stopReason } : {}) };
@@ -238,6 +246,7 @@ try {
       return log({ type: 'tool_result', ...event });
     });
     pi.on('agent_end', async (event: any, ctx: any) => {
+      toolMetrics.observeMessages(event.messages);
       await log({ type: 'agent_end', willContinue: event.willContinue, awaitingAsyncWork: event.awaitingAsyncWork });
       if (ctx.agent.kind === 'main' && !event.willContinue && !event.awaitingAsyncWork) {
         const answer = [...event.messages].reverse().find((message: any) => message.role === 'assistant');
@@ -250,6 +259,9 @@ try {
   };
   manager = SessionManager.inMemory(cwd);
   if (resumed) manager.restoreState(resumed.manager);
+  // Public SessionManager history includes compacted/off-branch IDs too. They
+  // belong to the previous run even if a restored request exposes them again.
+  toolMetrics = createToolMetrics(manager.getEntries().filter((entry: any) => entry.type === 'message').map((entry: any) => entry.message));
   ({ session } = await createAgentSession({
     cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settings, model: registry.find('mock', initialModel), modelRegistry: registry,
     authStorage, getApiKey: async () => 'eval-fixture-not-a-credential', sessionManager: manager,
@@ -305,6 +317,9 @@ try {
       await atomic(join(output, 'snapshot.json'), { schemaVersion: 1, storage: 'OMP supported in-memory snapshot',
         project: cwd, stateDirectory, manager: manager.captureState() });
     } catch (error: any) { errors.push(`snapshot/pause: ${error.message}`); }
+    // OMP disposal releases in-memory history. Read terminal tool results
+    // before that boundary, even when no later model request occurred.
+    if (manager) toolMetrics.observeMessages(manager.getEntries().filter((entry: any) => entry.type === 'message').map((entry: any) => entry.message));
     try { await session.dispose(); } catch (error: any) { errors.push(`dispose: ${error.message}`); }
   }
   authStorage?.close();
@@ -326,6 +341,7 @@ try {
     logicalCatalog: catalogue, syntheticUsage: cfg.usageFixture !== undefined, usageReadCount, usageRevision,
     subscriptionsTested: false, nativeSessionStorage: 'in-memory with explicit JSON snapshot', nativeSubagentsTested: false,
     status: resourceWait ? 'waiting' : errors.length || interrupted ? 'failed' : 'finished', project: cwd, dispatches, modelCalls, toolCalls,
+    ...toolMetrics.snapshot(),
     evaluatorBlockedTools: blockedTools, toolErrors,
     networkAttempts, elapsedMs: Date.now() - startedAt, bridgeWaitMs, errors, terminalIssues, preflightResourceWait, terminalAnswers,
     taskBoard, flowBeforeTeardown, policyBeforeTeardown, policyAtLastTransition, flow, snapshot: join(output, 'snapshot.json'),

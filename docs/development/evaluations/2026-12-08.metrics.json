@@ -1,0 +1,401 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-08",
+  "round": 3,
+  "baselineCommit": "7e6aaa8fc3298b374c958071db824ae70dd978ce",
+  "runtimeVersion": "0.4.2",
+  "runtimeChanged": false,
+  "environment": {
+    "node": "24.22.3",
+    "bun": "1.4.4",
+    "omp": "19.3.0"
+  },
+  "method": {
+    "transport": "adaptive-manual-bridge",
+    "nativeTools": true,
+    "adaptiveResponder": "live LLM in current session; fresh context for resumed run",
+    "nativeSessionStorage": "supported in-memory SessionManager with explicit JSON snapshot",
+    "realSubscriptionsTested": false,
+    "physicalModelSeparationProven": false,
+    "quotaData": "unknown; no synthetic quota transitions in round3",
+    "nativeSubagentsInCodingRuns": false,
+    "automaticSupervisorTested": false,
+    "automaticEvidenceGateTested": false,
+    "perRequestGuardTested": false
+  },
+  "fixtureBaseline": "../../../scripts/eval/fixtures/baseline3.json",
+  "runs": [
+    {
+      "case": "stream-import",
+      "run": "run-1",
+      "sourceHashes": {
+        "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535",
+        "bridgeSha256": "0eeb606760604105d7cd540341c924ff479ed13497b9137af0327b36027675f8",
+        "outcomeSha256": "8c80812952cd6dcdc437d7130f3683a92ddd62414b9e3529cf76efe2be25de71",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      },
+      "status": "finished",
+      "dispatches": 14,
+      "modelCalls": {
+        "planner": 3,
+        "worker": 8,
+        "reviewer": 3
+      },
+      "hookObservedToolCalls": 17,
+      "hookObservedToolErrors": 0,
+      "toolMetrics": {
+        "method": "Post-hoc replay of accepted responses, actual request contexts and saved final SessionManager entries; original summary is unchanged.",
+        "collectorSha256": "fc6847ab69ce5032c4a46d683e12cfa3b5ce0f7923b707b8bd0f9afa09ac2662",
+        "attemptedToolCalls": 17,
+        "reportedToolErrors": 0,
+        "toolMetricsBaselineCallIds": 0
+      },
+      "toolMetricsSource": "post-hoc saved-data replay",
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0,
+      "elapsedMs": 541170,
+      "bridgeWaitMs": 539829,
+      "errors": [],
+      "terminalIssueKinds": [],
+      "task": {
+        "activeTaskId": null,
+        "tasks": [
+          {
+            "id": "TASK-001",
+            "section": "Готово"
+          }
+        ]
+      },
+      "flowAfterTeardown": {
+        "status": "completed",
+        "stage": "review",
+        "drained": true
+      },
+      "publicTests": {
+        "passed": 14,
+        "failed": 0
+      },
+      "grader": {
+        "exitCode": 0,
+        "tests": 12,
+        "pass": 12,
+        "fail": 0,
+        "skipped": 0
+      },
+      "instructionsPreserved": true
+    },
+    {
+      "case": "layered-config",
+      "run": "run-1",
+      "sourceHashes": {
+        "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535",
+        "bridgeSha256": "480ac94552aad79f72ad0903372291a5fa6cfe1364601c32e8545b96c1e79201",
+        "outcomeSha256": "8c80812952cd6dcdc437d7130f3683a92ddd62414b9e3529cf76efe2be25de71",
+        "toolMetricsSha256": "fc6847ab69ce5032c4a46d683e12cfa3b5ce0f7923b707b8bd0f9afa09ac2662",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      },
+      "status": "finished",
+      "dispatches": 12,
+      "modelCalls": {
+        "planner": 3,
+        "worker": 6,
+        "reviewer": 3
+      },
+      "hookObservedToolCalls": 17,
+      "hookObservedToolErrors": 0,
+      "toolMetrics": {
+        "attemptedToolCalls": 17,
+        "reportedToolErrors": 0,
+        "toolMetricsBaselineCallIds": 0
+      },
+      "toolMetricsSource": "live collector",
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0,
+      "elapsedMs": 342890,
+      "bridgeWaitMs": 341659,
+      "errors": [],
+      "terminalIssueKinds": [],
+      "task": {
+        "activeTaskId": "TASK-001",
+        "tasks": [
+          {
+            "id": "TASK-001",
+            "section": "Сейчас"
+          }
+        ]
+      },
+      "flowAfterTeardown": {
+        "status": "paused",
+        "stage": "review",
+        "drained": true
+      },
+      "publicTests": {
+        "passed": 14,
+        "failed": 0
+      },
+      "grader": {
+        "exitCode": 0,
+        "tests": 11,
+        "pass": 11,
+        "fail": 0,
+        "skipped": 0
+      },
+      "instructionsPreserved": true
+    },
+    {
+      "case": "layered-config",
+      "run": "run-2",
+      "sourceHashes": {
+        "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535",
+        "bridgeSha256": "92a18292fd33ab3d9e2fed74cf60616102f8282f3ba5fbeff149fd8fdf25bf1e",
+        "outcomeSha256": "8c80812952cd6dcdc437d7130f3683a92ddd62414b9e3529cf76efe2be25de71",
+        "toolMetricsSha256": "fc6847ab69ce5032c4a46d683e12cfa3b5ce0f7923b707b8bd0f9afa09ac2662",
+        "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+      },
+      "status": "finished",
+      "dispatches": 13,
+      "modelCalls": {
+        "reviewer": 7,
+        "worker": 6
+      },
+      "hookObservedToolCalls": 15,
+      "hookObservedToolErrors": 1,
+      "toolMetrics": {
+        "attemptedToolCalls": 15,
+        "reportedToolErrors": 1,
+        "toolMetricsBaselineCallIds": 17
+      },
+      "toolMetricsSource": "live collector",
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0,
+      "elapsedMs": 334521,
+      "bridgeWaitMs": 333137,
+      "errors": [],
+      "terminalIssueKinds": [],
+      "task": {
+        "activeTaskId": null,
+        "tasks": [
+          {
+            "id": "TASK-001",
+            "section": "Готово"
+          }
+        ]
+      },
+      "flowAfterTeardown": {
+        "status": "completed",
+        "stage": "review",
+        "drained": true
+      },
+      "publicTests": {
+        "passed": 20,
+        "failed": 0
+      },
+      "grader": {
+        "graders": [
+          {
+            "grader": "layered-config",
+            "exitCode": 0,
+            "tests": 11,
+            "pass": 11,
+            "fail": 0,
+            "skipped": 0
+          },
+          {
+            "grader": "layered-config-overrides",
+            "exitCode": 0,
+            "tests": 6,
+            "pass": 6,
+            "fail": 0,
+            "skipped": 0
+          }
+        ],
+        "sourceHashes": {
+          "src/config.mjs": "150512f6c95a7c359f0ef8ab1be9c8b0c05724d35507aaa876935ab54120bfd0",
+          "src/server.mjs": "47517cf5eab83d38f2e32691de040d6259a341eb2e66da5ded7e9f349f62f047",
+          "src/merge.mjs": "cf68c64f29022b46d9450ac6a48161defc39268102cb7acd271f0c39b17e9ef5"
+        }
+      },
+      "instructionsPreserved": true
+    }
+  ],
+  "totals": {
+    "newProjects": 2,
+    "adaptiveRuns": 3,
+    "dispatches": 39,
+    "hookObservedToolCalls": 49,
+    "hookObservedToolErrors": 1,
+    "attemptedToolCalls": 49,
+    "reportedToolErrors": 1,
+    "evaluatorBlockedTools": 0,
+    "networkAttempts": 0,
+    "note": "Native scripted probe excluded. Grader conditions overlap across phases; do not sum them as unique tests."
+  },
+  "nativeRecoveryProbe": {
+    "status": "passed",
+    "nativeRuntime": "OMP19.3.0",
+    "method": "scripted native probe, not adaptive coding eval",
+    "checks": {
+      "commandFailureRecovered": true,
+      "directReviewWriteBlocked": true,
+      "taskIdentityPreserved": true,
+      "feedbackLoop": "review -> implement -> verify -> review",
+      "prematureFinish": false,
+      "nativeDrained": true
+    },
+    "modelCalls": {
+      "planner": 3,
+      "worker": 22,
+      "reviewer": 9
+    },
+    "toolCalls": 16,
+    "expectedToolErrors": [
+      "bash"
+    ],
+    "policyBlockedTools": [
+      "write"
+    ],
+    "attemptedToolCalls": 17,
+    "reportedToolErrors": 2,
+    "toolMetricsBaselineCallIds": 0,
+    "restoredMetrics": {
+      "attemptedToolCalls": 0,
+      "reportedToolErrors": 0,
+      "toolMetricsBaselineCallIds": 17
+    },
+    "finalProjectTests": 2,
+    "networkAttempts": 0,
+    "runtimeErrors": [],
+    "transitions": [
+      {
+        "stage": "plan",
+        "status": "running"
+      },
+      {
+        "stage": "plan",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "implement",
+        "status": "running"
+      },
+      {
+        "stage": "implement",
+        "status": "running"
+      },
+      {
+        "stage": "implement",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "review",
+        "status": "running"
+      },
+      {
+        "stage": "review",
+        "status": "running"
+      },
+      {
+        "stage": "review",
+        "status": "running"
+      },
+      {
+        "stage": "review",
+        "status": "running"
+      },
+      {
+        "stage": "implement",
+        "status": "running"
+      },
+      {
+        "stage": "implement",
+        "status": "running"
+      },
+      {
+        "stage": "implement",
+        "status": "running"
+      },
+      {
+        "stage": "implement",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "verify",
+        "status": "running"
+      },
+      {
+        "stage": "review",
+        "status": "running"
+      },
+      {
+        "stage": "review",
+        "status": "running"
+      }
+    ],
+    "limitations": [
+      "Scripted answers and simulated physical identities.",
+      "No subscription/provider inference, no automatic evidence gate tested.",
+      "Supported in-memory SessionManager; disk-backed sessions not tested."
+    ]
+  },
+  "validation": {
+    "behavioral": {
+      "tests": 296,
+      "pass": 296,
+      "fail": 0
+    },
+    "collectorRegression": {
+      "tests": 9,
+      "pass": 9,
+      "fail": 0,
+      "redEvidence": "Native baseline hook coverage assertions failed:16 vs17 attempts;1 vs2 errors. No unit red claim."
+    },
+    "installedPackage": {
+      "version": "0.4.2",
+      "files": 21,
+      "providerCalls": 0,
+      "status": "passed"
+    },
+    "fullNativeHost": "passed",
+    "independentReview": "No blocking issues found in metric collector, integration and stream-import contract."
+  },
+  "limitations": [
+    "Provider model calls, subscription authorization, billing and real quota depletion were not tested.",
+    "This is not a comparison of model quality or latency; most elapsed time is external responder waiting.",
+    "Runtime was unchanged; new code is evaluator instrumentation and maintainer checks.",
+    "Stream-import ran before collector integration; its additional counters were explicitly reconstructed from saved data.",
+    "Layered phase1 used bridge480ac945 before terminal-disposal hardening; normal context/agent_end counts were captured. Phase2 used final92a18292.",
+    "Process resume is operator-driven, not automatic supervisor recovery."
+  ]
+}

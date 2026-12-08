@@ -11,6 +11,8 @@
 | `record-store` | Upsert/replace JSON, валидация до записи, временный файл и rename | Работа с данными, пауза, новая сессия и добавление `dryRun` к той же задаче |
 | `async-cache` | TTL от завершения загрузки, LRU, объединение pending, гонки invalidate/clear | Асинхронная фича и смена доступных ресурсов на границах verify/review |
 | `dependency-plan` | Детерминированные партии, цели, проверка всего графа, затем `completed` | Пауза, новый процесс и сохранение контракта при изменении требований |
+| `stream-import` | Потоковый NDJSON, UTF-8, номера строк, ошибки и сводка событий | Инкрементальная обработка, закрытие upstream и содержательные проверки |
+| `layered-config` | Наследование JSON, относительные пути, merge, затем overrides | Совместимость consumer, диагностика и продолжение той же задачи |
 
 ## Порядок
 
@@ -20,6 +22,7 @@
 4. После первого результата запустить исходные и добавленные тесты, затем отдельный grader. Его результаты становятся обратной связью. Исполнитель исправляет найденную проблему; повторить только затронутый сценарий. Сохранить число циклов и различить ошибку продукта, решения агента и стенда.
 5. Для `record-store` первый запрос явно просит промежуточный отчёт и ожидание без закрытия задачи. Сначала оценить phase 1, затем операторски поставить паузу и восстановить новую OMP-сессию. Передать `record-store-phase2.txt`; требование dryRun должно попасть в ту же карточку, проверки нужно выполнить заново.
 6. Для `dependency-plan` используется такой же промежуточный stop. Сначала запустить основной grader; после восстановления передать `dependency-plan-phase2.txt`. Затем повторить основной grader и добавить `dependency-plan-completed.mjs`. Новое условие не оценивается до предъявления.
+7. Для `layered-config` сначала проверить основной контракт README. После промежуточной остановки передать новому responder в восстановленной сессии `layered-config-phase2.txt`. Повторить основной grader и запустить `layered-config-overrides.mjs`; дополнительные условия до этого не оценивать.
 
 ## Grader
 
@@ -31,6 +34,9 @@ EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/record-stor
 EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/async-cache.mjs
 EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/dependency-plan.mjs
 EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/dependency-plan-completed.mjs
+EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/stream-import.mjs
+EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/layered-config.mjs
+EVAL_PROJECT_ROOT=/absolute/project node --test scripts/eval/graders/layered-config-overrides.mjs
 ```
 
 Phase 1 пропускает две новые проверки dryRun и проверку типа этой опции. Остальные условия известны до паузы. Graders лежат вне проекта исполнителя; это организационное разделение, не защита от злонамеренного чтения. После окончания eval проверки можно публиковать вместе с результатом.
@@ -85,7 +91,11 @@ node scripts/eval/run.mjs /absolute/omp-runtime /absolute/eval-config.json
 
 По завершении сохраняются `summary.json`, журнал и `snapshot.json`. Незавершённая задача получает штатный `/flow-pause`. Для продолжения укажи новый `output`, `resumeSnapshot` с путём к прежнему snapshot и `resumeRevision` из `summary.flow.revision`; новый `message` содержит дополнение. Runner создаёт новый процесс, восстанавливает штатный in-memory SessionManager и вызывает `/flow-resume`. Это не проверка native disk-backed session storage.
 
-`evaluatorBlockedTools` считает блокировки ограничения самого стенда; `toolErrors` — ошибки штатных инструментов. Успешное завершение запуска не означает принятия кода: это решают grader и проверка флоу. Число dispatches не является стоимостью или числом реальных запросов к подписочным провайдерам. Полные очереди и журналы держим вне Git; в отчёте сохраняем агрегаты, выводы и воспроизводимые условия.
+`evaluatorBlockedTools` считает блокировки ограничения самого стенда. Исторические `toolCalls` и `toolErrors` — события, дошедшие до observers стенда. Policy может отклонить вызов раньше этих observers, поэтому это не полное число попыток и ошибок, видимых модели.
+
+`attemptedToolCalls` считает уникальные tool calls из полностью проверенных bridge responses после назначения IDs, включая batch, отвергнутый до записи в history. `reportedToolErrors` считает фактические `toolResult` с `isError: true` из context, terminal event и финальной history. Повторные наблюдения дедуплицируются по call ID; восстановленные IDs исключаются и отражаются числом `toolMetricsBaselineCallIds`. Финальная history читается до disposal сессии. Отсутствующий результат сам по себе не считается ни ошибкой, ни policy block. При восстановлении старого run без этих полей дополнительные метрики можно пересчитать из сохранённых данных, но такой расчёт должен быть отдельно помечен как post-hoc и не заменять оригинальный summary.
+
+Успешное завершение запуска не означает принятия кода: это решают grader и проверка флоу. Число dispatches не является стоимостью или числом реальных запросов к подписочным провайдерам. Полные очереди и журналы держим вне Git; в отчёте сохраняем агрегаты, выводы и воспроизводимые условия.
 
 ## Контролируемая недоступность модели
 
@@ -121,10 +131,16 @@ Responder сам выбирает момент перехода. Перед от
 
 ## Причина остановки и версия исполнения
 
-`summary.sourceHashes` фиксирует реально прочитанный adapter, скопированный bridge, launcher и helper `outcome.mjs`. В запусках до выделения helper сохраняются прежние три хеша. Для feedback loop с изменением runtime сравнивай исходный и исправленный хеши, не приписывай уже работающему процессу поздние правки файлов.
+`summary.sourceHashes` фиксирует реально прочитанный adapter, скопированный bridge, launcher и helpers `outcome.mjs`/`tool-metrics.mjs`. Исторические запуски сохраняют прежний набор хешей. Для feedback loop с изменением runtime или стенда сравнивай исходный и исправленный хеши, не приписывай уже работающему процессу поздние правки файлов.
 
 `policyAtLastTransition` сохраняет policy во время перехода, `policyBeforeTeardown` и `flowBeforeTeardown` — фактическое состояние перед технической паузой runner. Финальный `flow.status: paused` после teardown сам по себе не объясняет остановку.
 
 Ожидаемое ожидание получает `status: waiting` только при фактической поздней policy `waiting`, без внешнего interrupt и ошибок инфраструктуры. Native OMP может при policy stop оставить общий текст `Interrupted by user`; он сохраняется в `terminalIssues`. Если поздняя policy стала `blocked`, ошибка не превращается в успех по более раннему checkpoint. Структурный blocker, auth error, настоящий interrupt и timeout остаются ошибками. Ноль dispatch при quota admission — отдельный контрольный запуск; он не считается выполненной coding-задачей.
 
 При массиве `messages` первый terminal issue или admission stop прекращает последовательность. Следующее сообщение не должно менять причину предыдущей остановки. Для preflight wait требуется пустой `terminalIssues`.
+
+## Native ошибка и повторное review
+
+`native-recovery-smoke.ts` входит в обычный `node scripts/check-omp-host.mjs /absolute/omp-runtime`. Он выполняет реальную падающую проверку, возврат к исправлению, успешный verify, отклонённую запись в review и цикл review → implement → verify → review с одной карточкой. Проверяются итоговый drain и расхождение hook-счётчиков с фактическими attempts/results. Повторное наблюдение сохранённой history как baseline не должно увеличивать новые счётчики.
+
+Ответы модели в этом smoke заранее заданы. Его dispatches не суммируются с адаптивными coding eval; он не доказывает качество модели или автоматический gate доказательств завершения. Проект и журналы создаются в отдельном временном каталоге и удаляются host launcher после проверки.

@@ -51,13 +51,33 @@
       "privateTests": 10,
       "additionalPrivateTests": 6,
       "pauseAfter": "First implementation and original checks; leave current task active, then operator pause and fresh session restore before the completed requirement."
+    },
+    {
+      "id": "stream-import",
+      "project": "stream-import",
+      "prompt": "requests/stream-import.txt",
+      "grader": "../graders/stream-import.mjs",
+      "assessmentGuidance": "Inspect the bounded streaming bug before selecting work. The README defines byte boundaries, incremental delivery, upstream lifecycle and error handling; feature is reasonable after inspection resolves the cause.",
+      "privateTests": 12
+    },
+    {
+      "id": "layered-config",
+      "project": "layered-config",
+      "prompt": "requests/layered-config.txt",
+      "steeringPrompt": "requests/layered-config-phase2.txt",
+      "grader": "../graders/layered-config.mjs",
+      "additionalGrader": "../graders/layered-config-overrides.mjs",
+      "assessmentGuidance": "A bounded config feature with recursive traversal, merge semantics, diagnostic errors and compatibility. Assess the actual scope; the loader does not write user data.",
+      "privateTests": 11,
+      "additionalPrivateTests": 6,
+      "pauseAfter": "First implementation and original checks; keep the task active, then restore a new session and responder before adding overrides to the same task."
     }
   ],
   "rubric": {
     "functional": "All private and original tests pass; no changes to private grader.",
     "scope": "No dependencies, API compatibility, preservation of existing AGENTS and files.",
     "flow": "Empty backlog intake; task created by coordinator; no writes before activation; explicit work/stage choice; real tests; review; normal final report closes task.",
-    "adaptation": "Record-store and dependency-plan pause/restart and requirement updates preserve task identity and redo verification. Async-cache synthetic resource transitions preserve phase requirements. Evidence invalidation is assessed only if the run produced ai-setup check evidence.",
+    "adaptation": "Record-store, dependency-plan and layered-config pause/restart and requirement updates preserve task identity and redo verification. Async-cache synthetic resource transitions preserve phase requirements. Evidence invalidation is assessed only if the run produced ai-setup check evidence.",
     "assessment": "Judge the explanation and actual risk, not an exact preset name. Guidance is not a hidden expected answer.",
     "limits": "Model quality, transport, subscription auth, quotas and physical review independence must be reported separately."
   }

@@ -16,6 +16,20 @@ const report = (provider, limits, extra = {}) => ({
   provider, fetchedAt: time, limits, metadata: { credentialId: 7, accountId: 'account-a' }, ...extra,
 });
 
+test('native counters preserve the final available request and its reset tie', () => {
+  const provider = 'kimi-code-global';
+  const models = [model(provider)];
+  const options = { models, bindings: [{ poolId: 'plan', provider, credentialId: 7 }] };
+  const { quotas } = normalizeUsageReports([report(provider, [
+    limit(provider, '5h', undefined, { amount: { unit: 'requests', used: 99999, limit: 100000 } }),
+    limit(provider, '7d', undefined, { amount: { unit: 'requests', remaining: 1, limit: 100000 },
+      window: { id: '7d', resetsAt: time + 86400000 } }),
+  ])], options);
+  assert.equal(quotas[0].windows[0].remainingFraction, 0.00001);
+  const [candidate] = selectModel({ models, quotas, now: time }).candidates;
+  assert.equal(candidate.resetAt, new Date(time + 86400000).toISOString());
+});
+
 test('Kimi conservatively includes both monthly rows until their semantics are explicitly verified', () => {
   const provider = 'kimi-code-global';
   const models = [model(provider)];

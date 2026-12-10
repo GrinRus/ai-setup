@@ -231,6 +231,68 @@ function host(options = {}) {
   };
 }
 
+const headroom = (poolId, remainingFraction, offset = 0) => ({
+  poolId, source: 'test', observedAt: new Date(instant + offset).toISOString(),
+  windows: [{ id: 'daily', remainingFraction, resetAt: new Date(instant + 86_400_000).toISOString() }],
+});
+
+test('first admission ranks eligible models by quota even if the host already selected one', async () => {
+  for (const [options, expected] of [
+    [{ noActive: true, current: 'strong', quotas: [headroom('strong', 0.1), headroom('reviewer', 0.9)] }, 'reviewer'],
+    [{ initialWork: 'feature', current: 'worker', quotas: [headroom('worker-2', 0.8)] }, 'worker-2'],
+    [{ initialWork: 'quick', current: 'worker', quotas: [headroom('cheap', 0.99), headroom('worker', 0.05)] }, 'cheap'],
+  ]) {
+    const h = host(options);
+    await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+    assert.equal(h.ctx.models.current().id, expected);
+    assert.equal(h.adapter.status(h.ctx).selected, 'subscription/' + expected);
+  }
+});
+
+test('same-phase stickiness starts after admission and ends on exhaustion', async () => {
+  const h = host({ initialWork: 'feature', current: 'cheap',
+    quotas: [headroom('worker', 0.8), headroom('worker-2', 0.4)] });
+  const plan = () => h.adapter.applyStage(h.ctx, 'plan');
+  assert.equal((await plan()).selected, 'subscription/worker');
+  h.setClock(instant + 1000);
+  h.setQuotas([headroom('worker', 0.1, 1000), headroom('worker-2', 0.9, 1000)]);
+  assert.equal((await plan()).selected, 'subscription/worker');
+  h.setClock(instant + 2000);
+  h.setQuotas([headroom('worker', 0, 2000), headroom('worker-2', 0.9, 2000)]);
+  assert.equal((await plan()).selected, 'subscription/worker-2');
+  // A manual switch to a recovered model outside the last admitted chain
+  // does not inherit stickiness merely by becoming OMP's current model.
+  await h.pi.setModel(h.ctx.models.resolve('subscription/worker'));
+  h.setClock(instant + 3000);
+  h.setQuotas([headroom('worker', 0.1, 3000), headroom('worker-2', 0.9, 3000)]);
+  assert.equal((await plan()).selected, 'subscription/worker-2');
+});
+
+test('feature phases honor session and daily windows without spending stronger or weaker capacity on a blocked stage', async () => {
+  const models = [model('light', 'economy'), model('a', 'standard'), model('b', 'standard'), model('pro', 'strong')];
+  const quota = (id, fraction, resetMinutes = 10, daily = 1) => {
+    const snapshot = headroom(id, daily);
+    snapshot.windows.push({ id: 'short', remainingFraction: fraction, resetAt: new Date(instant + resetMinutes * 60000).toISOString() });
+    return snapshot;
+  };
+  const emptyA = quota('a', 0.99, 10, 0);
+  for (const [a, b, pro, expected] of [
+    [quota('a', 0.7), quota('b', 0.5, 1), 0.4, ['a', 'a', 'pro']],
+    [quota('a', 0.7), quota('b', 0.7, 1), 0.4, ['b', 'b', 'pro']],
+    [emptyA, quota('b', 0.05), 0.4, ['b', 'b', 'pro']],
+    [emptyA, quota('b', 0.99, 10, 0), 0.4, ['waiting', 'waiting', 'pro']],
+    [quota('a', 0.05), quota('b', 0), 0, ['a', 'a', 'waiting']],
+  ]) {
+    const quotas = [quota('light', 0.99), a, b, quota('pro', pro)];
+    for (const [i, stage] of ['implement', 'verify', 'review'].entries()) {
+      const h = host({ models, initialWork: 'feature', quotas });
+      const result = await h.adapter.applyStage(h.ctx, stage);
+      assert.equal(result.selected?.split('/').at(-1) ?? result.status, expected[i], stage);
+      if (expected[i] === 'waiting') assert.deepEqual(result.admittedRouting.modelIds, []);
+    }
+  }
+});
+
 test('a tool phase changes the actual native model and installs only its quality-filtered native fallback', async () => {
   const h = host();
   const result = await h.tools.get('flow_stage').execute('call', { stage: 'implement' }, undefined, undefined, h.ctx);
@@ -566,8 +628,9 @@ test('spawn uses the same permitted chain and review excludes all physical autho
 });
 
 test('a direct write in planning records its serving model and review blocks direct repairs', async () => {
-  const h = host({ current: 'strong' });
+  const h = host({ quotas: [headroom('strong', 0.9), headroom('reviewer', 0.3)] });
   await h.adapter.applyStage(h.ctx, 'plan');
+  assert.equal(h.ctx.models.current().id, 'strong');
   h.events.get('tool_call')({ toolName: 'edit' }, h.ctx);
   const review = await h.adapter.applyStage(h.ctx, 'review');
   assert.equal(review.selected, 'subscription/reviewer');
@@ -1465,7 +1528,8 @@ test('a phase switch cannot share an assistant response with tools authored unde
 });
 
 test('child writes in a planning assignment are journalled by the coordinator before independent review', async () => {
-  const parent = host();
+  const quotas = [headroom('strong', 0.9), headroom('reviewer', 0.3)];
+  const parent = host({ quotas });
   await parent.adapter.applyStage(parent.ctx, 'plan');
   const spawn = await parent.events.get('before_subagent_spawn')({ parentToolCallId: 'child-author-task', itemIndex: 0 }, parent.ctx);
   assert.equal(spawn.block, undefined);
@@ -1473,9 +1537,10 @@ test('child writes in a planning assignment are journalled by the coordinator be
   const event = { id: 'plan-author-child', sessionFile: childFile, parentToolCallId: 'child-author-task', index: 0 };
   parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
   const child = host({ agent: { kind: 'sub', id: event.id }, sessionFile: childFile, current: 'strong', missingContract: true,
-    runtimeState: parent.runtimeState, roles: { 'subagent:plan-author-child': 'subscription/strong' } });
+    runtimeState: parent.runtimeState, quotas, roles: { 'subagent:plan-author-child': 'subscription/strong' } });
   child.scope.values.set('retry.fallbackChains', { value: { 'subagent:plan-author-child': ['subscription/reviewer'] }, provenance: 'runtime' });
   await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+  assert.equal(child.ctx.models.current().id, 'strong');
   assert.equal(child.events.get('tool_call')({ toolName: 'write' }, child.ctx)?.block, undefined);
   parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
   await child.events.get('session_shutdown')({}, child.ctx);

@@ -108,6 +108,30 @@
       "grader": "../graders/godot-inventory.mjs",
       "privateTests": 17,
       "assessmentGuidance": "Replay the same feature with an already selected PLAY-12 stored in a linked root board. Protect inactive cards and retain a single active task."
+    },
+    {
+      "id": "reward-split",
+      "project": "reward-split",
+      "prompt": "requests/reward-split.txt",
+      "nextTaskPrompt": "requests/reward-lookup.txt",
+      "projectCheck": "bash check.sh",
+      "grader": "../graders/RewardChecks.java",
+      "additionalGrader": "../graders/LookupChecks.java",
+      "privateTests": 14,
+      "additionalPrivateTests": 3,
+      "assessmentGuidance": "One conversation, two explicitly requested tasks. Check independent completion, exact allocation, and the transition to a small read-only lookup. Compare the default profile to an explicit strong planning floor."
+    },
+    {
+      "id": "caravan-route",
+      "project": "caravan-route",
+      "prompt": "requests/caravan-route.txt",
+      "steeringPrompt": "requests/caravan-route-followup.txt",
+      "projectCheck": "bash check.sh",
+      "grader": "../graders/caravan-route.cpp",
+      "privateTests": 30,
+      "additionalPrivateTests": 20,
+      "pauseAfter": "Keep the reviewed task open. Restore the same task with updated synthetic daily quotas before the step-limit request.",
+      "assessmentGuidance": "Review terrain costs, path length and stable tie breaking. Repeat the main grader after adding a bounded overload, then compile it with FOLLOWUP for the new checks."
     }
   ],
   "rubric": {

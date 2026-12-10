@@ -624,9 +624,14 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const nonSubscriptionPools = new Set([...billingEvidence.values()].filter(item => !item.subscription).map(item => item.poolId));
     const reviewCatalog = catalog.filter(model => !nonSubscriptionPools.has(model.poolId));
     const models = scopedModels.filter(model => !nonSubscriptionPools.has(model.poolId));
+    // OMP also has a current model before this task's first admission. Only
+    // keep a model that actually belonged to the applied chain for this phase.
+    const current = selector(ctx.models.current());
+    const continuing = effectiveStage === stage && admittedRouting?.stage === effectiveStage
+      && admittedRouting.modelIds.includes(current);
     const requestOverrides = {
       ...(effectiveStage === 'review' ? { excludePhysicalModels: [...authors] } : {}),
-      ...(effectiveStage === stage ? { samePhase: true, previousModelId: selector(ctx.models.current()) } : {}),
+      ...(continuing ? { samePhase: true, previousModelId: current } : {}),
     };
     const request = effectiveStage === 'inherited' && !main(ctx)
       ? { ...requestOverrides, requiredCapabilities: ['code', 'tools'] }

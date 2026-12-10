@@ -31,6 +31,8 @@ const { listProjectTasks } = await local('task-store.mjs');
 const cfg = JSON.parse(await readFile(process.env.AI_SETUP_EVAL_CONFIG!, 'utf8'));
 const sourceHashes = {
   adapterSha256: createHash('sha256').update(await readFile(join(root, 'src', 'omp-adapter.mjs'))).digest('hex'),
+  routingSha256: createHash('sha256').update(await readFile(join(root, 'src', 'routing.mjs'))).digest('hex'),
+  workPlanningSha256: createHash('sha256').update(await readFile(join(root, 'src', 'work-planning.mjs'))).digest('hex'),
   bridgeSha256: createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex'),
   outcomeSha256: createHash('sha256').update(await readFile(outcomePath)).digest('hex'),
   toolMetricsSha256: createHash('sha256').update(await readFile(toolMetricsPath)).digest('hex'),
@@ -203,7 +205,7 @@ try {
     id: `mock/${model.id}`, provider: 'mock', modelId: model.id, physicalModel: `simulated-${model.id}`,
     accountId: 'eval-fixture', poolId: model.id, billing: 'subscription', enabled: true,
     tier: catalogue.find(entry => entry.id === model.id)!.tier, capabilities: ['code', 'tools'],
-  })), stages: { plan: { minTier: 'strong', requiredCapabilities: ['code', 'tools'] } } });
+  })), ...(cfg.stages !== undefined ? { stages: cfg.stages } : {}) });
   const allowedTools = ['read', 'grep', 'glob', 'write', 'edit', 'bash', 'flow_task', 'flow_stage'];
   const factory = (pi: any) => {
     const rememberMainContext = (_event: any, ctx: any) => { if (ctx.agent.kind === 'main') mainContext = ctx; };
@@ -338,7 +340,7 @@ try {
   const summary = {
     schemaVersion: 1, runId, transport: 'adaptive-manual-bridge', physicalModels: 'simulated routing identities; decisions supplied by the external live responder',
     sourceHashes,
-    logicalCatalog: catalogue, syntheticUsage: cfg.usageFixture !== undefined, usageReadCount, usageRevision,
+    logicalCatalog: catalogue, stageOverrides: cfg.stages ?? {}, syntheticUsage: cfg.usageFixture !== undefined, usageReadCount, usageRevision,
     subscriptionsTested: false, nativeSessionStorage: 'in-memory with explicit JSON snapshot', nativeSubagentsTested: false,
     status: resourceWait ? 'waiting' : errors.length || interrupted ? 'failed' : 'finished', project: cwd, dispatches, modelCalls, toolCalls,
     ...toolMetrics.snapshot(),

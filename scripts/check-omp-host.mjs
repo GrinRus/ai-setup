@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkEvalBridge } from './eval/check-bridge.mjs';
 
 // Optional compatibility check. Dependencies are explicitly installed in a
 // separate runtime directory; this script never installs or authenticates.
@@ -43,6 +44,7 @@ if (!runtime || process.argv.length !== 3) {
     await run([join(temporary, 'routing-smoke.ts')]);
     await run([join(temporary, 'recovery-smoke.ts')], { AI_SETUP_PROBE_ROOT: join(temporary, 'recovery') });
     await run([join(temporary, 'usage-smoke.ts')]);
+    await checkEvalBridge(runtime);
     // Exercise the real CLI's fail-closed path, not merely registration with a mock.
     const broken = join(temporary, 'broken-policy.ts');
     await writeFile(broken, 'export default function () { throw new Error("ai-setup-expected-policy-failure"); }\n');

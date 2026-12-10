@@ -1,0 +1,319 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-10",
+  "baseCommit": "37e683584c01696e35c373fae6a16b9221bbacdc",
+  "method": {
+    "runtime": "OMP 19.3.0, Bun 1.4.4, Node 24.22.3, Linux x86_64",
+    "projectTools": "OpenJDK 21.0.13.1, g++ 14.2.0",
+    "transport": "adaptive-manual-bridge",
+    "logicalModels": [
+      {
+        "id": "pro-a",
+        "tier": "strong"
+      },
+      {
+        "id": "pro-b",
+        "tier": "strong"
+      },
+      {
+        "id": "std-a",
+        "tier": "standard"
+      },
+      {
+        "id": "std-b",
+        "tier": "standard"
+      },
+      {
+        "id": "light",
+        "tier": "economy"
+      }
+    ],
+    "syntheticUsage": true,
+    "subscriptionsTested": false,
+    "physicalSeparationTested": false,
+    "nativeSubagentsInCodingRuns": false,
+    "sessionStorage": "in memory, explicit JSON restore by operator"
+  },
+  "sources": {
+    "original": {
+      "adapterSha256": "5d3d13e11317251baaf0850542a2555a6e788f1f6c4df725b2b38cf2bdad08cb",
+      "bridgeSha256": "92a18292fd33ab3d9e2fed74cf60616102f8282f3ba5fbeff149fd8fdf25bf1e",
+      "outcomeSha256": "8c80812952cd6dcdc437d7130f3683a92ddd62414b9e3529cf76efe2be25de71",
+      "toolMetricsSha256": "fc6847ab69ce5032c4a46d683e12cfa3b5ce0f7923b707b8bd0f9afa09ac2662",
+      "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+    },
+    "candidate": {
+      "adapterSha256": "645700d63f03e594007aedfc4c9bdd785ec852ef66f5f49a942fb1fec0d5f82e",
+      "routingSha256": "c92018bfee24994fb4ffa146caaf4be0ca189712b4b158997d143f29077ac0a1",
+      "workPlanningSha256": "4b7eabf5f48a6c60b3ae0b82e05b45558fe8882e66837880bcdd5e1969789f5e",
+      "bridgeSha256": "df608f9f4bebf4c726c07b625be1b246bbd3017ea3d65b1e9139ba6b831f2652",
+      "outcomeSha256": "8c80812952cd6dcdc437d7130f3683a92ddd62414b9e3529cf76efe2be25de71",
+      "toolMetricsSha256": "fc6847ab69ce5032c4a46d683e12cfa3b5ce0f7923b707b8bd0f9afa09ac2662",
+      "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+    },
+    "finalCounterPatch": {
+      "routingSha256": "a663711b9f04aefb2c4c01c0e3294b514f10384b6d25d40bf0a99583bfe164a1",
+      "usageSha256": "e90973b7e33450fc9acce9b1af2c51df7cc69b679b0fa6f9e509b61037c8e8e1",
+      "checks": "Integer counter arithmetic followed the coding runs, which used precomputed remainingFraction. The full suite and bridge smoke were rerun."
+    }
+  },
+  "baselines": {
+    "java": {
+      "project": "3/3",
+      "external": "1/14"
+    },
+    "cpp": {
+      "project": "3/3",
+      "external": "23/30"
+    }
+  },
+  "excludedAttempts": {
+    "count": 3,
+    "reason": "The intermediate bridge could not serialize policy overrides after session disposal. Repeated on clean fixtures."
+  },
+  "runs": [
+    {
+      "case": "java-original",
+      "source": "original",
+      "planOverride": "strong",
+      "routesByRequest": [
+        [
+          "start pro-a",
+          "plan pro-a",
+          "implement std-b",
+          "verify std-b",
+          "review pro-b"
+        ],
+        [
+          "start pro-b",
+          "plan pro-b",
+          "routine light",
+          "verify light"
+        ]
+      ],
+      "projectChecksPassed": [
+        21,
+        23
+      ],
+      "externalResults": [
+        "REWARD_CHECKS passed=14 failed=0",
+        "LOOKUP_CHECKS passed=3 failed=0"
+      ],
+      "flowStatus": "completed",
+      "drained": true,
+      "activeTaskId": null,
+      "usageRevision": 1,
+      "byTier": {
+        "strong": 11,
+        "standard": 4,
+        "economy": 5
+      },
+      "dispatches": 20,
+      "modelCalls": {
+        "pro-a": 5,
+        "std-b": 4,
+        "pro-b": 6,
+        "light": 5
+      },
+      "attemptedToolCalls": 22,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "case": "java-explicit-strong",
+      "source": "candidate",
+      "planOverride": "strong",
+      "routesByRequest": [
+        [
+          "start pro-b",
+          "plan pro-b",
+          "implement std-b",
+          "verify std-b",
+          "review pro-a"
+        ],
+        [
+          "start pro-b",
+          "plan pro-b",
+          "routine light",
+          "verify light"
+        ]
+      ],
+      "projectChecksPassed": [
+        23,
+        25
+      ],
+      "externalResults": [
+        "REWARD_CHECKS passed=14 failed=0",
+        "LOOKUP_CHECKS passed=3 failed=0"
+      ],
+      "flowStatus": "completed",
+      "drained": true,
+      "activeTaskId": null,
+      "usageRevision": 1,
+      "byTier": {
+        "strong": 11,
+        "standard": 4,
+        "economy": 5
+      },
+      "dispatches": 20,
+      "modelCalls": {
+        "pro-b": 8,
+        "std-b": 4,
+        "pro-a": 3,
+        "light": 5
+      },
+      "attemptedToolCalls": 22,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "case": "java-default",
+      "source": "candidate",
+      "planOverride": null,
+      "routesByRequest": [
+        [
+          "start pro-b",
+          "plan std-b",
+          "implement std-b",
+          "verify std-b",
+          "review pro-b"
+        ],
+        [
+          "start pro-b",
+          "plan light",
+          "routine light",
+          "verify light"
+        ]
+      ],
+      "projectChecksPassed": [
+        21,
+        23
+      ],
+      "externalResults": [
+        "REWARD_CHECKS passed=14 failed=0",
+        "LOOKUP_CHECKS passed=3 failed=0"
+      ],
+      "flowStatus": "completed",
+      "drained": true,
+      "activeTaskId": null,
+      "usageRevision": 1,
+      "byTier": {
+        "strong": 9,
+        "standard": 5,
+        "economy": 6
+      },
+      "dispatches": 20,
+      "modelCalls": {
+        "pro-b": 9,
+        "std-b": 5,
+        "light": 6
+      },
+      "attemptedToolCalls": 21,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "case": "cpp-main",
+      "source": "candidate",
+      "planOverride": null,
+      "routesByRequest": [
+        [
+          "start pro-b",
+          "plan std-b",
+          "implement std-b",
+          "verify std-b",
+          "review pro-b"
+        ]
+      ],
+      "projectChecksPassed": [
+        12
+      ],
+      "externalResults": [
+        "MAIN 30/30"
+      ],
+      "flowStatus": "paused",
+      "drained": true,
+      "activeTaskId": "TASK-001",
+      "usageRevision": 1,
+      "byTier": {
+        "strong": 6,
+        "standard": 6
+      },
+      "dispatches": 12,
+      "modelCalls": {
+        "pro-b": 6,
+        "std-b": 6
+      },
+      "attemptedToolCalls": 15,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "case": "cpp-resume",
+      "source": "candidate",
+      "planOverride": null,
+      "routesByRequest": [
+        [
+          "start pro-b",
+          "implement std-a",
+          "verify std-a",
+          "review pro-b"
+        ]
+      ],
+      "projectChecksPassed": [
+        24
+      ],
+      "externalResults": [
+        "MAIN 30/30",
+        "FOLLOWUP 20/20"
+      ],
+      "flowStatus": "completed",
+      "drained": true,
+      "activeTaskId": null,
+      "usageRevision": 2,
+      "byTier": {
+        "strong": 5,
+        "standard": 7
+      },
+      "dispatches": 12,
+      "modelCalls": {
+        "pro-b": 5,
+        "std-a": 7
+      },
+      "attemptedToolCalls": 14,
+      "reportedToolErrors": 1,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    }
+  ],
+  "totals": {
+    "dispatches": 84,
+    "attemptedToolCalls": 94,
+    "reportedToolErrors": 1,
+    "evaluatorBlockedTools": 0,
+    "networkAttempts": 0,
+    "byTier": {
+      "strong": 42,
+      "standard": 26,
+      "economy": 16
+    }
+  },
+  "additionalChecks": {
+    "routingRegressionTests": {
+      "original": 2,
+      "final": 7,
+      "total": 7
+    },
+    "featureMatrixCells": 15,
+    "additionalCppSeeds": [
+      500,
+      531
+    ],
+    "cppAdditionalCasesPerSignature": 2048,
+    "cppAdditionalFailures": 0
+  }
+}

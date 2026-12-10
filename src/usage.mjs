@@ -155,7 +155,7 @@ function nativeRemaining(limit) {
   if (finite(amount.remainingFraction) && amount.remainingFraction >= 0 && amount.remainingFraction <= 1) fractions.push(amount.remainingFraction);
   if (finite(amount.usedFraction) && amount.usedFraction >= 0) fractions.push(Math.max(0, 1 - amount.usedFraction));
   if (finite(amount.used) && amount.used >= 0 && finite(amount.limit) && amount.limit >= 0) {
-    fractions.push(amount.limit === 0 ? 0 : Math.max(0, 1 - amount.used / amount.limit));
+    fractions.push(amount.limit === 0 ? 0 : Math.max(0, amount.limit - amount.used) / amount.limit);
   }
   // remaining can be negative after overrun; it is independent of used/limit.
   if (finite(amount.remaining)) {
@@ -166,7 +166,7 @@ function nativeRemaining(limit) {
     }
   }
   if (amount.unit === 'percent' && finite(amount.used) && amount.used >= 0 && amount.limit === undefined) {
-    fractions.push(Math.max(0, 1 - amount.used / 100));
+    fractions.push(Math.max(0, 100 - amount.used) / 100);
   }
   if (limit.status !== undefined && !['ok', 'warning', 'exhausted'].includes(limit.status)) invalid = true;
   if (limit.status === 'exhausted') fractions.push(0);

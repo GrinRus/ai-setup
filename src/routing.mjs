@@ -89,11 +89,29 @@ function remaining(window) {
   }
   if (window.used !== undefined || window.limit !== undefined) {
     if (Number.isFinite(window.used) && window.used >= 0 && Number.isFinite(window.limit) && window.limit >= 0) {
-      values.push(window.limit === 0 ? 0 : Math.max(0, 1 - window.used / window.limit));
+      values.push(window.limit === 0 ? 0 : Math.max(0, window.limit - window.used) / window.limit);
     } else errors.push('Invalid used/limit counters.');
   }
   if (values.length > 1 && Math.max(...values) - Math.min(...values) > 0.000001) errors.push('Quota counters disagree.');
   return { fraction: values.length ? Math.min(...values) : undefined, errors };
+}
+
+// A used ratio (1 - 0.8) and a direct balance (0.2) can differ by roundoff.
+// Twelve significant digits cover ordinary percent counters down to 0.01%
+// without rounding tiny balances to zero. A per-value key keeps ties transitive.
+// Report raw fractions and check exhaustion before applying this ranking key.
+const headroomKey = fraction => fraction === undefined ? -1 : Number(fraction.toPrecision(12));
+
+function bottleneck(entries) {
+  const fractions = entries.flatMap(entry => entry.fraction === undefined ? [] : [entry.fraction]);
+  if (!fractions.length) return {};
+  const fraction = Math.min(...fractions);
+  const key = headroomKey(fraction);
+  const limiting = entries.filter(entry => headroomKey(entry.fraction) === key);
+  // Tied hard limits only all recover once the slowest limiting window resets.
+  const reset = limiting.every(entry => entry.reset !== undefined)
+    ? Math.max(...limiting.map(entry => entry.reset)) : undefined;
+  return { fraction, reset };
 }
 
 function inspectSnapshot(snapshot, model, now, maxAge) {
@@ -215,11 +233,7 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
     unknown = true;
     reasons.push('No numeric remaining capacity is known for the applicable quota gates.');
   }
-  const fraction = knownWindows.length ? Math.min(...knownWindows.map(window => window.fraction)) : undefined;
-  const bottlenecks = knownWindows.filter(window => window.fraction === fraction);
-  // Tied hard limits only all recover once the slowest limiting window resets.
-  const reset = bottlenecks.length && bottlenecks.every(window => window.reset !== undefined)
-    ? Math.max(...bottlenecks.map(window => window.reset)) : undefined;
+  const { fraction, reset } = bottleneck(knownWindows);
   const retry = blocked && blockingResets.every(value => value !== undefined)
     ? Math.max(...blockingResets) : undefined;
   return {
@@ -264,11 +278,7 @@ function quotaForModel(model, quotas, now, maxAge) {
   const latestKeys = new Set(latest.flatMap(report => report.applicableKeys));
   const missingHistoricalWindow = valid.some(report => report.applicableKeys.some(key => !latestKeys.has(key)));
   const unknown = latest.some(report => report.state !== 'known') || valid.length !== reports.length || crossedHistoricalReset || missingHistoricalWindow;
-  const fractions = latest.flatMap(report => report.fraction === undefined ? [] : [report.fraction]);
-  const fraction = fractions.length ? Math.min(...fractions) : undefined;
-  const bottlenecks = latest.filter(report => report.fraction === fraction);
-  const reset = bottlenecks.length && bottlenecks.every(report => report.reset !== undefined)
-    ? Math.max(...bottlenecks.map(report => report.reset)) : undefined;
+  const { fraction, reset } = bottleneck(latest);
   const reasons = latest.flatMap(report => report.reasons);
   if (valid.length !== reports.length) reasons.push('Some quota observations have unusable timestamps.');
   if (crossedHistoricalReset) reasons.push('A previously exhausted window has no newer recovery observation after its reset; refresh required.');
@@ -335,7 +345,7 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
   candidates.sort((a, b) => {
     const known = Number(b.quotaStatus === 'known') - Number(a.quotaStatus === 'known');
     if (known) return known;
-    const headroom = (b.remainingFraction ?? -1) - (a.remainingFraction ?? -1);
+    const headroom = headroomKey(b.remainingFraction) - headroomKey(a.remainingFraction);
     if (headroom) return headroom;
     const resetA = a.resetAt === undefined ? Infinity : instant(a.resetAt);
     const resetB = b.resetAt === undefined ? Infinity : instant(b.resetAt);

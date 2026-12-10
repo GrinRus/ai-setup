@@ -75,6 +75,41 @@ test('economy preference only breaks ties after known quota, headroom and reset 
   assert.match(malformed.reason, /preferEconomy/);
 });
 
+test('equivalent used and remaining counters defer to reset and then economy', () => {
+  const models = [model('a'), model('z', { tier: 'economy' })];
+  for (const [used, limit, remaining] of [[80, 100, 0.2], [94, 100, 0.06], [9999, 10000, 0.0001], [99999, 100000, 0.00001]]) {
+    const standard = quota('pool-a', [window('5h', remaining, HOUR)]);
+    const economy = quota('pool-z', [{ id: '5h', used, limit, resetAt: at(MINUTE) }]);
+    assert.equal(route(models, [standard, economy]).selected.id, 'example/z', 'earlier reset');
+    economy.windows[0].resetAt = at(HOUR);
+    assert.equal(route(models, [standard, economy], { preferEconomy: true }).selected.id, 'example/z', 'economy');
+    assert.equal(route(models, [standard, economy]).selected.id, 'example/a', 'catalog order');
+  }
+});
+
+test('equivalent limiting windows use the slowest reset within and across simultaneous snapshots', () => {
+  const short = window('5h', 1 - 0.8, MINUTE);
+  const day = window('day', 0.2, 12 * HOUR);
+  for (const quotas of [
+    [quota('pool-a', [short, day])],
+    [quota('pool-a', [short]), quota('pool-a', [day])],
+  ]) {
+    const [candidate] = route([model('a')], quotas).candidates;
+    assert.equal(candidate.resetAt, day.resetAt);
+    assert.equal(candidate.remainingFraction, short.remainingFraction, 'keep the raw minimum for reporting');
+  }
+});
+
+test('tiny positive balances remain ordered ahead of exact exhaustion regardless of catalog order', () => {
+  const models = [model('a', { tier: 'economy' }), model('b'), model('c'), model('empty')];
+  const quotas = [1e-20, 2e-20, 3e-20, 0].map((value, i) => quota(models[i].poolId, [window('5h', value)]));
+  for (const order of [models, [...models].reverse(), [models[1], models[2], models[0], models[3]]]) {
+    const result = route(order, quotas, { preferEconomy: true });
+    assert.deepEqual(result.candidates.map(candidate => candidate.model.modelId), ['c', 'b', 'a']);
+    assert.deepEqual(result.rejected.map(item => item.modelId), ['example/empty']);
+  }
+});
+
 test('month exhaustion blocks even if the short window is almost unused', () => {
   const result = route([model('a')], [quota('pool-a', [window('5h', 0.99), window('month', 0, 24 * HOUR)])]);
   assert.equal(result.status, 'waiting');

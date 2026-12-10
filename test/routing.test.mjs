@@ -320,6 +320,8 @@ test('overrun or contradictory counters preserve an observed hard exhaustion', (
 test('catalog ambiguity and malformed requests fail closed', () => {
   assert.equal(route([model('a'), model('a')]).status, 'blocked');
   assert.equal(route([model('a')], [], { minTier: 'super' }).status, 'blocked');
+  assert.equal(route([model('a')], [], { fallbackTier: 'super' }).status, 'blocked');
+  assert.equal(route([model('a')], [], { fallbackTier: ['strong'] }).status, 'blocked');
   assert.equal(route([model('a')], [], { minTier: 'strong', maxTier: 'economy' }).status, 'blocked');
   assert.equal(route([model('a')], [], {}, { maxQuotaAgeMs: -1 }).status, 'blocked');
   assert.equal(route([null, 'bad', model('a', { poolId: '' })]).status, 'blocked');

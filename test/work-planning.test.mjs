@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateConfig, buildRequest } from '../src/config.mjs';
 import { selectModel } from '../src/routing.mjs';
-import { normalizeWorkAssessment, deriveWorkPlan, buildWorkRequest, reserveIndependentReviewer, WORK_PRESETS } from '../src/work-planning.mjs';
+import { normalizeWorkAssessment, deriveWorkPlan, buildWorkRequest, mergeDiscussionAssessment,
+  reserveIndependentReviewer, WORK_LEVELS, WORK_PRESETS, WORK_TYPES } from '../src/work-planning.mjs';
 
 const config = extra => validateConfig({ schemaVersion: 1, models: [], ...extra });
 const simple = extra => ({ type: 'implementation', complexity: 'low', risk: 'low', uncertainty: 'low', ...extra });
@@ -26,6 +27,23 @@ test('work presets are explicit assessments; missing or misspelled risk never me
   for (const input of [simple({ requiredCapabilities: 'code' }), simple({ requiredCapabilities: [''] }),
     simple({ minContextTokens: 0 }), simple({ minContextTokens: 3.5 })]) {
     assert.throws(() => normalizeWorkAssessment(input));
+  }
+});
+
+test('cold discussion merge preserves every stage floor and review across all pairs of work types and levels', () => {
+  assert.deepEqual(mergeDiscussionAssessment('high-risk', 'quick'), WORK_PRESETS['high-risk']);
+  assert.deepEqual(mergeDiscussionAssessment('quick', 'high-risk'), WORK_PRESETS['high-risk']);
+  const tiers = ['economy', 'standard', 'strong'];
+  const plans = WORK_LEVELS.flatMap(risk => WORK_LEVELS.flatMap(complexity => WORK_LEVELS.flatMap(uncertainty =>
+    WORK_TYPES.map(type => deriveWorkPlan({ type, complexity, risk, uncertainty })))));
+  for (const prior of plans) for (const launch of plans) {
+    const merged = deriveWorkPlan(mergeDiscussionAssessment(prior.assessment, launch.assessment));
+    for (const input of [prior, launch]) {
+      if (input.reviewRequired) assert.equal(merged.reviewRequired, true);
+      for (const [name, stage] of Object.entries(input.stages)) {
+        assert.ok(tiers.indexOf(merged.stages[name].minTier) >= tiers.indexOf(stage.minTier), name);
+      }
+    }
   }
 });
 

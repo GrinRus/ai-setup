@@ -39,3 +39,5 @@
 - [SETUP-17 — Проверка диалога и существующего бэклога на Godot и SQLite](tasks/SETUP-17.md)
 
 - [SETUP-18 — Проверка распределения работы на Java и C++](tasks/SETUP-18.md)
+
+- [SETUP-19 — Первичный разбор на Standard и эскалация по риску](tasks/SETUP-19.md)

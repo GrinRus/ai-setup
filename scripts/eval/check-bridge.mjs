@@ -28,22 +28,29 @@ export async function checkEvalBridge(runtime) {
       poolId, observedAt, source: 'eval-synthetic-quota', windows: [{ id: 'daily', resetAt, remainingFraction }],
     }));
     await Promise.all([
-      save(config, { project, output, message: 'Plan this feature, then pause.', maxDispatches: 2,
+      save(config, { project, output, message: 'Assess the agreed migration, activate it, then pause.', maxDispatches: 3,
         totalTimeoutMs: 30000, responseTimeoutMs: 5000, usageFixture, catalog }),
       save(usageFixture, { schemaVersion: 1, synthetic: true, revision: 1, quotas }),
-      save(join(responses, '0001.json'), { requestId: '0001', content: [{ type: 'toolCall', name: 'flow_task',
-        arguments: { action: 'activate', work: 'feature', title: 'Example', body: 'Agreed feature.' } }] }),
-      save(join(responses, '0002.json'), { requestId: '0002', content: ['Waiting for feedback.'] }),
+      save(join(responses, '0001.json'), { requestId: '0001', content: [{ type: 'toolCall', name: 'flow_stage',
+        arguments: { stage: 'plan', work: 'high-risk' } }] }),
+      save(join(responses, '0002.json'), { requestId: '0002', content: [{ type: 'toolCall', name: 'flow_task',
+        arguments: { action: 'activate', work: 'high-risk', title: 'Example', body: 'Agreed migration.' } }] }),
+      save(join(responses, '0003.json'), { requestId: '0003', content: ['Waiting for feedback.'] }),
     ]);
     const launcher = fileURLToPath(new URL('./run.mjs', import.meta.url));
     await promisify(execFile)(process.execPath, [launcher, runtime, config], { timeout: 50000 });
     const summary = JSON.parse(await readFile(join(output, 'summary.json'), 'utf8'));
     assert.equal(summary.status, 'finished');
     assert.deepEqual(summary.stageOverrides, {});
-    assert.deepEqual(summary.modelCalls, { second: 1, worker: 1 });
+    const requests = await Promise.all(['0001', '0002', '0003'].map(async id =>
+      JSON.parse(await readFile(join(output, 'requests', id + '.json'), 'utf8'))));
+    assert.deepEqual(requests.map(request => request.logicalModel), ['worker', 'second', 'second']);
+    assert.deepEqual(summary.modelCalls, { worker: 1, second: 2 });
     assert.equal(summary.reportedToolErrors, 0);
     assert.equal(summary.taskBoard.activeTaskId, 'TASK-001');
     assert.equal(summary.networkAttempts, 0);
+    assert.equal(summary.policyBeforeTeardown.reviewRequired, true);
+    assert.equal(summary.policyBeforeTeardown.reviewReserve.modelId, 'mock/first');
     console.log(JSON.stringify({ evalBridge: 'passed', scriptedCalls: summary.modelCalls }));
   } finally {
     await rm(dir, { recursive: true, force: true });

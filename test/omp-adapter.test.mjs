@@ -726,6 +726,124 @@ test('empty backlog admits discussion with subscription routing but no ownership
 });
 
 const taskCall = (h, params) => h.tools.get('flow_task').execute('task-call', params, undefined, undefined, h.ctx);
+
+test('intake ranks Standard by quota ahead of Strong reserves and never uses Economy by default', async () => {
+  const h = host({ noActive: true, current: 'strong', quotas: [
+    headroom('strong', 0.9), headroom('worker', 0.2), headroom('worker-2', 0.7),
+    headroom('reviewer', 0.5), headroom('cheap', 1),
+  ] });
+  const route = await h.adapter.applyStage(h.ctx, 'plan');
+  assert.equal(route.selected, 'subscription/worker-2');
+  assert.equal(route.workAssessment, null);
+  assert.equal(route.stageRequirements.minTier, 'standard');
+  assert.equal(route.stageRequirements.fallbackTier, 'strong');
+  assert.deepEqual(route.fallback.map(item => item.id), ['worker-2', 'worker', 'strong', 'reviewer'].map(id => 'subscription/' + id));
+  h.setClock(instant + 10);
+  h.setQuotas([headroom('worker', 0, 10), headroom('worker-2', 0, 10)]);
+  const depleted = await h.adapter.applyStage(h.ctx, 'plan');
+  assert.equal(depleted.selected, 'subscription/strong');
+  assert.equal(depleted.fallback.length, 2);
+  h.setClock(instant + 20);
+  h.setQuotas([headroom('worker', 0.5, 20)]);
+  const restored = await h.adapter.applyStage(h.ctx, 'plan');
+  assert.equal(restored.selected, 'subscription/worker');
+  h.setClock(instant + 30);
+  h.setQuotas([headroom('worker-2', 0.8, 30)]);
+  assert.equal((await h.adapter.applyStage(h.ctx, 'plan')).selected, 'subscription/worker', 'Stay on a usable Standard peer');
+  assert.equal(h.claims(), 0);
+});
+
+test('intake preserves unknown-quota policy, explicit stage settings and the active unassessed plan', async () => {
+  const strong = model('a', 'strong');
+  const standard = model('z', 'standard');
+  for (const [options, expected] of [
+    [{ noActive: true }, 'z'],
+    [{ noActive: true, quotas: [headroom('a', 0.4)] }, 'a'],
+    [{ noActive: true, models: [strong] }, 'a'],
+    [{ noActive: true, models: [standard] }, 'z'],
+    [{ noActive: true, config: { stages: { plan: { minTier: 'strong', requiredCapabilities: ['code', 'tools'] } } } }, 'a'],
+    [{ noActive: true, initialWork: 'high-risk' }, 'a'],
+    [{ noActive: false }, 'a'],
+  ]) {
+    const h = host({ models: [strong, standard], ...options });
+    assert.equal((await h.adapter.applyStage(h.ctx, 'plan')).selected, 'subscription/' + expected);
+  }
+  const strict = host({ noActive: true, config: { routing: { allowUnknown: false } } });
+  assert.equal((await strict.adapter.applyStage(strict.ctx, 'plan')).status, 'waiting');
+  const light = host({ noActive: true, models: [model('light', 'economy')] });
+  assert.equal((await light.adapter.applyStage(light.ctx, 'plan')).status, 'blocked');
+});
+
+test('intake escalates uncertainty and risk before advising, without activating a task or allowing writes', async () => {
+  for (const [work, stage] of [['investigate', 'research'], ['design', 'plan'], ['high-risk', 'plan']]) {
+    const h = host({ noActive: true });
+    const initial = await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+    assert.equal(h.adapter.status(h.ctx).selected, 'subscription/worker');
+    assert.match(initial.systemPrompt.join('\n'), /before recommending an approach/u);
+    const raised = await h.tools.get('flow_stage').execute('classify', { stage, work }, undefined, undefined, h.ctx);
+    assert.equal(raised.isError, false);
+    assert.equal(raised.details.stageRequirements.minTier, 'strong');
+    assert.equal(raised.details.mode, 'intake');
+    assert.ok(raised.details.mutatingToolsBlocked);
+    assert.deepEqual(raised.details.authorPhysicalModels, []);
+    assert.equal(h.claims(), 0);
+    assert.match(h.additionalContexts.at(-1), /still requires flow_task activation/u);
+    const activated = await taskCall(h, { action: 'activate', title: 'Agreed change', body: 'Investigated.', work });
+    assert.equal(activated.isError, false);
+    assert.equal(activated.details.route.stageRequirements.minTier, 'strong');
+    assert.equal(activated.details.route.reviewRequired, true);
+    const { authorPhysicalModels, reviewReserve } = activated.details.route;
+    assert.equal(authorPhysicalModels.length, 1);
+    assert.ok(!authorPhysicalModels.includes(reviewReserve.physicalModel));
+  }
+});
+
+test('intake waits for Strong on escalation and restores its floor on cold restart', async () => {
+  const h = host({ noActive: true, quotas: [headroom('strong', 0), headroom('reviewer', 0)] });
+  assert.equal((await h.adapter.applyStage(h.ctx, 'plan')).status, 'selected');
+  const raised = await h.tools.get('flow_stage').execute('classify', { stage: 'research', work: 'investigate' }, undefined, undefined, h.ctx);
+  assert.equal(raised.details.status, 'waiting');
+  const cold = host({ noActive: true, entries: h.entries });
+  const result = await cold.adapter.applyStage(cold.ctx);
+  assert.equal(result.status, 'waiting');
+  assert.equal(result.stage, 'research');
+  assert.equal(result.stageRequirements.minTier, 'strong');
+  assert.equal(result.workAssessment.uncertainty, 'high');
+  assert.equal(cold.claims(), 0);
+});
+
+test('intake checkpoints cannot erase stricter launch constraints or loosen an earlier assessment', async () => {
+  for (const [previous, launch] of [[undefined, 'high-risk'], ['feature', 'high-risk'], ['high-risk', 'quick']]) {
+    const h = host({ noActive: true, initialWork: previous });
+    await h.adapter.applyStage(h.ctx, 'plan');
+    const cold = host({ noActive: true, entries: h.entries, initialWork: launch });
+    const result = await cold.adapter.applyStage(cold.ctx, 'plan');
+    assert.equal(result.workAssessment?.risk, 'high');
+    assert.equal(result.stageRequirements.minTier, 'strong');
+    const rejected = await taskCall(cold, { action: 'activate', title: 'Too low', body: 'Oops.', work: 'quick' });
+    assert.equal(rejected.isError, true);
+    assert.equal(cold.claims(), 0);
+  }
+});
+
+test('intake restores type-dependent floors, review, context and capabilities from both assessments', async () => {
+  const models = [model('worker', 'standard', { capabilities: ['code', 'tools', 'vision', 'math'], contextTokens: 128000 })];
+  const base = { type: 'routine', complexity: 'low', risk: 'low', uncertainty: 'low' };
+  const h = host({ noActive: true, models, initialWork: { ...base, requiredCapabilities: ['vision'], minContextTokens: 50000 } });
+  await h.adapter.applyStage(h.ctx, 'plan');
+  const cold = host({ noActive: true, models, entries: h.entries,
+    initialWork: { ...base, type: 'diagnosis', requiredCapabilities: ['math'], minContextTokens: 100000 } });
+  const plan = await cold.adapter.applyStage(cold.ctx, 'plan');
+  assert.equal(plan.stageRequirements.minTier, 'standard');
+  assert.equal(plan.stageRequirements.minContextTokens, 100000);
+  assert.deepEqual(new Set(plan.stageRequirements.requiredCapabilities), new Set(['code', 'tools', 'vision', 'math']));
+  const uncertain = host({ noActive: true, initialWork: { ...base, uncertainty: 'high' } });
+  await uncertain.adapter.applyStage(uncertain.ctx, 'plan');
+  const resumed = host({ noActive: true, entries: uncertain.entries, initialWork: { ...base, type: 'research', complexity: 'medium' } });
+  const raised = await resumed.adapter.applyStage(resumed.ctx, 'plan');
+  assert.equal(raised.reviewRequired, true);
+  assert.equal(raised.stageRequirements.minTier, 'strong');
+});
 const finalAnswer = (extra = {}) => ({ messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Checked diff and report.' }], stopReason: 'stop' }], ...extra });
 
 test('same-turn task and phase handoffs refresh trusted runtime facts without elevating task text', async () => {
@@ -753,6 +871,7 @@ test('same-turn task and phase handoffs refresh trusted runtime facts without el
   const progress = await taskCall(h, { action: 'update', progress: 'UNTRUSTED_PROGRESS' });
   assert.equal(progress.isError, false);
   assert.equal(latest().taskRevision, progress.details.revision);
+  assert.equal(h.adapter.status(h.ctx).taskRevision, progress.details.revision);
   const review = await h.tools.get('flow_stage').execute('phase', { stage: 'review' }, undefined, undefined, h.ctx);
   assert.equal(review.isError, false);
   assert.equal(latest().stage, 'review');

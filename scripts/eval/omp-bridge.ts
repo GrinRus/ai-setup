@@ -58,8 +58,9 @@ assert.ok(Array.isArray(catalogue) && catalogue.length > 0 && catalogue.length <
 assert.ok(catalogue.every(model => model && typeof model.id === 'string' && /^[a-z][a-z0-9-]{0,40}$/u.test(model.id)
   && ['economy', 'standard', 'strong'].includes(model.tier)), 'catalog entries require a simple id and a valid tier');
 assert.equal(new Set(catalogue.map(model => model.id)).size, catalogue.length, 'catalog IDs must be unique');
-const initialModel = catalogue.find(model => model.tier === 'strong')?.id;
-assert.ok(initialModel, 'The fixture needs a strong intake model');
+// Start on Strong when present to exercise the router's first switch. OMP
+// only needs a bootstrap model, even for a Standard-only discussion.
+const initialModel = catalogue.find(model => model.tier === 'strong')?.id ?? catalogue[0]!.id;
 const requests = join(output, 'requests'), responses = join(output, 'responses');
 await mkdir(requests, { recursive: true, mode: 0o700 });
 await mkdir(responses, { recursive: true, mode: 0o700 });

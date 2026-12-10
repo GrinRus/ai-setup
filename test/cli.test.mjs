@@ -235,6 +235,32 @@ test('start blocks empty profiles and launches an existing executor with extensi
   assert.ok(!invocation.args.includes('--max-cost'));
 });
 
+test('standard intake is limited to a fresh discussion and respects explicit task and profile floors', async t => {
+  const { root, profile } = await fixture(t);
+  await run(['init', root]);
+  const preview = (...args) => run(['start', root, '--config', profile, '--dry-run', ...args]);
+  const intake = await preview();
+  assert.equal(intake.code, 0, intake.stdout);
+  const status = JSON.parse(intake.stdout);
+  assert.equal(status.stageRequirements.minTier, 'standard');
+  assert.equal(status.stageRequirements.fallbackTier, 'strong');
+  assert.equal(status.workAssessment, undefined);
+  const risk = await preview('--work', 'high-risk');
+  assert.equal(risk.code, 2);
+  assert.equal(JSON.parse(risk.stdout).stageRequirements.minTier, 'strong');
+  assert.equal((await run(['route', '--stage', 'plan', '--config', profile])).code, 2, 'Standalone route has no discussion context');
+
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [model],
+    stages: { plan: { minTier: 'strong', requiredCapabilities: ['code', 'tools'] } } }));
+  assert.equal((await preview()).code, 2);
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [model] }));
+  await writeFile(path.join(root, 'BACKLOG.md'), backlog);
+  const active = await preview();
+  assert.equal(active.code, 2);
+  assert.equal(JSON.parse(active.stdout).stageRequirements.minTier, 'strong');
+  assert.equal((await preview('--work', 'feature')).code, 0);
+});
+
 test('start opens discussion without a prepared task while implementation and checks still need one', async t => {
   const { root, base, profile } = await fixture(t);
   await run(['init', root]);
@@ -365,6 +391,7 @@ test('setup creates the default private profile and preserves existing bytes on 
   const second = await run(['setup'], { env, cwd: root });
   assert.equal(second.code, 0, second.stderr);
   assert.equal(JSON.parse(second.stdout).profile.action, 'preserved');
+  assert.ok(!JSON.parse(second.stdout).nextActions.some(action => action.args?.[0] === 'connect'));
   assert.equal(await readFile(target, 'utf8'), edited);
   assert.deepEqual(await readdir(root), before);
   assert.equal(env.HOME, process.env.HOME);
@@ -414,15 +441,38 @@ test('connect launches the required policy in diagnostic mode before a task or m
   assert.equal((await run(['start', root, '--config', profile, '--dry-run'])).code, 2);
 });
 
-test('doctor separates an installed runtime, an empty profile and a project without an active task', async t => {
+async function doctorFixture(t) {
   const { base, root, profile } = await fixture(t);
   await run(['init', root]);
-  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [] }));
   const bin = path.join(base, 'bin');
   await mkdir(bin);
   await writeFile(path.join(bin, 'omp'), `#!${process.execPath}\nconsole.log('omp/19.3.0');\n`, { mode: 0o755 });
   await writeFile(path.join(bin, 'bun'), `#!${process.execPath}\nconsole.log('1.4.4');\n`, { mode: 0o755 });
   const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  return { base, root, profile, bin, env };
+}
+
+test('doctor checks discussion and unclassified active work separately on a standard-only profile', async t => {
+  const { root, profile, env } = await doctorFixture(t);
+  const doctor = () => run(['doctor', root, '--config', profile], { env });
+  const discussion = await doctor();
+  assert.equal(discussion.code, 0, discussion.stdout);
+  const result = JSON.parse(discussion.stdout);
+  assert.equal(result.status, 'ready_for_discussion');
+  assert.equal(result.profile.intakeModelAvailable, true);
+  assert.equal(result.profile.planModelAvailable, false);
+  assert.ok(!result.nextActions.some(action => action.args?.[0] === 'connect'));
+  assert.deepEqual(result.nextActions.find(action => action.args?.[0] === 'start').args, ['start', root, '--config', profile]);
+  await writeFile(path.join(root, 'BACKLOG.md'), backlog);
+  const active = await doctor();
+  assert.equal(active.code, 2);
+  assert.equal(JSON.parse(active.stdout).status, 'needs_setup');
+  assert.ok(JSON.parse(active.stdout).nextActions.some(action => action.args?.[0] === 'connect'));
+});
+
+test('doctor separates an installed runtime, an empty profile and a project without an active task', async t => {
+  const { base, root, profile, bin, env } = await doctorFixture(t);
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [] }));
   const result = await run(['doctor', root, '--config', profile], { env });
   assert.equal(result.code, 2);
   const status = JSON.parse(result.stdout);
@@ -431,6 +481,7 @@ test('doctor separates an installed runtime, an empty profile and a project with
   assert.equal(status.project.status, 'ready');
   assert.equal(status.task.status, 'not_selected');
   assert.ok(status.nextActions.some(action => action.args?.[0] === 'connect'));
+  assert.ok(!status.nextActions.some(action => action.args?.[0] === 'start'));
   await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [{ ...model, id: 'fixture/strong', modelId: 'strong', tier: 'strong' }] }));
   const discussion = await run(['doctor', root, '--config', profile], { env });
   assert.equal(discussion.code, 0, discussion.stderr);

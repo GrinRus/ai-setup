@@ -134,6 +134,44 @@ export function deriveWorkPlan(input) {
   };
 }
 
+// A cold discussion can carry requirements from both a checkpoint and the
+// current launch. Work type also affects floors and review, even for equal
+// complexity/risk/uncertainty. Keep the stricter type when one covers both.
+export function mergeDiscussionAssessment(saved, launch) {
+  const next = normalizeWorkAssessment(launch);
+  if (!saved) return next;
+  const prior = normalizeWorkAssessment(saved);
+  let raisedByPrior = false;
+  for (const key of ['complexity', 'risk', 'uncertainty']) {
+    if (WORK_LEVELS.indexOf(prior[key]) > WORK_LEVELS.indexOf(next[key])) {
+      next[key] = prior[key];
+      raisedByPrior = true;
+    }
+  }
+  if (prior.minContextTokens) next.minContextTokens = Math.max(next.minContextTokens ?? 0, prior.minContextTokens);
+  if (prior.requiredCapabilities) next.requiredCapabilities = unique([...prior.requiredCapabilities, ...(next.requiredCapabilities ?? [])]);
+  if (prior.type === next.type) return next;
+
+  const restored = { ...next, type: prior.type };
+  const covers = (plan, other) => (!other.reviewRequired || plan.reviewRequired)
+    && Object.entries(other.stages).every(([stage, { minTier }]) => higher(plan.stages[stage].minTier, minTier) === plan.stages[stage].minTier);
+  const launchPlan = deriveWorkPlan(next);
+  const savedPlan = deriveWorkPlan(restored);
+  if (raisedByPrior && covers(savedPlan, launchPlan)) return restored;
+  if (covers(launchPlan, savedPlan)) return next;
+  if (covers(savedPlan, launchPlan)) return restored;
+  throw new Error('Conflicting discussion requirements. Reconcile the launch assessment and saved work type.');
+}
+
+// Only an unclassified discussion gets the lighter default. An existing task
+// without an assessment still uses the conservative stage-only policy.
+export function buildStageRequest(config, stage, { intake = false, assessment } = {}, overrides = {}) {
+  if (assessment !== undefined) return buildWorkRequest(config, stage, assessment, overrides);
+  if (!intake || stage !== 'plan' || config.stages?.plan) return buildRequest(config, stage, overrides);
+  const plan = { ...DEFAULT_STAGES.plan, minTier: 'standard' };
+  return { ...buildRequest({ stages: { plan } }, stage, overrides), fallbackTier: 'strong' };
+}
+
 /**
  * Task floors are mandatory. Explicit user floors and caps are also mandatory;
  * only the ordinary-stage default cap may rise to meet a user's stronger floor.

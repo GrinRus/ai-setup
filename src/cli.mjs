@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { initProject, loadProjectContext, attachProject } from './project.mjs';
 import { runCheck, verifyEvidence } from './evidence.mjs';
 import { buildRequest, DEFAULT_STAGES, loadConfig } from './config.mjs';
-import { buildWorkRequest, deriveWorkPlan, normalizeWorkAssessment, WORK_PRESETS } from './work-planning.mjs';
+import { buildStageRequest, buildWorkRequest, deriveWorkPlan, normalizeWorkAssessment, WORK_PRESETS } from './work-planning.mjs';
 import { NATIVE_HINT_QUARANTINE } from './omp-adapter.mjs';
 import { selectModel } from './routing.mjs';
 import { readState, recoveryCandidates } from './state.mjs';
@@ -164,27 +164,27 @@ async function inspectProfile(target) {
   try {
     await trustedExtensionArguments(config, []);
     const enabledModels = config.models.filter(model => model.enabled).length;
-    const plan = selectModel({ models: config.models, quotas: [], request: buildRequest(config, 'plan'),
-      policy: { ...config.routing, allowUnknown: true } });
+    const canPlan = intake => selectModel({ models: config.models, quotas: [],
+      request: buildStageRequest(config, 'plan', { intake }), policy: { ...config.routing, allowUnknown: true } }).status === 'selected';
     return {
       path: target, status: enabledModels ? 'configured' : 'needs_models', valid: true,
       revision: config.revision, models: config.models.length, enabledModels,
       pools: new Set(config.models.map(model => model.poolId)).size,
-      stages: Object.keys(DEFAULT_STAGES), planModelAvailable: plan.status === 'selected',
+      stages: Object.keys(DEFAULT_STAGES), planModelAvailable: canPlan(false), intakeModelAvailable: canPlan(true),
     };
   } catch (error) {
     return { path: target, status: 'invalid', valid: false, issue: errorText(error) };
   }
 }
 
-function setupActions(installation, profile, root) {
+function setupActions(installation, profile, root, modelAvailable = profile.intakeModelAvailable) {
   const actions = [];
   if (!installation.node.supported) actions.push({ reason: 'Use Node.js 22 or newer before running this CLI.' });
   if (!installation.git.version) actions.push({ reason: 'Install Git or repair its local command before checking project files.' });
   if (!installation.bun.supported || !installation.omp.supported) actions.push(runtimeInstallAction(installation));
   if (profile.status === 'missing') actions.push({ command: 'ai-setup', args: ['setup', '--config', profile.path], reason: 'Create the private machine profile.' });
   else if (!profile.valid) actions.push({ command: 'ai-setup', args: ['guide'], reason: 'Repair the existing profile; setup will preserve it.' });
-  else if (!profile.planModelAvailable) actions.push({
+  else if (!modelAvailable) actions.push({
     command: 'ai-setup', args: ['connect', root, '--config', profile.path],
     reason: 'Use native login and /flow-catalog, then configure verified subscription models including the plan stage.',
   });
@@ -207,7 +207,7 @@ async function doctor(root, flags) {
   const [installation, profile] = await Promise.all([inspectInstallation(), inspectProfile(configPath(flags))]);
   const result = {
     status: 'needs_setup', installation, profile, project: {}, task: {},
-    nextActions: setupActions(installation, profile, root),
+    nextActions: [],
     limitations: ['Only local commands and files were inspected; account access, live usage and provider routing remain unverified.'],
   };
   try {
@@ -215,15 +215,17 @@ async function doctor(root, flags) {
     result.project = { status: 'ready', root: context.root, sources: context.sources ?? { instructions: ['AGENTS.md'], task: 'BACKLOG.md' } };
     result.task = { status: context.active ? 'ready' : 'not_selected', activeTaskId: context.active?.id ?? null,
       source: context.taskSource ?? { kind: 'backlog', path: 'BACKLOG.md' } };
-    if (!context.active) result.nextActions.push({ command: 'ai-setup', args: ['start', root],
-      reason: 'Describe the feature or question in chat. The coordinator records the task and selects a work profile; no handwritten task card is required.' });
   } catch (error) {
     result.project = { status: 'needs_attention', root, issue: errorText(error) };
     result.task = { status: 'unavailable', activeTaskId: null };
     result.nextActions.push({ command: 'ai-setup', args: ['attach', root], reason: 'Preview the project binding without modifying existing documents.' });
   }
-  const ready = installation.status === 'ready' && profile.planModelAvailable && result.project.status === 'ready';
+  const modelAvailable = result.task.status === 'ready' ? profile.planModelAvailable : profile.intakeModelAvailable;
+  result.nextActions.unshift(...setupActions(installation, profile, root, modelAvailable));
+  const ready = installation.status === 'ready' && modelAvailable && result.project.status === 'ready';
   if (ready) result.status = result.task.status === 'ready' ? 'ready_for_local_start' : 'ready_for_discussion';
+  if (result.status === 'ready_for_discussion') result.nextActions.push({ command: 'ai-setup', args: ['start', root, '--config', profile.path],
+    reason: 'Describe the feature or question in chat. The coordinator records the task and selects a work profile; no handwritten task card is required.' });
   print(result);
   return ready ? 0 : 2;
 }
@@ -413,15 +415,16 @@ async function main(argv) {
       throw new Error('Without an active task, start with plan or research and describe your request in chat. The coordinator records and activates the task before implementation.');
     }
     const assessment = await workAssessment(flags);
-    const request = assessment ? buildWorkRequest(config, stage, assessment) : buildRequest(config, stage);
+    const request = buildStageRequest(config, stage, { intake: !context.active, assessment });
     const eligibility = selectModel({ models: config.models, quotas: [], request, policy: { ...config.routing, allowUnknown: true } });
     if (eligibility.status !== 'selected') {
-      print({ mode: flags['dry-run'] ? 'dry-run' : 'live', status: 'blocked', stage, reason: 'No enabled subscription model meets this stage. Complete the local profile first.', details: eligibility.reason });
+      print({ mode: flags['dry-run'] ? 'dry-run' : 'live', status: 'blocked', stage, stageRequirements: request,
+        reason: 'No enabled subscription model meets this stage. Complete the local profile first.', details: eligibility.reason });
       return 2;
     }
     if (flags['dry-run']) {
       print({ mode: 'dry-run', status: 'launch_ready', workMode: context.active ? 'work' : 'intake', executable: 'omp', extension, trustedExtensionCount: extensionArguments.length / 2, project: context.root, config: profile, stage,
-        ...(assessment ? { workAssessment: assessment, reviewRequired: deriveWorkPlan(assessment).reviewRequired, stageRequirements: request } : {}),
+        stageRequirements: request, ...(assessment ? { workAssessment: assessment, reviewRequired: deriveWorkPlan(assessment).reviewRequired } : {}),
         taskId: context.active?.id ?? null, enabledModels: config.models.filter(model => model.enabled).length, forwardedArguments: passthrough.length,
         ...(!context.active ? { next: 'Describe the desired change in chat. The coordinator handles task files and work classification before implementation.' } : {}),
         note: 'No process or provider call was started. Live quota, authentication and OMP integration are still to be checked.' });

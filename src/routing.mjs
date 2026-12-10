@@ -26,8 +26,8 @@ function instant(value) {
 function requestError(request, policy, now) {
   if (!object(request) || !object(policy)) return 'Request and policy must be objects.';
   if (!Number.isFinite(now)) return 'The routing clock must be a finite timestamp.';
-  for (const key of ['minTier', 'maxTier']) {
-    if (request[key] !== undefined && !Object.hasOwn(TIERS, request[key])) return `Unknown ${key}.`;
+  for (const key of ['minTier', 'maxTier', 'fallbackTier']) {
+    if (request[key] !== undefined && (!string(request[key]) || !Object.hasOwn(TIERS, request[key]))) return `Unknown ${key}.`;
   }
   if (TIERS[request.minTier ?? 'economy'] > TIERS[request.maxTier ?? 'strong']) return 'minTier exceeds maxTier.';
   for (const key of ['requiredCapabilities', 'excludeModelIds', 'excludePhysicalModels']) {
@@ -296,7 +296,7 @@ function quotaForModel(model, quotas, now, maxAge) {
 
 /**
  * A deterministic heuristic, not an estimate of how many tasks a quota can buy:
- * eligible quality -> known quota -> greatest bottleneck headroom -> earlier
+ * eligible quality -> known quota -> primary before fallback tier -> greatest bottleneck headroom -> earlier
  * bottleneck reset -> optional economy tie-break -> catalog ID. Same-phase
  * stickiness prevents model churn. Economy never outranks quota evidence.
  * Returns eligible fallback candidates in that order; shared pools are never
@@ -342,9 +342,14 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
       reasons: quota.reasons,
     });
   }
+  const isFallback = candidate => candidate.model.tier === request.fallbackTier;
   candidates.sort((a, b) => {
     const known = Number(b.quotaStatus === 'known') - Number(a.quotaStatus === 'known');
     if (known) return known;
+    if (request.fallbackTier) {
+      const fallback = Number(isFallback(a)) - Number(isFallback(b));
+      if (fallback) return fallback;
+    }
     const headroom = headroomKey(b.remainingFraction) - headroomKey(a.remainingFraction);
     if (headroom) return headroom;
     const resetA = a.resetAt === undefined ? Infinity : instant(a.resetAt);
@@ -359,7 +364,11 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
   let sticky = false;
   if (request.samePhase && request.previousModelId) {
     const previous = candidates.findIndex(candidate => candidate.model.id === request.previousModelId);
-    if (previous >= 0) {
+    // A native fallback is temporary. Keep peers stable but return to the
+    // primary group on the next admission when usable quota comes back.
+    const peer = previous >= 0 && candidates[previous].quotaStatus === candidates[0].quotaStatus
+      && isFallback(candidates[previous]) === isFallback(candidates[0]);
+    if (previous >= 0 && (!request.fallbackTier || peer)) {
       const [candidate] = candidates.splice(previous, 1);
       candidate.reasons = [...candidate.reasons, 'Retained the eligible model within the same phase.'];
       candidates.unshift(candidate);
@@ -368,9 +377,11 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
   }
   if (candidates.length) return {
     status: 'selected', selected: candidates[0].model, candidates, rejected,
-    reason: sticky ? 'Retained the eligible model within the same phase.' : request.preferEconomy
-      ? 'Selected by quota evidence, headroom and reset time among capable subscription models; economy tier breaks ties.'
-      : 'Selected by quota headroom and reset time among capable subscription models.',
+    reason: sticky ? 'Retained the eligible model within the same phase.' : request.fallbackTier
+      ? `Preferred known quota, then primary tiers before ${request.fallbackTier} fallback, then headroom and reset time.`
+      : request.preferEconomy
+        ? 'Selected by quota evidence, headroom and reset time among capable subscription models; economy tier breaks ties.'
+        : 'Selected by quota headroom and reset time among capable subscription models.',
   };
   const retries = waiting.flatMap(quota => quota.retry === undefined ? [] : [quota.retry]);
   return {

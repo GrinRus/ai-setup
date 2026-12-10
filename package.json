@@ -1,6 +1,6 @@
 {
   "name": "ai-setup",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "private": true,
   "type": "module",
   "description": "Local subscription-aware developer workflow with a file backlog.",

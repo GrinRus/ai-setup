@@ -718,6 +718,11 @@ test('a chat request becomes a draft and then agent-classified owned work withou
   const missingWork = await taskCall(h, { action: 'activate', id: draft.details.id });
   assert.equal(missingWork.isError, true);
   assert.equal(h.claims(), 0);
+  const prematureProgress = await taskCall(h, { action: 'activate', id: draft.details.id, work: 'feature', progress: 'Starting now.' });
+  assert.equal(prematureProgress.isError, true);
+  assert.match(prematureProgress.details.reason, /activate with id and work.*separate update/u);
+  assert.equal(h.claims(), 0);
+  assert.equal(h.taskInventory().activeTaskId, null);
   const activation = await taskCall(h, { action: 'activate', id: draft.details.id, work: 'feature' });
   assert.equal(activation.isError, false);
   assert.equal(activation.details.route.status, 'selected');

@@ -42,6 +42,31 @@ test('a chat draft gets its own card, then activates and finishes without select
   assert.equal((await loadProjectContext(root)).active, null);
 });
 
+test('root board activation, progress and completion preserve neighboring cards and operator changes', async t => {
+  const root = await temporary(t);
+  const index = path.join(root, 'BACKLOG.md');
+  const sibling = path.join(root, 'tasks/ops-3.md');
+  await mkdir(path.join(root, 'tasks'));
+  await writeFile(index, backlog('', '- [PAY-42 — Кэш](tasks/PAY-42.md)\n- [ops-3 — Релиз](tasks/ops-3.md)'));
+  await writeFile(path.join(root, 'tasks/PAY-42.md'), '# PAY-42 — Кэш\n\nСохранить API.\n');
+  await writeFile(sibling, '# ops-3 — Релиз\n\nОтложить.\n');
+  await attachProject(root, { apply: true });
+  const active = await saveProjectTask(root, { id: 'pay-42', section: 'Сейчас' });
+  assert.equal(active.activeTaskId, 'PAY-42');
+  await assert.rejects(saveProjectTask(root, { title: 'Второй проект', section: 'Сейчас' }), { code: 'MULTIPLE_ACTIVE_TASKS' });
+  const progress = await saveProjectTask(root, { id: active.id, expectedRevision: active.revision, journal: 'Прогресс:\n> Проверено.' });
+  const changed = '# ops-3 — Релиз\n\nПеренести на март.\n';
+  await writeFile(sibling, changed);
+  await assert.rejects(saveProjectTask(root, { id: active.id, section: 'Готово', expectedRevision: progress.revision }), { code: 'TASK_REVISION_CHANGED' });
+  const latest = await listProjectTasks(root);
+  const done = await saveProjectTask(root, { id: active.id, section: 'Готово', expectedRevision: latest.revision });
+  assert.equal(done.activeTaskId, null);
+  assert.deepEqual(done.tasks.map(task => [task.id, task.section]), [['ops-3', 'Далее'], ['PAY-42', 'Готово']]);
+  assert.equal(await readFile(sibling, 'utf8'), changed);
+  assert.match(await readFile(index, 'utf8'), /Keep this independent note\./u);
+  assert.match(await readFile(path.join(root, active.path), 'utf8'), /Сохранить API\.[\s\S]*Проверено\./u);
+});
+
 test('task updates preserve other cards and index notes; stale edits fail before admission', async t => {
   const root = await board(t);
   const first = await saveProjectTask(root, { id: 'APP-1', title: 'Current', section: 'Сейчас', body: 'Готово, когда: old criterion.' });

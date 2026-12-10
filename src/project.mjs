@@ -5,6 +5,8 @@ import path from 'node:path';
 export const BACKLOG_SECTIONS = ['Сейчас', 'Далее', 'Идеи', 'Готово'];
 const templateDirectory = new URL('../templates/project/', import.meta.url);
 const taskPattern = /^([A-Za-z][A-Za-z0-9_-]*-\d+)\s+[—–-]\s+(.+?)\s*$/u;
+// Distinguish local task-card entries from ordinary links in handwritten notes.
+const boardEntryHint = /^\s{0,3}[-*+]\s+(?:\[[ xX]\]\s+)?\[[A-Za-z][A-Za-z0-9_-]*-\d+\b[^\]]*\]\(\s*(?:\.\/)?tasks\//u;
 export const PROJECT_DESCRIPTOR = '.ai-setup/project.json';
 export const DEFAULT_TASK_BOARD = 'backlog/README.md';
 const taskFile = '.ai-setup/TASK.md';
@@ -172,17 +174,20 @@ export async function attachProject(root, { apply = false } = {}) {
     if (await readProjectFile(projectRoot, name, { optional: true }) !== null) { instructions.push(name); break; }
   }
   const backlog = await readProjectFile(projectRoot, 'BACKLOG.md', { optional: true });
-  let compatibleBacklog = false;
+  let rootSource;
   if (backlog !== null) {
-    try { parseBacklog(backlog); compatibleBacklog = true; } catch (error) {
-      if (!['INVALID_BACKLOG', 'MULTIPLE_ACTIVE_TASKS', 'AMBIGUOUS_ACTIVE_TASK'].includes(error.code)) throw error;
+    try { parseBacklog(backlog); rootSource = { kind: 'backlog', path: 'BACKLOG.md' }; } catch (error) {
+      if (error.code === 'TASK_BOARD_AS_BACKLOG') {
+        // Validate the complete index and its cards before creating anything.
+        rootSource = { kind: 'board', path: 'BACKLOG.md' };
+        await readBoard(projectRoot, rootSource, backlog);
+      } else if (!['INVALID_BACKLOG', 'MULTIPLE_ACTIVE_TASKS', 'AMBIGUOUS_ACTIVE_TASK'].includes(error.code)) throw error;
     }
   }
-  const previousCard = compatibleBacklog ? null : await readProjectFile(projectRoot, taskFile, { optional: true });
-  const board = compatibleBacklog || previousCard !== null ? null : await selectTaskBoard(projectRoot);
-  const task = compatibleBacklog ? { kind: 'backlog', path: 'BACKLOG.md' }
-    : previousCard !== null ? { kind: 'file', path: taskFile } : board.source;
-  const existingTask = task.kind === 'backlog' ? backlog : task.kind === 'file' ? previousCard : board.content;
+  const previousCard = rootSource ? null : await readProjectFile(projectRoot, taskFile, { optional: true });
+  const board = rootSource || previousCard !== null ? null : await selectTaskBoard(projectRoot);
+  const task = rootSource ?? (previousCard !== null ? { kind: 'file', path: taskFile } : board.source);
+  const existingTask = rootSource ? backlog : task.kind === 'file' ? previousCard : board.content;
   if (task.kind === 'file' && existingTask !== null) parseTaskFile(existingTask);
   const binding = validateBinding({ schemaVersion: 1, instructions, task });
   const preserved = [...new Set([...instructions, ...(backlog === null ? [] : ['BACKLOG.md']), ...(board?.preserved ?? []), ...(existingTask === null ? [] : [task.path])])];
@@ -230,6 +235,10 @@ export function parseBacklog(text) {
   const seenIds = new Set();
   const tasks = [];
   const sectionRanges = [];
+  // Identify linked boards only after all four sections are seen, even when
+  // an invalid inline entry precedes the first link in a mixed document.
+  let hasTaskLinks = false;
+  let inlineError;
   let section = null;
   let fence = null;
 
@@ -251,19 +260,24 @@ export function parseBacklog(text) {
       section = BACKLOG_SECTIONS.includes(heading[1]) ? heading[1] : null;
       sectionRanges.push({ name: section, start: index + 1, end: lines.length });
       if (section) {
-        if (seenSections.has(section)) fail(`Duplicate backlog section: ${section}.`);
+        if (seenSections.has(section)) inlineError ??= `Duplicate backlog section: ${section}.`;
         seenSections.add(section);
       }
       continue;
     }
 
+    hasTaskLinks ||= boardEntryHint.test(line);
+    if (hasTaskLinks || inlineError) continue;
     const taskHeading = line.match(/^###\s+(.+)$/u);
     const taskList = line.match(/^\s{0,3}[-*+]\s+(?:\[[ xX]\]\s+)?(.+)$/u);
     const match = (taskHeading?.[1] ?? taskList?.[1])?.match(taskPattern);
     if (!match) continue;
-    if (!section) fail(`Task ${match[1]} must belong to one of the four backlog sections.`);
+    if (!section) {
+      inlineError = `Task ${match[1]} must belong to one of the four backlog sections.`;
+      continue;
+    }
     const normalizedId = match[1].toUpperCase();
-    if (seenIds.has(normalizedId)) fail(`Duplicate task ID: ${match[1]}.`);
+    if (seenIds.has(normalizedId)) inlineError = `Duplicate task ID: ${match[1]}.`;
     seenIds.add(normalizedId);
     const task = {
       id: match[1], title: match[2], body: '', section,
@@ -275,6 +289,8 @@ export function parseBacklog(text) {
 
   const missing = BACKLOG_SECTIONS.filter(name => !seenSections.has(name));
   if (missing.length) fail(`Missing backlog sections: ${missing.join(', ')}.`);
+  if (hasTaskLinks) fail('Task links would be hidden in an inline backlog. Check the cards and reconcile any mixed inline tasks. Set task.kind to "board" in .ai-setup/project.json while keeping task.path, or run ai-setup attach if no descriptor exists.', 'TASK_BOARD_AS_BACKLOG');
+  if (inlineError) fail(inlineError);
   for (const range of sectionRanges) {
     if (range.name) sections[range.name].body = lines.slice(range.start, range.end).join('\n').trim();
   }
@@ -328,11 +344,14 @@ export function parseTaskBoard(text) {
     const link = line.match(/^ {0,3}[-*+]\s+\[([^\[\]\r\n]+)\]\(([^\s()]+)\)\s*$/u);
     if (!link) {
       // Do not silently hide a malformed task link from ownership/evidence.
-      if (/^(?: {0,3}[-*+]\s+\[?|#{1,3}\s+)[A-Za-z][A-Za-z0-9_-]*-\d+\b/u.test(line)) fail('Task board entries must be links to tasks/<ID>.md.', 'INVALID_TASK_BOARD');
+      if (/^(?:\s{0,3}[-*+]\s+(?:\[[ xX]\]\s+)?\[?|#{1,3}\s+)[A-Za-z][A-Za-z0-9_-]*-\d+\b/u.test(line)) fail('Task board entries must be links to tasks/<ID>.md. Reconcile inline tasks before attachment.', 'INVALID_TASK_BOARD');
       continue;
     }
     const match = link[1].match(taskPattern);
-    if (!match) continue;
+    if (!match) {
+      if (boardEntryHint.test(line)) fail('Task board links must use [ID — title](tasks/ID.md).', 'INVALID_TASK_BOARD');
+      continue;
+    }
     if (!section) fail(`Task ${match[1]} is outside a task board section.`, 'INVALID_TASK_BOARD');
     const id = match[1];
     if (link[2] !== `tasks/${id}.md`) fail(`Task ${id} must link to tasks/${id}.md.`, 'UNSAFE_PROJECT_PATH');
@@ -354,7 +373,8 @@ async function readBoard(root, source, text) {
   const files = [];
   for (const task of parsed.tasks) {
     const name = relativeProjectFile(path.posix.join(path.posix.dirname(source.path), task.reference));
-    const location = await projectLocation(root, name);
+    const location = await projectLocation(root, name, { optional: true });
+    if (!location) fail(`Missing task card ${name}. Restore the card or correct its index link.`, 'MISSING_TASK_CARD');
     const body = await readFile(location, 'utf8');
     const card = parseTaskFile(body);
     if (card.tasks.length !== 1 || card.tasks[0].id !== task.id || card.tasks[0].title !== task.title) {

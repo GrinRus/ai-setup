@@ -137,6 +137,86 @@ test('attach reuses a compatible backlog without adding a second task file or re
   await assert.rejects(access(path.join(root, 'AGENTS.md')), { code: 'ENOENT' });
 });
 
+test('root task links select the existing board in preview and apply, including its active card', async t => {
+  const root = await temporary(t);
+  const index = backlog('- [PAY-42 — Кэш](tasks/PAY-42.md)', '- [ops-3 — Релиз](tasks/ops-3.md)');
+  await mkdir(path.join(root, 'tasks'));
+  await writeFile(path.join(root, 'BACKLOG.md'), index);
+  await writeFile(path.join(root, 'tasks/PAY-42.md'), '# PAY-42 — Кэш\n\nСохранить API.\n');
+  await writeFile(path.join(root, 'tasks/ops-3.md'), '# ops-3 — Релиз\n\nПрежний план.\n');
+  const expected = { kind: 'board', path: 'BACKLOG.md' };
+  const preview = await attachProject(root);
+  assert.deepEqual(preview.taskSource, expected);
+  assert.deepEqual(preview.planned.filter(file => file.action === 'create').map(file => file.path), ['.ai-setup/project.json']);
+  assert.deepEqual((await readdir(root)).sort(), ['BACKLOG.md', 'tasks']);
+  assert.deepEqual((await attachProject(root, { apply: true })).taskSource, expected);
+  assert.equal((await attachProject(root)).status, 'already_attached');
+  const loaded = await loadProjectContext(root);
+  assert.equal(loaded.active.id, 'PAY-42');
+  assert.match(loaded.context, /Сохранить API/u);
+  assert.doesNotMatch(loaded.context, /Прежний план/u);
+  assert.deepEqual((await loadTaskContext(root)).taskPaths.sort(), ['BACKLOG.md', 'tasks/PAY-42.md', 'tasks/ops-3.md']);
+  assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), index);
+});
+
+test('ordinary planning links and fenced task-board examples leave the legacy source intact', async t => {
+  const root = await temporary(t);
+  const body = '### PAY-42 — Кэш\n\n- [Документация](docs/design.md)\n- [OPS-5 — Чек-лист](notes/release.md)\n\n~~~md\n- [X-1 — Пример](tasks/X-1.md)\n~~~';
+  await writeFile(path.join(root, 'BACKLOG.md'), backlog(body, '- ops-3 — Релиз'));
+  assert.deepEqual((await attachProject(root, { apply: true })).taskSource, { kind: 'backlog', path: 'BACKLOG.md' });
+  assert.equal((await loadProjectContext(root)).active.body, body);
+});
+
+test('a freeform plan with a task link and only one recognized heading stays independent', async t => {
+  const root = await temporary(t);
+  const text = '# План\n## Идеи\n- [OPS-5 — Пример](tasks/OPS-5.md)\n~~~md\n## Сейчас\n## Далее\n## Готово\n~~~\n';
+  await writeFile(path.join(root, 'BACKLOG.md'), text);
+  for (const apply of [false, true]) {
+    assert.deepEqual((await attachProject(root, { apply })).taskSource, { kind: 'board', path: 'backlog/README.md' });
+    assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), text);
+  }
+});
+
+test('mixed or broken root task boards are diagnosed before attachment writes a descriptor', async t => {
+  for (const [current, later, diagnostic] of [
+    ['- [PAY-42 — Кэш](tasks/PAY-42.md)', '', /tasks\/PAY-42\.md/u],
+    ['- [PAY-42 — Кэш](tasks/OTHER-8.md)', '', /tasks\/PAY-42\.md/u],
+    ['- [PAY-42](tasks/PAY-42.md)', '', /task board|task link/iu],
+    ['- [PAY-42 — Кэш](tasks/PAY-42.md)', '- [ ] STORE-7 — Банк', /task board|task link/iu],
+    ['- [PAY-42 — Кэш](tasks/PAY-42.md)', '\t- [ ] STORE-7 — Банк', /task board|task link/iu],
+    ['\t- [PAY-42 — Кэш](tasks/PAY-42.md)', '- STORE-7 — Банк', /task board|task link/iu],
+    ['### STORE-7 — Банк', '- [PAY-42 — Кэш](tasks/PAY-42.md)', /task board|task link/iu],
+    ['### STORE-7 — Банк\n- store-7 — Дубль', '- [PAY-42 — Кэш](tasks/PAY-42.md)', /task board|task link/iu],
+  ]) {
+    const root = await temporary(t);
+    const content = backlog(current, later);
+    await writeFile(path.join(root, 'BACKLOG.md'), content);
+    for (const apply of [false, true]) await assert.rejects(attachProject(root, { apply }), diagnostic);
+    assert.deepEqual(await readdir(root), ['BACKLOG.md']);
+    assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), content);
+  }
+});
+
+test('a previous backlog binding cannot hide linked tasks and is never silently rewritten', async t => {
+  const root = await temporary(t);
+  const index = backlog('- [PAY-42 — Кэш](tasks/PAY-42.md)');
+  const file = path.join(root, '.ai-setup/project.json');
+  const config = { schemaVersion: 1, instructions: [], task: { kind: 'backlog', path: 'BACKLOG.md' } };
+  await mkdir(path.join(root, '.ai-setup'));
+  await mkdir(path.join(root, 'tasks'));
+  await writeFile(path.join(root, 'BACKLOG.md'), index);
+  await writeFile(path.join(root, 'tasks/PAY-42.md'), '# PAY-42 — Кэш\n');
+  await writeFile(file, JSON.stringify(config));
+  for (const operation of [() => attachProject(root), () => attachProject(root, { apply: true }), () => loadTaskContext(root)]) {
+    await assert.rejects(operation(), /task\.kind.*board.*\.ai-setup\/project\.json/u);
+  }
+  assert.equal(await readFile(file, 'utf8'), JSON.stringify(config));
+  assert.equal(await readFile(path.join(root, 'BACKLOG.md'), 'utf8'), index);
+  config.task.kind = 'board';
+  await writeFile(file, JSON.stringify(config));
+  assert.equal((await loadTaskContext(root)).active.id, 'PAY-42');
+});
+
 test('file-mode context reads one active card and explicitly configured rules without parsing an unrelated backlog', async t => {
   const root = await temporary(t);
   await writeFile(path.join(root, 'BACKLOG.md'), '# Unrelated existing planning\n');

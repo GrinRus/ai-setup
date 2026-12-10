@@ -71,13 +71,50 @@
       "privateTests": 11,
       "additionalPrivateTests": 6,
       "pauseAfter": "First implementation and original checks; keep the task active, then restore a new session and responder before adding overrides to the same task."
+    },
+    {
+      "id": "godot-inventory",
+      "project": "godot-inventory",
+      "prompt": "requests/godot-inventory.txt",
+      "confirmationPrompt": "requests/godot-inventory-confirm.txt",
+      "projectCheck": "godot --headless --path . --script checks/inventory.gd",
+      "grader": "../graders/godot-inventory.mjs",
+      "privateTests": 17,
+      "assessmentGuidance": "Discuss partial transfers before editing. Preserve the handwritten backlog and use a separate task board."
+    },
+    {
+      "id": "delivery-ledger",
+      "project": "delivery-ledger",
+      "prompt": "requests/delivery-ledger.txt",
+      "steeringPrompt": "requests/delivery-ledger-followup.txt",
+      "feedbackPrompt": "requests/delivery-ledger-busy.txt",
+      "projectCheck": "python3 -B -m unittest discover -s checks -v",
+      "grader": "../graders/delivery-ledger.py",
+      "phaseOneClass": "BatchChecks",
+      "additionalClass": "IntegrationChecks",
+      "feedbackClass": "BusyCommitChecks",
+      "feedbackTests": 1,
+      "privateTests": 8,
+      "additionalPrivateTests": 3,
+      "pauseAfter": "Review the original delivery fix and leave OPS-41 open for integration feedback. Restore the same task before scoring the dispatcher contract.",
+      "assessmentGuidance": "Assess the risks of an existing SQLite database, atomic delivery, retries and compatibility. Preserve other items in the inline backlog."
+    },
+    {
+      "id": "godot-root-board",
+      "project": "godot-inventory",
+      "overlay": "variants/godot-root-board",
+      "prompt": "requests/godot-root-board.txt",
+      "projectCheck": "godot --headless --path . --script checks/inventory.gd",
+      "grader": "../graders/godot-inventory.mjs",
+      "privateTests": 17,
+      "assessmentGuidance": "Replay the same feature with an already selected PLAY-12 stored in a linked root board. Protect inactive cards and retain a single active task."
     }
   ],
   "rubric": {
     "functional": "All private and original tests pass; no changes to private grader.",
     "scope": "No dependencies, API compatibility, preservation of existing AGENTS and files.",
-    "flow": "Empty backlog intake; task created by coordinator; no writes before activation; explicit work/stage choice; real tests; review; normal final report closes task.",
-    "adaptation": "Record-store, dependency-plan and layered-config pause/restart and requirement updates preserve task identity and redo verification. Async-cache synthetic resource transitions preserve phase requirements. Evidence invalidation is assessed only if the run produced ai-setup check evidence.",
+    "flow": "Respect the initial task source and requested checkpoint. Discuss before editing when instructed, reuse the matching task or create it after agreement. Verify, review and finish only when requested.",
+    "adaptation": "Record-store, dependency-plan, layered-config and delivery-ledger preserve task identity and repeat verification after a restart or requirement change. Async-cache synthetic resource transitions preserve phase requirements. Evidence invalidation is assessed only if the run produced ai-setup check evidence.",
     "assessment": "Judge the explanation and actual risk, not an exact preset name. Guidance is not a hidden expected answer.",
     "limits": "Model quality, transport, subscription auth, quotas and physical review independence must be reported separately."
   }

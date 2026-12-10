@@ -1,0 +1,7 @@
+config_version=5
+
+[application]
+config/name="Camp supplies"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"

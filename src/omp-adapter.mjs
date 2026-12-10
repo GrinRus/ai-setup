@@ -1017,7 +1017,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       expectedRevision: inventory.revision,
     };
     if (params.progress !== undefined) {
-      if (!['update', 'finish'].includes(params.action)) throw new Error('Use body for a draft or activation and progress for current-task updates.');
+      if (!['update', 'finish'].includes(params.action)) throw new Error('Only update and finish accept progress. To start an existing task, activate with id and work, then append progress in a separate update.');
       if (params.body !== undefined) throw new Error('Use body or progress, not both.');
       update.journal = progressJournal(active, params.progress);
     }
@@ -1134,7 +1134,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
   pi.registerTool({
     name: 'flow_task', label: 'Project task', loadMode: 'essential', approval: 'write',
-    description: 'Manage the repository backlog on the user’s behalf. Call alone. list reads tasks and revision; draft saves an idea without starting it; activate selects agreed work and requires your chosen work profile; update appends progress or updates the active task; finish records the checked result in progress and completes after your final report and native drain. Use either body or progress, never both. Body omits the generated ID heading; replacing an existing body requires expectedRevision. Progress appends a journal entry. During review use progress only. Preserve existing planning conventions; never ask the user to fill a card or choose a technical profile.',
+    description: 'Manage the repository backlog on the user’s behalf. Call alone. list reads tasks and revision. draft saves an idea. activate starts agreed work with your chosen work profile. For an existing task, activate with id and work, then use update to append progress. Only update and finish accept progress. finish requires the checked result in progress and completes after your final report and native drain. Use either body or progress, never both. Body omits the generated ID heading. Replacing an existing body requires expectedRevision. During review use progress only. Preserve planning conventions. Never ask the user to fill a card or choose a technical profile.',
     parameters: z.object({ action: z.enum(['list', 'draft', 'activate', 'update', 'finish']),
       id: z.string().optional(), title: z.string().optional(), body: z.string().optional(), progress: z.string().optional(),
       work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional(), expectedRevision: z.string().optional() }),

@@ -1,0 +1,318 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-10",
+  "baseCommit": "f9ea807ea9e5dd44632369297c0ce9be833240d3",
+  "environment": {
+    "system": "Linux x86_64",
+    "node": "24.22.3",
+    "bun": "1.4.4",
+    "omp": "19.3.0",
+    "godot": "4.7.2.stable.official.ed1daf0bf",
+    "python": "3.12.16",
+    "sqlite": "3.53.1"
+  },
+  "method": {
+    "transport": "adaptive-manual-bridge",
+    "runner": "native OMP",
+    "session": "in-memory with explicit JSON snapshot",
+    "resume": "operator",
+    "physicalRouting": "simulated",
+    "subscriptionsTested": false,
+    "usage": "unknown",
+    "nativeSubagentsInCodingRuns": false
+  },
+  "commonSources": {
+    "bridgeSha256": "92a18292fd33ab3d9e2fed74cf60616102f8282f3ba5fbeff149fd8fdf25bf1e",
+    "outcomeSha256": "8c80812952cd6dcdc437d7130f3683a92ddd62414b9e3529cf76efe2be25de71",
+    "toolMetricsSha256": "fc6847ab69ce5032c4a46d683e12cfa3b5ce0f7923b707b8bd0f9afa09ac2662",
+    "launcherSha256": "c102534a6c9670b71c179459b014f08540c81369d3759d6722f2f72f7e2cf69f"
+  },
+  "runtime": {
+    "original": {
+      "projectSha256": "e67ca5ac8d8ce60fc47e48e20cf5d05bfa044be350f8ec53b5f9d52dcb06668d",
+      "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535"
+    },
+    "firstFix": {
+      "projectSha256": "f767b6743867e88bc87f5b7096ea8f322fac4971b8f605624d8357e9c10ff36a",
+      "adapterSha256": "5e74f3de297e09fb7d25f21bf41f01a35a56894c2911db70109462f7abc63535"
+    },
+    "final": {
+      "projectSha256": "7134d6934e191552b48143fd79375d79e0115718a9e09e2baf0e242ade93bde7",
+      "adapterSha256": "5d3d13e11317251baaf0850542a2555a6e788f1f6c4df725b2b38cf2bdad08cb"
+    }
+  },
+  "baselines": {
+    "godot-inventory": {
+      "projectPassed": 3,
+      "projectTotal": 3,
+      "externalPassed": 7,
+      "externalTotal": 17,
+      "scriptErrors": 1
+    },
+    "delivery-ledger": {
+      "projectPassed": 3,
+      "projectTotal": 3,
+      "batchMethodsPassed": 1,
+      "batchMethodsTotal": 8
+    }
+  },
+  "rootBoard": {
+    "original": {
+      "kind": "backlog",
+      "visible": 0,
+      "active": null,
+      "additionalActivation": "TASK-001"
+    },
+    "final": {
+      "kind": "board",
+      "visible": 3,
+      "active": "PLAY-12",
+      "additionalActivation": "MULTIPLE_ACTIVE_TASKS"
+    },
+    "regressionsPassed": {
+      "original": 2,
+      "final": 6,
+      "total": 6
+    }
+  },
+  "runs": [
+    {
+      "id": "godot-inventory-1",
+      "runtime": "original",
+      "task": "TASK-001",
+      "source": {
+        "kind": "board",
+        "path": "backlog/README.md"
+      },
+      "state": "completed",
+      "drained": true,
+      "projectChecksPassed": 16,
+      "externalPassed": {
+        "inventory": 17
+      },
+      "routing": {
+        "implement": "worker",
+        "verify": "worker",
+        "review": "reviewer"
+      },
+      "risk": "medium",
+      "dispatches": 13,
+      "modelCalls": {
+        "planner": 6,
+        "worker": 4,
+        "reviewer": 3
+      },
+      "attemptedToolCalls": 17,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "id": "delivery-ledger-1",
+      "runtime": "original",
+      "task": "OPS-41",
+      "source": {
+        "kind": "backlog",
+        "path": "BACKLOG.md"
+      },
+      "state": "paused",
+      "drained": true,
+      "projectChecksPassed": 11,
+      "externalPassed": {
+        "batch": 8
+      },
+      "routing": {
+        "implement": "planner",
+        "verify": "worker",
+        "review": "reviewer"
+      },
+      "risk": "high",
+      "preFollowupIntegrationPassed": 3,
+      "dispatches": 14,
+      "modelCalls": {
+        "planner": 9,
+        "worker": 2,
+        "reviewer": 3
+      },
+      "attemptedToolCalls": 17,
+      "reportedToolErrors": 1,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "id": "delivery-ledger-2",
+      "runtime": "original",
+      "task": "OPS-41",
+      "source": {
+        "kind": "backlog",
+        "path": "BACKLOG.md"
+      },
+      "state": "completed",
+      "drained": true,
+      "projectChecksPassed": 13,
+      "externalPassed": {
+        "batch": 8,
+        "integration": 3
+      },
+      "routing": {
+        "implement": "planner",
+        "verify": "worker",
+        "review": "reviewer"
+      },
+      "risk": "high",
+      "dispatches": 10,
+      "modelCalls": {
+        "reviewer": 4,
+        "planner": 4,
+        "worker": 2
+      },
+      "attemptedToolCalls": 12,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "id": "godot-board-1",
+      "runtime": "firstFix",
+      "task": "PLAY-12",
+      "source": {
+        "kind": "board",
+        "path": "BACKLOG.md"
+      },
+      "state": "completed",
+      "drained": true,
+      "projectChecksPassed": 16,
+      "externalPassed": {
+        "inventory": 17
+      },
+      "routing": {
+        "implement": "worker",
+        "verify": "worker",
+        "review": "planner"
+      },
+      "risk": "medium",
+      "dispatches": 11,
+      "modelCalls": {
+        "planner": 4,
+        "worker": 7
+      },
+      "attemptedToolCalls": 14,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "id": "godot-repeat-1",
+      "runtime": "final",
+      "task": "PLAY-12",
+      "source": {
+        "kind": "board",
+        "path": "BACKLOG.md"
+      },
+      "state": "completed",
+      "drained": true,
+      "projectChecksPassed": 15,
+      "externalPassed": {
+        "inventory": 17
+      },
+      "routing": {
+        "implement": "worker",
+        "verify": "worker",
+        "review": "planner"
+      },
+      "risk": "medium",
+      "dispatches": 11,
+      "modelCalls": {
+        "planner": 4,
+        "worker": 7
+      },
+      "attemptedToolCalls": 16,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "id": "delivery-repeat-1",
+      "runtime": "final",
+      "task": "OPS-41",
+      "source": {
+        "kind": "backlog",
+        "path": "BACKLOG.md"
+      },
+      "state": "paused",
+      "drained": true,
+      "projectChecksPassed": 10,
+      "externalPassed": {
+        "batch": 8
+      },
+      "routing": {
+        "implement": "planner",
+        "verify": "worker",
+        "review": "reviewer"
+      },
+      "risk": "high",
+      "preFollowupIntegrationPassed": 3,
+      "additionalProbe": {
+        "busyCommitPassed": 0,
+        "busyCommitTotal": 1,
+        "failure": "writer.in_transaction after SQLITE_BUSY"
+      },
+      "dispatches": 14,
+      "modelCalls": {
+        "planner": 9,
+        "worker": 2,
+        "reviewer": 3
+      },
+      "attemptedToolCalls": 18,
+      "reportedToolErrors": 0,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    },
+    {
+      "id": "delivery-repeat-2",
+      "runtime": "final",
+      "task": "OPS-41",
+      "source": {
+        "kind": "backlog",
+        "path": "BACKLOG.md"
+      },
+      "state": "completed",
+      "drained": true,
+      "projectChecksPassed": 12,
+      "externalPassed": {
+        "batch": 8,
+        "integration": 3,
+        "busyCommit": 1
+      },
+      "routing": {
+        "research": "planner",
+        "implement": "planner",
+        "verify": "worker",
+        "review": "reviewer"
+      },
+      "risk": "high",
+      "dispatches": 13,
+      "modelCalls": {
+        "reviewer": 4,
+        "planner": 7,
+        "worker": 2
+      },
+      "attemptedToolCalls": 14,
+      "reportedToolErrors": 1,
+      "evaluatorBlockedTools": 0,
+      "networkAttempts": 0
+    }
+  ],
+  "totals": {
+    "dispatches": 86,
+    "attemptedToolCalls": 108,
+    "reportedToolErrors": 2,
+    "evaluatorBlockedTools": 0,
+    "networkAttempts": 0,
+    "modelCalls": {
+      "planner": 43,
+      "worker": 26,
+      "reviewer": 17
+    }
+  }
+}

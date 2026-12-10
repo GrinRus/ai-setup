@@ -725,7 +725,17 @@ test('empty backlog admits discussion with subscription routing but no ownership
   assert.equal(h.claims(), 0);
 });
 
-const taskCall = (h, params) => h.tools.get('flow_task').execute('task-call', params, undefined, undefined, h.ctx);
+function announceTaskCall(h, params, id = 'task-call', model = h.ctx.models.current()) {
+  h.events.get('assistant_message')({ message: {
+    role: 'assistant', provider: model.provider, model: model.id, stopReason: 'toolUse',
+    content: [{ type: 'toolCall', name: 'flow_task', id, arguments: params }],
+  } }, h.ctx);
+}
+const executeTask = (h, params, id = 'task-call') => h.tools.get('flow_task').execute(id, params, undefined, undefined, h.ctx);
+function taskCall(h, params) {
+  announceTaskCall(h, params);
+  return executeTask(h, params);
+}
 
 test('intake ranks Standard by quota ahead of Strong reserves and never uses Economy by default', async () => {
   const h = host({ noActive: true, current: 'strong', quotas: [
@@ -1082,6 +1092,85 @@ test('task transitions cannot share a model response with a write', async () => 
   assert.equal(h.taskInventory().activeTaskId, null);
 });
 
+test('mandatory review rejects author completion before review and after a new round of changes', async () => {
+  const finish = { action: 'finish', progress: 'The worker claims all checks and review passed.' };
+  const h = host({ initialWork: 'feature' });
+  for (let round = 0; round < 2; round++) {
+    await h.adapter.applyStage(h.ctx, 'implement');
+    assert.equal(h.events.get('tool_call')({ toolName: 'edit' }, h.ctx), undefined);
+    await h.adapter.applyStage(h.ctx, 'verify');
+    const original = h.taskInventory();
+    const rejected = await taskCall(h, finish);
+    assert.equal(rejected.isError, true);
+    assert.match(rejected.details.reason, /review/u);
+    assert.equal(h.adapter.status(h.ctx).completionPending, false);
+    await h.events.get('agent_end')(finalAnswer(), h.ctx);
+    assert.deepEqual(h.taskInventory(), original);
+    await h.adapter.applyStage(h.ctx, 'review');
+  }
+  assert.equal((await taskCall(h, finish)).isError, false);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal(h.taskInventory().activeTaskId, null);
+});
+
+test('mandatory review binds finish to the exact reviewer call and admission', async () => {
+  const finish = { action: 'finish', progress: 'Inspected updated diff.' };
+  const h = host({ initialWork: 'feature' });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  await h.adapter.applyStage(h.ctx, 'review');
+  const original = h.taskInventory();
+  assert.equal((await executeTask(h, finish)).isError, true);
+  announceTaskCall(h, finish, 'task-call', { provider: 'subscription', id: 'worker' });
+  assert.equal((await executeTask(h, finish)).isError, true);
+  announceTaskCall(h, finish, 'prior');
+  assert.equal((await executeTask(h, finish, 'current')).isError, true);
+  assert.equal((await executeTask(h, finish, 'prior')).isError, true);
+  announceTaskCall(h, finish);
+  h.events.get('assistant_message')({ message: finalAnswer().messages[0] }, h.ctx);
+  assert.equal((await executeTask(h, finish)).isError, true);
+  announceTaskCall(h, finish);
+  await h.adapter.applyStage(h.ctx, 'implement');
+  await h.adapter.applyStage(h.ctx, 'review');
+  assert.equal((await executeTask(h, finish)).isError, true);
+  assert.deepEqual(h.taskInventory(), original);
+  assert.equal((await taskCall(h, finish)).isError, false);
+});
+
+test('mandatory review accepts a verified reviewer fallback in the same admitted chain', async () => {
+  const h = host({ initialWork: 'feature' });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  const review = await h.adapter.applyStage(h.ctx, 'review');
+  const fallback = review.admittedRouting.modelIds.find(id => id !== review.currentModel);
+  assert.ok(fallback);
+  const finish = { action: 'finish', progress: 'Reviewed the final changes.' };
+  announceTaskCall(h, finish, 'fallback-call', h.ctx.models.resolve(fallback));
+  assert.equal((await executeTask(h, finish, 'fallback-call')).isError, false);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal(h.taskInventory().activeTaskId, null);
+});
+
+test('incomplete final reports keep the task open even after an accepted review finish', async () => {
+  for (const [stopReason, content] of [
+    ['length', [{ type: 'text', text: 'Partial report' }]], ['stop', []],
+    ['stop', [{ type: 'text', text: '   \n' }]], ['stop', [{ type: 'thinking', thinking: 'So far' }]],
+    ['toolUse', [{ type: 'text', text: 'Still working' }]],
+  ]) {
+    const h = host({ initialWork: 'feature' });
+    await h.adapter.applyStage(h.ctx, 'implement');
+    await h.adapter.applyStage(h.ctx, 'review');
+    const finish = { action: 'finish', progress: 'Checked result.' };
+    assert.equal((await taskCall(h, finish)).isError, false);
+    await h.events.get('agent_end')({ messages: [{ role: 'assistant', content, stopReason }] }, h.ctx);
+    assert.equal(h.taskInventory().activeTaskId, 'TASK-1');
+    assert.equal(h.adapter.status(h.ctx).completionPending, false);
+    await h.events.get('agent_end')(finalAnswer(), h.ctx);
+    assert.equal(h.taskInventory().activeTaskId, 'TASK-1', 'A later message alone cannot finish');
+    assert.equal((await taskCall(h, finish)).isError, false);
+    await h.events.get('agent_end')(finalAnswer(), h.ctx);
+    assert.equal(h.taskInventory().activeTaskId, null);
+  }
+});
+
 test('finish waits for a clean terminal report, confirms drain, updates Done and returns to discussion', async () => {
   const h = host({ initialStage: 'implement' });
   await h.adapter.applyStage(h.ctx, 'implement');
@@ -1164,6 +1253,7 @@ test('a completed design task does not impose its old assessment on the next war
   const classified = await h.tools.get('flow_stage').execute('classify', { stage: 'plan', work: 'design' }, undefined, undefined, h.ctx);
   assert.equal(classified.isError, false);
   assert.equal((await taskCall(h, { action: 'activate', id: 'TASK-1', title: 'Architecture', body: 'Approach agreed.', work: 'design' })).isError, false);
+  await h.adapter.applyStage(h.ctx, 'review');
   assert.equal((await taskCall(h, { action: 'finish', progress: '- Design checked.' })).isError, false);
   await h.events.get('agent_end')(finalAnswer(), h.ctx);
   assert.equal(h.adapter.status(h.ctx).workAssessment, null);
@@ -1186,6 +1276,7 @@ test('a new discussion retains an explicit launch quality floor after completing
   const h = host({ noActive: true, initialWork: 'high-risk' });
   await h.adapter.applyStage(h.ctx, 'plan');
   assert.equal((await taskCall(h, { action: 'activate', id: 'TASK-1', title: 'Sensitive change', body: 'Approach agreed.', work: 'high-risk' })).isError, false);
+  await h.adapter.applyStage(h.ctx, 'review');
   assert.equal((await taskCall(h, { action: 'finish', progress: '- Checked.' })).isError, false);
   await h.events.get('agent_end')(finalAnswer(), h.ctx);
   assert.equal(h.adapter.status(h.ctx).workAssessment.risk, 'high');

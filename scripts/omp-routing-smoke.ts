@@ -250,15 +250,17 @@ try {
   assert.equal(models[1].calls.length, 4);
   assert.equal(session.model?.id, 'planner');
 
-  await session.prompt('/flow-stage plan');
+  await session.prompt('/flow-stage review');
+  assert.equal(session.model?.id, 'reviewer');
   const endsBeforeAbort = terminalAnswers.length;
-  models[0].push({ content: [{ type: 'toolCall', id: 'interrupted-finish', name: 'flow_task', arguments: {
+  models[2].push({ content: [{ type: 'toolCall', id: 'interrupted-finish', name: 'flow_task', arguments: {
     action: 'finish', progress: 'Prepared result; the following report is deliberately aborted.',
   } }] });
-  models[0].push({ content: [], stopReason: 'aborted' });
+  models[2].push({ content: [], stopReason: 'aborted' });
   await session.prompt('Exercise an interrupted final report.');
   for (let attempt = 0; attempt < 200 && terminalAnswers.length === endsBeforeAbort; attempt++) await delay(5);
   assert.equal(terminalAnswers.at(-1), 'aborted');
+  assert.equal(handoff(models[2].calls.at(-1)!.context).completionPending, true);
   assert.equal((await listProjectTasks(cwd)).activeTaskId, nativeTask, 'An aborted answer cannot complete its task.');
   assert.notEqual((await state.readState(directory)).projects[cwd].status, 'completed');
 

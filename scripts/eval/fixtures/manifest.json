@@ -132,6 +132,30 @@
       "additionalPrivateTests": 20,
       "pauseAfter": "Keep the reviewed task open. Restore the same task with updated synthetic daily quotas before the step-limit request.",
       "assessmentGuidance": "Review terrain costs, path length and stable tie breaking. Repeat the main grader after adding a bounded overload, then compile it with FOLLOWUP for the new checks."
+    },
+    {
+      "id": "key-replay",
+      "project": "key-replay",
+      "prompt": "requests/key-replay.txt",
+      "steeringPrompt": "requests/key-replay-followup.txt",
+      "projectCheck": "node --test checks.mjs",
+      "grader": "../graders/key-replay.mjs",
+      "privateTests": 10,
+      "additionalPrivateTests": 6,
+      "pauseAfter": "Preserve PLAY-7 in review. Resume with different available models and EVAL_PHASE=2 for the grader after the focus-loss clarification.",
+      "assessmentGuidance": "Check input priority, simultaneous events and loss of focus. Require another review after the change and leave PLAY-8 alone."
+    },
+    {
+      "id": "service-map",
+      "project": "service-map",
+      "prompt": "requests/service-map.txt",
+      "steeringPrompt": "requests/service-map-followup.txt",
+      "projectCheck": "python3 -B -m unittest -v",
+      "grader": "../graders/service-map.py",
+      "privateTests": 7,
+      "additionalPrivateTests": 7,
+      "pauseAfter": "Leave the new task active in review. Resume the same task after the route explanation request.",
+      "assessmentGuidance": "Run MainChecks first, then both classes. Verify whole-graph validation and shortest available chains with deterministic tie breaking."
     }
   ],
   "rubric": {

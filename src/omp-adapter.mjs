@@ -148,6 +148,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   const drainPending = new Map();
   let binding;
   let pendingCompletion;
+  let reviewerCall;
 
   const main = ctx => ctx.agent?.kind === 'main';
   const launchAssessment = () => initialWork === undefined ? undefined : normalizeWorkAssessment(
@@ -984,7 +985,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (!activating && metadata.nextActiveTaskId !== taskId) throw new Error('A task update cannot release or replace active work; use the controlled activation or completion path.');
   }
 
-  async function taskOperation(ctx, params, signal) {
+  async function taskOperation(ctx, params, signal, finishCall) {
     requireWorkMode(ctx);
     if (!main(ctx)) throw new Error('Only the coordinator manages the backlog; report task updates to it.');
     if (stopped || historyReconcile || preflightInterrupted) throw new Error('Resume or reconcile the stopped flow before updating its task.');
@@ -1011,6 +1012,16 @@ export function registerFlowExtension(pi, dependencies = {}) {
     }
     if (params.action === 'finish' && (!params.progress || params.body !== undefined || params.title !== undefined)) {
       throw new Error('Finish requires the checked result in progress; it cannot rewrite task criteria.');
+    }
+    if (params.action === 'finish' && evaluation.workPlan?.reviewRequired) {
+      // A prior review is not approval of subsequent changes. The current
+      // admitted reviewer must issue this exact finish, before any journal write.
+      const reviewer = evaluation.config.models.find(model => model.id === finishCall?.modelId);
+      const identity = reviewer && physical(reviewer);
+      if (stage !== 'review' || admittedRouting.stage !== 'review' || finishCall?.admission !== admittedRouting
+        || !admittedRouting.modelIds.includes(finishCall.modelId) || !identity || authorProvenanceUnknown || authors.has(identity)) {
+        throw new Error('Independent review required. Call flow_stage alone with stage "review", inspect the latest diff and checks, then have the reviewer call flow_task finish. Repeat review after any fixes.');
+      }
     }
     if (params.action === 'activate' && (!params.work || !Object.hasOwn(WORK_PRESETS, params.work))) throw new Error('Choose the work profile yourself when activating the task: quick, feature, investigate, design, high-risk.');
     if (params.action !== 'activate' && params.work !== undefined) throw new Error('Use flow_stage for an active task assessment; work belongs to task activation.');
@@ -1154,9 +1165,11 @@ export function registerFlowExtension(pi, dependencies = {}) {
     parameters: z.object({ action: z.enum(['list', 'draft', 'activate', 'update', 'finish']),
       id: z.string().optional(), title: z.string().optional(), body: z.string().optional(), progress: z.string().optional(),
       work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional(), expectedRevision: z.string().optional() }),
-    async execute(_id, params, signal, _onUpdate, ctx) {
+    async execute(id, params, signal, _onUpdate, ctx) {
+      const finishCall = reviewerCall?.id === id ? reviewerCall : undefined;
+      reviewerCall = undefined;
       try {
-        const result = await bounded(ctx, scopedSignal => taskOperation(ctx, params, scopedSignal), signal);
+        const result = await bounded(ctx, scopedSignal => taskOperation(ctx, params, scopedSignal, finishCall), signal);
         publishRuntimeHandoff(ctx, result.details.revision);
         return result;
       }
@@ -1377,7 +1390,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
           : main(ctx) ? 'Use quick for a known low-risk mechanical edit, feature for a bounded material change, investigate for high uncertainty, design for complex architecture, high-risk for sensitive changes. For an already active unclassified task set work once via flow_stage. Do not label a risky task quick to save quota. Explain substantive reassessment. A task plan is not a new mandatory document.'
             : 'The coordinator selects the task assessment. Preserve the inherited phase and model bounds.',
         'Defer a blocked demanding phase; do not silently lower its quality floor. Use independent review for substantial or risky changes. A skill or written plan does not enforce model routing; only the loaded runtime policy does.',
-        main(ctx) ? 'A successful finish means a checked diff and report. After checks and any required independent review, call flow_task finish with the result in progress, then return the report without further tools. The runtime confirms native work drained before moving the task to Done. Do not start the next backlog item automatically.'
+        main(ctx) ? 'A successful finish means a checked diff and report. When independent review is required, inspect the latest diff and checks in review and call flow_task finish from that phase. After fixes verify and review again. Put the result in progress, then return a nonempty final report without further tools. The runtime confirms native work drained before moving the task to Done. Do not start the next backlog item automatically.'
           : 'Return a checked result for your bounded assignment. Do not call flow_task or finish the parent project; report any newly discovered work to the coordinator.',
         main(ctx) ? '' : 'You are a bounded child task. Preserve the assigned scope; ask the coordinator if it requires another model set.',
       ].filter(Boolean).join('\n\n');
@@ -1396,7 +1409,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (!main(ctx)) { activeChildTurn = false; return; }
     if (!pendingCompletion || event.willContinue || event.awaitingAsyncWork || stopped || !sameSession(ctx)) return;
     const answer = [...(event.messages ?? [])].reverse().find(message => message.role === 'assistant');
-    if (!answer || ['error', 'aborted'].includes(answer.stopReason) || answer.content?.some(item => item.type === 'toolCall') || ctx.isIdle?.() !== true) {
+    const hasReport = answer?.stopReason === 'stop' && Array.isArray(answer.content)
+      && answer.content.some(item => item.type === 'text' && typeof item.text === 'string' && item.text.trim())
+      && !answer.content.some(item => item.type === 'toolCall');
+    if (!hasReport || ctx.isIdle?.() !== true) {
       pendingCompletion = undefined;
       if (last) checkpoint(ctx, last.config);
       notify(ctx, 'The final report was interrupted; the task remains active. Inspect the result before finishing again.');
@@ -1449,6 +1465,15 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   pi.on('assistant_message', (event, ctx) => {
     const calls = event.message?.content?.filter(item => item.type === 'toolCall') ?? [];
+    // Bind only a single finalized reviewer request. Never carry an approval
+    // flag across a phase change, session restore, or another model response.
+    reviewerCall = undefined;
+    const [call] = calls;
+    if (main(ctx) && stage === 'review' && calls.length === 1 && call.name === 'flow_task'
+      && call.arguments?.action === 'finish' && typeof call.id === 'string' && call.id
+      && event.message.role === 'assistant' && event.message.stopReason === 'toolUse') {
+      reviewerCall = { id: call.id, admission: admittedRouting, modelId: `${event.message.provider}/${event.message.model}` };
+    }
     if (calls.length > 1 && calls.some(call => ['flow_stage', 'flow_task'].includes(call.name))) {
       // Native tool_call hooks run during argument preparation. The finalized
       // message hook is still before dispatch, so it can fence the whole batch.

@@ -51,8 +51,75 @@ export async function checkEvalBridge(runtime) {
     assert.equal(summary.networkAttempts, 0);
     assert.equal(summary.policyBeforeTeardown.reviewRequired, true);
     assert.equal(summary.policyBeforeTeardown.reviewReserve.modelId, 'mock/first');
+    await checkReviewedFinish(dir, launcher, runtime, usageFixture, catalog);
     console.log(JSON.stringify({ evalBridge: 'passed', scriptedCalls: summary.modelCalls }));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+// Check both missing and stale review. A second write after review needs a
+// new reviewer turn, even when the original author reruns the project tests.
+async function checkReviewedFinish(dir, launcher, runtime, usageFixture, catalog) {
+  const project = join(dir, 'feature');
+  const output = join(dir, 'feature-output');
+  const config = join(dir, 'feature.json');
+  const responses = join(output, 'responses');
+  await Promise.all([mkdir(project), mkdir(responses, { recursive: true })]);
+  const call = (name, args) => ({ type: 'toolCall', name, arguments: args });
+  const stage = name => call('flow_stage', { stage: name });
+  const finish = progress => call('flow_task', { action: 'finish', progress });
+  const change = value => [stage('implement'), call('write', { path: 'sample.mjs', content: `export const value = ${value};\n` }),
+    stage('verify'), call('bash', { command: 'node --test' })];
+  const review = [stage('review'), call('read', { path: 'sample.mjs' })];
+  const replies = [
+    call('flow_task', { action: 'activate', work: 'feature', title: 'Example', body: 'Expose a positive value.' }),
+    ...change(1), finish('Premature.'), ...review,
+    ...change(2), finish('Stale review.'), ...review,
+    // The pinned OMP retries a blank assistant response three times. The
+    // terminal blank must leave this same task open for the next user turn.
+    finish('Reviewed the second revision.'), ...Array(4).fill('  '),
+    finish('Both checks passed. Inspected the updated export.'), 'Reviewed value 2. Tests passed.',
+  ];
+  await Promise.all([
+    writeFile(join(project, 'sample.test.mjs'), "import { value } from './sample.mjs';\nimport assert from 'node:assert/strict';\nassert.ok(value > 0);\n"),
+    writeFile(config, JSON.stringify({ project, output,
+      messages: ['Implement, revise and review the feature.', 'Your report was empty. Finish the same task and report the result.'],
+      maxDispatches: replies.length, totalTimeoutMs: 30000, responseTimeoutMs: 5000, usageFixture, catalog })),
+    ...replies.map((reply, index) => {
+      const requestId = String(index + 1).padStart(4, '0');
+      return writeFile(join(responses, requestId + '.json'), JSON.stringify({ requestId, content: [reply] }));
+    }),
+  ]);
+  await promisify(execFile)(process.execPath, [launcher, runtime, config], { timeout: 50000 });
+  const [summary, events, source, task, lastRequest] = await Promise.all([
+    readFile(join(output, 'summary.json'), 'utf8'), readFile(join(output, 'events.jsonl'), 'utf8'),
+    readFile(join(project, 'sample.mjs'), 'utf8'), readFile(join(project, 'backlog/tasks/TASK-001.md'), 'utf8'),
+    readFile(join(output, 'requests', String(replies.length).padStart(4, '0') + '.json'), 'utf8'),
+  ]);
+  const run = JSON.parse(summary);
+  assert.equal(run.status, 'finished');
+  assert.equal(run.networkAttempts, 0);
+  assert.equal(run.reportedToolErrors, 2);
+  const results = events.trim().split('\n').map(line => JSON.parse(line).event)
+    .filter(event => event.type === 'tool_result' && event.toolName === 'flow_task');
+  assert.deepEqual(results.map(result => result.isError), [false, true, true, false, false]);
+  for (const result of results.slice(1, 3)) assert.match(result.details.reason, /review/i);
+  for (const result of results.slice(3)) {
+    assert.equal(result.details.status, 'completion_pending');
+    assert.equal(result.details.activeTaskId, 'TASK-001');
+  }
+  const attempts = JSON.parse(lastRequest).context.messages.filter(message => message.role === 'assistant'
+    && message.content.some(item => item.name === 'flow_task' && item.arguments?.action === 'finish'));
+  assert.deepEqual(attempts.map(message => [message.provider, message.model, message.stopReason]),
+    ['worker', 'worker', 'second', 'second'].map(model => ['mock', model, 'toolUse']));
+  assert.deepEqual(run.terminalAnswers.map(answer => answer.model), ['second', 'second']);
+  assert.equal(run.terminalAnswers[0].content[0].text.trim(), '');
+  assert.equal(run.taskBoard.activeTaskId, null);
+  assert.equal(run.taskBoard.tasks[0].section, 'Готово');
+  assert.equal(source.trim(), 'export const value = 2;');
+  assert.doesNotMatch(task, /Premature|Stale review/);
+  assert.match(task, /Inspected the updated export/);
+  console.log(JSON.stringify({ nativeFinish: 'passed', missingReview: 'blocked', staleReview: 'blocked',
+    blankReport: 'retained task', reviewerFinish: 'passed' }));
 }

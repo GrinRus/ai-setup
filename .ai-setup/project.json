@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "requiredChecks": ["npm run check"],
   "instructions": [
     "AGENTS.md"
   ],

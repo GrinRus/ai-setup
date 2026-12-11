@@ -6,6 +6,7 @@ import {
   BACKLOG_SECTIONS, loadTaskContext, markdownFenceMarker, parseBacklog, parseTaskBoard,
   parseTaskFile, relativeProjectFile,
 } from './project.mjs';
+import { splitTaskContent } from './task-content.mjs';
 
 const idPattern = /^[A-Za-z][A-Za-z0-9_-]*-\d+$/u;
 const digestPattern = /^[a-f0-9]{64}$/u;
@@ -171,16 +172,21 @@ function legacyBody(body) {
   }).join('\n');
 }
 
+function preserveJournal(previous, body) {
+  const saved = splitTaskContent(previous).journal;
+  if (!saved.length) return body;
+  const next = splitTaskContent(body);
+  if (next.openFence) fail('Close the task Markdown fence before updating its criteria.');
+  // Full-card clients may echo the existing journal. Leave its placement
+  // alone when complete, otherwise restore omitted entries in their order.
+  if (saved.every((entry, index) => next.journal[index] === entry)) return body;
+  const known = new Set(saved);
+  return [next.contract, ...saved, ...next.journal.filter(entry => !known.has(entry))].join('\n\n').trim();
+}
+
 function appendJournal(text, journal) {
   if (journal === undefined) return text;
-  let fence = null;
-  for (const line of text.split(/\r?\n/u)) {
-    const marker = markdownFenceMarker(line);
-    if (fence) {
-      if (marker && marker[0] === fence.character && marker.length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
-    } else if (marker) fence = { character: marker[0], length: marker.length };
-  }
-  if (fence) fail('Close the existing task Markdown fence before appending progress.');
+  if (splitTaskContent(text).openFence) fail('Close the existing task Markdown fence before appending progress.');
   const separator = text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n';
   return `${text}${separator}${journal.replace(/\r\n/gu, '\n').replace(/\n$/u, '')}\n`;
 }
@@ -264,8 +270,15 @@ export async function saveProjectTask(root, input, { beforeWrite } = {}) {
     const title = input.title?.trim() ?? previous?.title;
     if (!title) fail('A new task needs a title.');
     if (loaded.taskSource.kind === 'board' && /[\r\n\0\[\]]/u.test(title)) fail('Task title cannot be represented safely in the task index.');
-    const body = input.body === undefined ? cardBody(previous) : input.body.trim();
+    let body = input.body === undefined ? cardBody(previous) : input.body.trim();
     const preserveCard = previous && input.title === undefined && input.body === undefined;
+    if (loaded.taskSource.kind === 'backlog') {
+      // Check the supplied card before nesting ordinary headings under the
+      // legacy ### task. Merge its journal using the resulting heading levels.
+      if (!preserveCard) renderCard(id, title, body);
+      body = legacyBody(body);
+    }
+    if (previous && input.body !== undefined) body = preserveJournal(previous.body, body);
     const section = input.section ?? previous?.section ?? 'Далее';
     const activeId = loaded.active?.id ?? null;
     if (section === 'Сейчас' && activeId && activeId !== id) fail('Finish or pause the current main task before activating another.', 'MULTIPLE_ACTIVE_TASKS');
@@ -280,10 +293,7 @@ export async function saveProjectTask(root, input, { beforeWrite } = {}) {
       parseTaskBoard(index);
       writes.push({ path: taskPath, content: card, createOnly: !previous }, { path: loaded.taskSource.path, content: index });
     } else if (loaded.taskSource.kind === 'backlog') {
-      // The agent supplies ordinary card Markdown. Nest its headings under
-      // the legacy ### task so ## headings cannot silently end its contract.
-      if (!preserveCard) renderCard(id, title, body);
-      const original = preserveCard && previous.format === 'heading' ? previous.body : renderCard(id, title, legacyBody(body), { level: 3 });
+      const original = preserveCard && previous.format === 'heading' ? previous.body : renderCard(id, title, body, { level: 3 });
       const card = appendJournal(original, input.journal).trimEnd();
       const index = replaceTask(loaded.taskText, loaded, previous, section, card);
       const parsed = parseBacklog(index);

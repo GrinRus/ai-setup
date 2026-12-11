@@ -122,6 +122,64 @@ test('attach apply preserves existing files, remains idempotent, and leaves the 
   await assert.rejects(access(path.join(root, '.git')), { code: 'ENOENT' });
 });
 
+test('attach previews and pins exact checks once without executing them or guessing from instructions', async t => {
+  const root = await temporary(t);
+  const descriptor = path.join(root, '.ai-setup/project.json');
+  const requiredChecks = ['bash check.sh', 'npm test -- --filter "a b"'];
+  await writeFile(path.join(root, 'AGENTS.md'), 'Sometimes run npm run slow-tests.');
+  await writeFile(path.join(root, 'check.sh'), 'touch was-executed\n');
+  assert.deepEqual((await attachProject(root)).requiredChecks, []);
+  assert.deepEqual((await attachProject(root, { requiredChecks })).requiredChecks, requiredChecks);
+  await assert.rejects(access(descriptor), { code: 'ENOENT' });
+  const applied = await attachProject(root, { apply: true, requiredChecks: [...requiredChecks, requiredChecks[0]] });
+  assert.deepEqual(applied.requiredChecks, requiredChecks);
+  const saved = await readFile(descriptor, 'utf8');
+  assert.deepEqual(JSON.parse(saved).requiredChecks, requiredChecks);
+  const loaded = await loadProjectContext(root);
+  assert.deepEqual(loaded.requiredChecks, requiredChecks);
+  assert.ok(loaded.context.includes(JSON.stringify(requiredChecks)));
+  assert.deepEqual((await attachProject(root, { apply: true, requiredChecks: ['bash check.sh'] })).requiredChecks, requiredChecks);
+  assert.deepEqual((await attachProject(root)).requiredChecks, requiredChecks);
+  for (const apply of [false, true]) {
+    await assert.rejects(attachProject(root, { apply, requiredChecks: ['other-check'] }), {
+      code: 'PROJECT_CHECK_CONFLICT', message: /requiredChecks in \.ai-setup\/project\.json/u,
+    });
+  }
+  assert.equal(await readFile(descriptor, 'utf8'), saved);
+  await assert.rejects(access(path.join(root, 'was-executed')), { code: 'ENOENT' });
+});
+
+test('required checks participate in task revision while absent and empty checks are equivalent', async t => {
+  const root = await temporary(t);
+  await attachProject(root, { apply: true });
+  const descriptor = path.join(root, '.ai-setup/project.json');
+  const binding = JSON.parse(await readFile(descriptor, 'utf8'));
+  const initial = await loadProjectContext(root);
+  assert.deepEqual(initial.requiredChecks, []);
+  await writeFile(descriptor, JSON.stringify({ ...binding, requiredChecks: [] }));
+  const empty = await loadProjectContext(root);
+  assert.deepEqual(empty.requiredChecks, []);
+  assert.equal(empty.context, initial.context);
+  assert.equal(empty.taskRevision, initial.taskRevision);
+  await writeFile(descriptor, JSON.stringify({ ...binding, requiredChecks: ['npm test'] }));
+  assert.notEqual((await loadProjectContext(root)).taskRevision, initial.taskRevision);
+});
+
+test('malformed required checks fail before attachment writes and when loading an existing descriptor', async t => {
+  const root = await temporary(t);
+  const invalid = [null, 'npm test', {}, [1], [null], [''], ['  '], ['npm test', 'x\ny'], ['x\r'], ['x\0y'], ['x\u2028y']];
+  const error = { code: 'INVALID_PROJECT_CONFIG', message: /requiredChecks/u };
+  for (const requiredChecks of invalid) await assert.rejects(attachProject(root, { apply: true, requiredChecks }), error);
+  assert.deepEqual(await readdir(root), []);
+  await attachProject(root, { apply: true });
+  const descriptor = path.join(root, '.ai-setup/project.json');
+  const binding = JSON.parse(await readFile(descriptor, 'utf8'));
+  for (const requiredChecks of invalid) {
+    await writeFile(descriptor, JSON.stringify({ ...binding, requiredChecks }));
+    await assert.rejects(loadProjectContext(root), error);
+  }
+});
+
 test('attach reuses a compatible backlog without adding a second task file or requiring AGENTS', async t => {
   const root = await temporary(t);
   const content = backlog('### APP-8 — Existing task\n\nПодход согласован: keep this plan.');

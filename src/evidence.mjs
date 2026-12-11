@@ -4,7 +4,8 @@ import { constants, createReadStream } from 'node:fs';
 import { lstat, mkdir, open, readFile, readlink, realpath, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { loadTaskContext, markdownFenceMarker } from './project.mjs';
+import { loadTaskContext } from './project.mjs';
+import { splitTaskContent } from './task-content.mjs';
 
 const exec = promisify(execFile);
 const defaultExcludes = ['.agent-flow', '.ai-setup-local'];
@@ -117,30 +118,7 @@ async function taskContract(root, taskId) {
   if (selected.taskText === null) return null;
   const { active } = selected;
   if (active?.id !== taskId) fail(`Check task ${taskId} is not the active task in ${selected.taskSource.path}.`, 'TASK_MISMATCH');
-  // Ordinary progress prose/lists stay a journal. A later Markdown section or
-  // an explicit contract label resumes the contract, so added acceptance
-  // criteria cannot silently disappear behind the first progress marker.
-  // This is a structural convention, not semantic recognition of arbitrary
-  // requirements; criteria should normally precede the progress section.
-  const lines = active.body.split(/\r?\n/u);
-  const retained = [];
-  const contractBoundary = /^ {0,3}(?:#{1,6}[ \t]+|(?:Результат|Готово,?[ \t]+когда|Критерии(?:[ \t]+(?:приёмки|приемки|готовности))?|Подход(?:[ \t]+[^:]+)?|Result|Acceptance[ \t]+criteria|Approach(?:[ \t]+[^:]+)?):)/iu;
-  let fence = null;
-  let progress = false;
-  for (const line of lines) {
-    const marker = markdownFenceMarker(line);
-    if (fence) {
-      if (marker && marker[0] === fence.character && marker.length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = null;
-      if (!progress) retained.push(line);
-      continue;
-    }
-    if (marker) { fence = { character: marker[0], length: marker.length }; if (!progress) retained.push(line); continue; }
-    if (progress && contractBoundary.test(line)) progress = false;
-    if (progress) continue;
-    if (/^ {0,3}(?:#{4,6}[ \t]+)?Прогресс:[ \t]*$/u.test(line)) { progress = true; continue; }
-    retained.push(line);
-  }
-  const contract = retained.join('\n').trim();
+  const { contract } = splitTaskContent(active.body);
   return hash(JSON.stringify({ source: selected.taskSource, canonicalSource: selected.canonicalTaskPath, contract }));
 }
 

@@ -290,3 +290,46 @@ test('journal updates cannot replace criteria, introduce unquoted instructions, 
   await writeFile(path.join(root, active.path), '# APP-1 — Feature\n\n```md\nUnclosed example.');
   await assert.rejects(saveProjectTask(root, { id: 'APP-1', journal: 'Прогресс:\n> Checked.' }), { code: 'INVALID_TASK_UPDATE' });
 });
+
+test('criteria edits retain the journal once in every task format, including repeated full-body updates', async t => {
+  for (const mode of ['board', 'backlog', 'file']) {
+    const root = await temporary(t);
+    if (mode === 'backlog') await writeFile(path.join(root, 'BACKLOG.md'), backlog());
+    if (mode === 'file') {
+      await mkdir(path.join(root, '.ai-setup'));
+      await writeFile(path.join(root, '.ai-setup/TASK.md'), '# Текущая задача\n');
+    }
+    await attachProject(root, { apply: true });
+    const first = 'Прогресс:\n> Первое ревью.\n> Подход: цитата.';
+    const second = 'Прогресс:\n> Вторая проверка.';
+    const task = await saveProjectTask(root, { title: 'Feature', section: 'Сейчас', body: 'Old criteria.' });
+    const { id } = task;
+    const saved = await saveProjectTask(root, { id, journal: first, expectedRevision: task.revision });
+    const latest = await saveProjectTask(root, { id, journal: second, expectedRevision: saved.revision });
+    await assert.rejects(saveProjectTask(root, { id, body: 'Stale.', expectedRevision: saved.revision }), { code: 'TASK_REVISION_CHANGED' });
+    const edited = await saveProjectTask(root, { id, body: 'New criteria.', expectedRevision: latest.revision });
+    assert.ok(edited.activeTask.body.endsWith(`New criteria.\n\n${first}\n\n${second}`));
+    assert.doesNotMatch(edited.activeTask.body, /Old criteria/u);
+    const complete = `Revised criteria.\n\n${first}\n\n${second}`;
+    const repeated = await saveProjectTask(root, { id, body: complete, expectedRevision: edited.revision });
+    assert.equal(repeated.activeTask.body, edited.activeTask.body.replace('New criteria.', 'Revised criteria.'));
+    const third = 'Прогресс:\n> Третья проверка.';
+    const partial = await saveProjectTask(root, { id, body: `Final.\n\n${second}\n\n${third}`, expectedRevision: repeated.revision });
+    assert.equal(partial.activeTask.body, edited.activeTask.body.replace('New criteria.', 'Final.') + '\n\n' + third);
+  }
+});
+
+test('journal preservation follows the same fences and contract boundaries as verification', async t => {
+  const root = await board(t);
+  const first = '#### Прогресс:\n- Existing work.\n\n~~~log\n## Logs\nAcceptance criteria: example\n~~~';
+  const second = 'Прогресс:\nAnother observation.';
+  const original = await saveProjectTask(root, {
+    title: 'Feature', section: 'Сейчас',
+    body: ['```md\nПрогресс:\nFake progress.\n```', first, 'Acceptance criteria: outdated.', second, '## Later\nOld criterion.'].join('\n\n'),
+  });
+  const { id } = original;
+  await assert.rejects(saveProjectTask(root, { id, body: 'New.\n\n~~~md', expectedRevision: original.revision }), { code: 'INVALID_TASK_UPDATE' });
+  const criteria = 'Готово, когда: revised.\n\n```md\nПрогресс:\nThis remains an example.\n```';
+  const revised = await saveProjectTask(root, { id, body: criteria, expectedRevision: original.revision });
+  assert.equal(revised.activeTask.body, `# ${id} — Feature\n\n${criteria}\n\n${first}\n\n${second}`);
+});

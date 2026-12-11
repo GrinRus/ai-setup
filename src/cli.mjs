@@ -22,7 +22,7 @@ const packageFile = new URL('../package.json', import.meta.url);
 const guideFile = fileURLToPath(new URL('../skills/ai-setup/SKILL.md', import.meta.url));
 const schemas = {
   setup: { positionals: 0, flags: { config: 'value' } },
-  attach: { positionals: 1, flags: { apply: 'boolean' } },
+  attach: { positionals: 1, flags: { apply: 'boolean', 'require-check': 'list' } },
   connect: { positionals: 1, flags: { config: 'value', 'dry-run': 'boolean' } },
   guide: { positionals: 0, flags: { path: 'boolean' } },
   init: { positionals: 1, flags: {} },
@@ -42,7 +42,7 @@ const help = `ai-setup — local subscription workflow
 Usage:
   ai-setup --version
   ai-setup setup [--config profile.json]
-  ai-setup attach [project] [--apply]
+  ai-setup attach [project] [--require-check "npm test"] [--apply]
   ai-setup connect [project] [--config profile.json] [--dry-run]
   ai-setup guide [--path]
   ai-setup init [project]
@@ -60,6 +60,7 @@ Project defaults to the current directory. Profile order: --config, AI_SETUP_CON
 then XDG_CONFIG_HOME/ai-setup/profile.json or ~/.config/ai-setup/profile.json.
 setup creates a missing private profile once; it never installs dependencies or replaces a profile.
 attach previews changes; --apply creates the proposed files and preserves existing project documents.
+On first attachment repeat --require-check to pin exact project commands for automatic completion. No command is executed by attach.
 connect opens a guarded login/catalog session; it cannot execute a development prompt.
 guide prints the portable agent instructions; --path prints their installed location.
 doctor probes local version commands and reports installation, profile, project and task readiness.
@@ -95,18 +96,19 @@ function parse(argv) {
       result.positionals.push(token);
       continue;
     }
-    const flagMatch = token.match(/^--([a-z][a-z-]*)(?:=(.*))?$/u);
+    const flagMatch = token.match(/^--([a-z][a-z-]*)(?:=(.*))?$/su);
     const name = flagMatch?.[1];
     const kind = Object.hasOwn(schema.flags, name) ? schema.flags[name] : null;
     if (!kind) throw new Error(`Unknown flag for ${command}: ${token}.`);
-    if (Object.hasOwn(result.flags, name)) throw new Error(`Flag --${name} was supplied more than once.`);
+    if (kind !== 'list' && Object.hasOwn(result.flags, name)) throw new Error(`Flag --${name} was supplied more than once.`);
     if (kind === 'boolean') {
       if (flagMatch[2] !== undefined) throw new Error(`--${name} does not take a value.`);
       result.flags[name] = true;
     } else {
       const value = flagMatch[2] ?? argv[++index];
       if (value === undefined || value === '' || (flagMatch[2] === undefined && value.startsWith('--'))) throw new Error(`--${name} requires a value.`);
-      result.flags[name] = value;
+      if (kind === 'list') (result.flags[name] ??= []).push(value);
+      else result.flags[name] = value;
     }
   }
   if (result.positionals.length > schema.positionals || result.positionals.length < (schema.requiredPositionals ?? 0)) {
@@ -212,7 +214,11 @@ async function doctor(root, flags) {
   };
   try {
     const context = await loadProjectContext(root);
-    result.project = { status: 'ready', root: context.root, sources: context.sources ?? { instructions: ['AGENTS.md'], task: 'BACKLOG.md' } };
+    result.project = { status: 'ready', root: context.root, requiredChecks: context.requiredChecks,
+      sources: context.sources ?? { instructions: ['AGENTS.md'], task: 'BACKLOG.md' } };
+    if (!context.requiredChecks.length) {
+      result.limitations.push('No checks pinned. To require a specific project command, set requiredChecks in .ai-setup/project.json.');
+    }
     result.task = { status: context.active ? 'ready' : 'not_selected', activeTaskId: context.active?.id ?? null,
       source: context.taskSource ?? { kind: 'backlog', path: 'BACKLOG.md' } };
   } catch (error) {
@@ -314,7 +320,10 @@ async function main(argv) {
   const { command, flags, positionals, passthrough } = parsed;
   const root = path.resolve(positionals[0] ?? '.');
   if (command === 'setup') return setup(flags);
-  if (command === 'attach') { print(await attachProject(root, { apply: flags.apply === true })); return 0; }
+  if (command === 'attach') {
+    print(await attachProject(root, { apply: flags.apply === true, requiredChecks: flags['require-check'] }));
+    return 0;
+  }
   if (command === 'guide') {
     if (flags.path) process.stdout.write(`${await realpath(guideFile)}\n`);
     else process.stdout.write(await readFile(guideFile, 'utf8'));

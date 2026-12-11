@@ -44,14 +44,19 @@ try {
   await call('git', ['init', '-q', project], temporary);
   await writeFile(path.join(project, 'AGENTS.md'), rules);
   await writeFile(path.join(project, 'BACKLOG.md'), backlog);
-  assert.equal((await json(['attach'])).mode, 'preview');
-  assert.equal((await json(['attach', '--apply'])).mode, 'apply');
+  const attach = ['attach', '--require-check', 'git diff --check'];
+  assert.equal((await json(attach)).mode, 'preview');
+  assert.equal((await json([...attach, '--apply'])).mode, 'apply');
+  assert.deepEqual((await json(['attach'])).requiredChecks, ['git diff --check']);
+  assert.match(await run(['context']), /git diff --check/);
   assert.equal(await readFile(path.join(project, 'AGENTS.md'), 'utf8'), rules);
   assert.equal(await readFile(path.join(project, 'BACKLOG.md'), 'utf8'), backlog);
   assert.equal((await json(['connect', '--dry-run'])).inferenceAllowed, false);
   const guidePath = (await run(['guide', '--path'])).trim();
   assert.ok(guidePath.startsWith(`${prefix}${path.sep}`), 'Guide is resolved from the installed package');
-  assert.equal(await run(['guide']), await readFile(guidePath, 'utf8'));
+  const guide = await run(['guide']);
+  assert.equal(guide, await readFile(guidePath, 'utf8'));
+  assert.match(guide, /--require-check/);
 
   await writeFile(setup.profile.path, JSON.stringify({ schemaVersion: 1, models: [{
     id: 'fixture/strong', provider: 'fixture', modelId: 'strong', accountId: 'fixture-account',

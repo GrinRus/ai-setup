@@ -2235,3 +2235,65 @@ test('an in-flight native mutation stays quarantined after timeout and cannot ra
   assert.equal(h.adapter.status(h.ctx).stage, 'review');
   assert.ok(['strong', 'reviewer'].includes(h.ctx.models.current().id));
 });
+
+test('project checks stay pinned through descriptor edits, phase changes and cold resumption', async () => {
+  let requiredChecks = ['bash check.sh'];
+  const loadContext = async () => ({ root: '/project', active: { id: 'TASK-1' }, context: 'Task', requiredChecks });
+  const h = host({ loadContext, initialWork: 'quick' });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  requiredChecks = [];
+  await verify(h, ['git diff --check']);
+  const rejected = await taskCall(h, { action: 'finish', progress: 'Whitespace only.' });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.details.reason, /bash check.sh/);
+  assert.doesNotMatch(JSON.stringify(h.entries), /bash check.sh/);
+  const cold = host({ loadContext, entries: structuredClone(h.entries), runtimeState: structuredClone(h.runtimeState) });
+  await cold.events.get('before_agent_start')({ systemPrompt: [] }, cold.ctx);
+  await verify(cold, ['git diff --check']);
+  await expectVerificationBlock(cold);
+  await checkCommand(cold, 'bash check.sh');
+  assert.equal((await taskCall(cold, { action: 'finish', progress: 'Both passed.' })).isError, false);
+});
+
+test('failure survives a quota wait and is scoped to the task that produced it', async () => {
+  const h = host({ initialWork: 'quick', models: [model('worker', 'standard')] });
+  const extra = 'bash regression.sh';
+  await declareChecks(h, [extra]);
+  await checkCommand(h, extra, { isError: true });
+  assert.doesNotMatch(JSON.stringify(h.entries), /regression.sh/);
+  h.setQuotas([headroom('worker', 0)]);
+  const waiting = await h.tools.get('flow_stage').execute('phase', { stage: 'verify', checks: ['git diff --check'] }, undefined, undefined, h.ctx);
+  assert.equal(waiting.details.status, 'waiting');
+  assert.deepEqual(waiting.details.verification.pending, [{ command: extra, reason: 'failed' }]);
+  h.setClock(instant + 1000);
+  h.setQuotas([headroom('worker', 0.8, 1000)]);
+  await h.adapter.applyStage(h.ctx, 'verify');
+  await checkCommand(h, 'git diff --check');
+  await expectVerificationBlock(h);
+  await checkCommand(h, extra);
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Passed both checks.' })).isError, false);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal(h.taskInventory().activeTaskId, null);
+  assert.equal(h.adapter.status(h.ctx).verification.required, 0);
+  await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  const next = await taskCall(h, { action: 'activate', work: 'quick', title: 'Other work', body: 'Fresh task' });
+  assert.equal(next.isError, false, next.details.reason);
+  await verify(h, ['git diff --check']);
+  assert.equal(h.adapter.status(h.ctx).verification.ready, true);
+});
+
+test('implementation in an unconfigured project cannot finish on Git inspection alone', async () => {
+  for (const initialWork of ['feature', 'high-risk']) {
+    const h = host({ initialWork });
+    await verify(h, ['git diff --check', 'git status --short']);
+    assert.equal(h.adapter.status(h.ctx).verification.ready, false);
+    assert.match(h.adapter.status(h.ctx).verification.reason, /project check/);
+    await h.adapter.applyStage(h.ctx, 'review');
+    const rejected = await taskCall(h, { action: 'finish', progress: 'Whitespace OK.' });
+    assert.equal(rejected.isError, true);
+    assert.match(rejected.details.reason, /Git inspection/);
+    await verify(h, ['git diff --check', 'node --test']);
+    await h.adapter.applyStage(h.ctx, 'review');
+    assert.equal((await taskCall(h, { action: 'finish', progress: 'All passed.' })).isError, false);
+  }
+});

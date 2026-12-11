@@ -108,6 +108,15 @@ async function selectTaskBoard(root) {
   fail('No free managed task-board path was found; existing planning files were preserved.', 'PROJECT_SOURCE_CONFLICT');
 }
 
+function projectChecks(commands = []) {
+  const distinct = Array.isArray(commands) ? [...new Set(commands)] : null;
+  if (!distinct || distinct.some(command =>
+    typeof command !== 'string' || !command.trim() || /[\0\r\n\u0085\u2028\u2029]/u.test(command))) {
+    fail('Project requiredChecks must be an array of nonempty, single-line commands.', 'INVALID_PROJECT_CONFIG');
+  }
+  return distinct;
+}
+
 function validateBinding(value) {
   if (!value || typeof value !== 'object' || value.schemaVersion !== 1 || !Array.isArray(value.instructions)
       || !value.task || !['backlog', 'file', 'board'].includes(value.task.kind)) {
@@ -119,7 +128,8 @@ function validateBinding(value) {
       || [...instructions, task.path].includes(PROJECT_DESCRIPTOR)) {
     fail('Project instructions and task must name distinct source files.', 'INVALID_PROJECT_CONFIG');
   }
-  return { schemaVersion: 1, instructions, task };
+  const requiredChecks = projectChecks(value.requiredChecks);
+  return { schemaVersion: 1, instructions, task, ...(requiredChecks.length ? { requiredChecks } : {}) };
 }
 
 /** Shared source selection for the executor, CLI, and evidence. No files are created. */
@@ -159,14 +169,17 @@ export async function initProject(root) {
 }
 
 /** Inspect first; create only missing integration files when apply is explicitly true. */
-export async function attachProject(root, { apply = false } = {}) {
+export async function attachProject(root, { apply = false, requiredChecks } = {}) {
   const existing = await resolveProjectSources(root);
   const projectRoot = existing.root;
   if (existing.descriptor) {
-    await loadProjectContext(projectRoot);
+    const configured = (await loadProjectContext(projectRoot)).requiredChecks;
+    if (projectChecks(requiredChecks).some(command => !configured.includes(command))) {
+      fail(`Project already attached. Add the requested command to requiredChecks in ${PROJECT_DESCRIPTOR}. Existing files were preserved.`, 'PROJECT_CHECK_CONFLICT');
+    }
     const preserved = [PROJECT_DESCRIPTOR, ...existing.binding.instructions, existing.taskSource.path];
     return { mode: apply ? 'apply' : 'preview', status: 'already_attached', root: projectRoot,
-      descriptor: PROJECT_DESCRIPTOR, instructions: existing.binding.instructions, taskSource: existing.taskSource,
+      descriptor: PROJECT_DESCRIPTOR, instructions: existing.binding.instructions, taskSource: existing.taskSource, requiredChecks: configured,
       planned: preserved.map(file => ({ path: file, action: 'preserve' })), created: [], preserved };
   }
   const instructions = [];
@@ -189,7 +202,7 @@ export async function attachProject(root, { apply = false } = {}) {
   const task = rootSource ?? (previousCard !== null ? { kind: 'file', path: taskFile } : board.source);
   const existingTask = rootSource ? backlog : task.kind === 'file' ? previousCard : board.content;
   if (task.kind === 'file' && existingTask !== null) parseTaskFile(existingTask);
-  const binding = validateBinding({ schemaVersion: 1, instructions, task });
+  const binding = validateBinding({ schemaVersion: 1, instructions, task, requiredChecks });
   const preserved = [...new Set([...instructions, ...(backlog === null ? [] : ['BACKLOG.md']), ...(board?.preserved ?? []), ...(existingTask === null ? [] : [task.path])])];
   const create = [...(existingTask === null ? [task.path] : []), PROJECT_DESCRIPTOR];
   for (const name of create) await assertCreationPath(projectRoot, name);
@@ -223,7 +236,8 @@ export async function attachProject(root, { apply = false } = {}) {
     await loadProjectContext(projectRoot);
   }
   return { mode: apply ? 'apply' : 'preview', status: apply ? 'attached' : 'ready_to_attach', root: projectRoot,
-    descriptor: PROJECT_DESCRIPTOR, instructions, taskSource: task, planned, created, preserved: [...new Set(preserved)] };
+    descriptor: PROJECT_DESCRIPTOR, instructions, taskSource: task, requiredChecks: binding.requiredChecks ?? [],
+    planned, created, preserved: [...new Set(preserved)] };
 }
 
 /** Parse the small, intentionally explicit file-backlog format without rewriting it. */
@@ -436,16 +450,19 @@ export async function loadProjectContext(root) {
   const { root: projectRoot, active, sections, tasks, taskSource, sources } = loaded;
   const instructionBodies = await Promise.all(sources.instructions.map(name => readProjectFile(projectRoot, name)));
   const instructions = instructionBodies.join('\n\n');
+  const requiredChecks = loaded.binding.requiredChecks ?? [];
   const backlog = ['backlog', 'board'].includes(taskSource.kind) ? loaded.taskText : '';
   const context = [
     '# Project instructions', instructions.trim() || 'No extra project instruction file is configured. Preserve the existing project conventions.',
+    ...(requiredChecks.length ? ['# Required project checks',
+      `Include these exact commands in verify before automatic completion. Add task-specific checks as needed.\n${JSON.stringify(requiredChecks)}`] : []),
     '# Task source', taskSource.kind === 'board'
       ? `Keep the active task, agreed approach, and progress in ${active?.path ?? `its separate card under ${path.posix.join(path.posix.dirname(taskSource.path), 'tasks')}`}. ${taskSource.path} is only the task index. Preserve existing planning notes and other project backlog files.`
       : `Keep the active task, agreed approach, and progress in ${taskSource.path}. Preserve the existing project backlog and other planning files.`,
     '# Active task', active?.body ?? 'No active task. Discuss the user request, investigate consequential unknowns, and save or select the task yourself from that conversation. Do not ask the user to fill a task template. Do not start the next main task automatically.',
   ].join('\n\n');
   return {
-    root: projectRoot, instructions, backlog, active, sections, tasks, context, taskSource, sources,
+    root: projectRoot, instructions, requiredChecks, backlog, active, sections, tasks, context, taskSource, sources,
     taskText: loaded.taskText,
     taskRevision: loaded.taskRevision,
     backlogHash: createHash('sha256').update(backlog).digest('hex'),

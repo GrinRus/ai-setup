@@ -2,7 +2,8 @@ import { loadConfig as readConfig } from './config.mjs';
 import { buildStageRequest, buildWorkRequest, deriveWorkPlan, mergeDiscussionAssessment, normalizeWorkAssessment,
   reserveIndependentReviewer, WORK_PRESETS, WORK_LEVELS } from './work-planning.mjs';
 import { selectModel as routeModel } from './routing.mjs';
-import { loadProjectContext, markdownFenceMarker } from './project.mjs';
+import { loadProjectContext } from './project.mjs';
+import { splitTaskContent } from './task-content.mjs';
 import { listProjectTasks, saveProjectTask } from './task-store.mjs';
 import { fingerprintTaskInputs } from './evidence.mjs';
 import { Verification, validateChecks } from './verification.mjs';
@@ -393,7 +394,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const currentSessionId = ctx.sessionManager.getSessionId();
     const currentSessionFile = ctx.sessionManager.getSessionFile?.();
     const currentTaskId = context.active?.id ?? null;
-    if (!force && sameSession(ctx) && taskId === currentTaskId) return;
+    if (!force && sameSession(ctx) && taskId === currentTaskId) {
+      if (main(ctx) && currentTaskId) verification.pin(context.requiredChecks);
+      return;
+    }
     if (!force && ownedProject && (!sameSession(ctx) || taskId !== currentTaskId)) {
       throw new Error('The owned session or active task changed. Stop the previous flow before routing another task.');
     }
@@ -424,11 +428,12 @@ export function registerFlowExtension(pi, dependencies = {}) {
     historyReconcile = false;
     pendingCompletion = undefined;
     reviewerCall = undefined;
-    verification.reset();
+    let requirements;
     const entries = ctx.sessionManager.getBranch?.() ?? [];
     for (const entry of entries) {
       if (entry.type !== 'custom' || entry.customType !== ENTRY || entry.data?.taskId !== taskId) continue;
       const data = entry.data;
+      if (Array.isArray(data.checkRequirements)) requirements = data.checkRequirements;
       if (Object.hasOwn(data, 'workAssessment')) workAssessment = data.workAssessment === null ? undefined : normalizeWorkAssessment(data.workAssessment);
       if (Object.hasOwn(data, 'workReason')) workReason = typeof data.workReason === 'string' ? data.workReason : undefined;
       if (STAGES.includes(data.stage) || !main(ctx) && data.stage === 'inherited') {
@@ -467,6 +472,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       for (const id of childContract.authors ?? []) authors.add(id);
       authorProvenanceUnknown ||= childContract.authorProvenanceUnknown === true;
     }
+    verification.restore(context.root, requirements, entries, retain?.taskId === taskId ? retain.checkRequirements : undefined);
     if (retain && retain.taskId === taskId) {
       if (retain.workAssessment) workAssessment = normalizeWorkAssessment(retain.workAssessment);
       workReason = retain.workReason ?? workReason;
@@ -476,6 +482,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       recordBillingEvidence(retain.billingEvidence, { restoring: true });
       historyReconcile = true;
     }
+    if (main(ctx) && currentTaskId) verification.pin(context.requiredChecks);
     // A previous discussion may have been saved before risk was known. A new
     // launch can strengthen it, but neither input may erase the other's floors.
     if (main(ctx) && taskId === null && launch && workAssessment !== launch) {
@@ -516,6 +523,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       billingEvidence: clone([...billingEvidence.values()]),
       needsReconcile: historyReconcile,
       completionPending: Boolean(pendingCompletion),
+      checkRequirements: verification.requirements,
       ...(completionEvidence ? { completionEvidence: clone(completionEvidence) } : {}),
       workAssessment: workAssessment ? clone(workAssessment) : null, workReason: workReason ?? null,
       ...(childContract ? { childContract: clone(childContract) } : {}),
@@ -792,7 +800,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (rejected) throw rejected;
   }
 
-  const retainedEvidence = () => ({ taskId, authors: [...authors], authorProvenanceUnknown, workAssessment: clone(workAssessment), workReason,
+  const retainedEvidence = () => ({ taskId, checkRequirements: verification.retainedRequirements,
+    authors: [...authors], authorProvenanceUnknown, workAssessment: clone(workAssessment), workReason,
     quotas: clone(quotaHistory), billingEvidence: clone([...billingEvidence.values()]) });
 
   function forgetSession() {
@@ -804,7 +813,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     sessionFile = undefined;
     last = undefined;
     admittedRouting = undefined;
-    verification.reset();
+    verification.restore();
     preflightInterrupted = false;
     clearDispatches();
     generation++;
@@ -880,7 +889,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const { config, decision, live } = evaluation;
       // A waiting decision also commits the new phase. A retry on the same
       // phase must not resurrect evidence for earlier checks.
-      if (main(ctx) && (checks || phaseChange && evaluation.requestedStage !== 'review')) verification.reset(checks);
+      if (main(ctx) && (checks || phaseChange && evaluation.requestedStage !== 'review')) {
+        verification.reset(checks, evaluation.workPlan?.assessment.type === 'implementation');
+      }
       if (decision.status !== 'selected') {
         // Persist the intended phase, including a waiting review/escalation. A
         // restart must not silently fall back to the previous cheaper phase.
@@ -984,15 +995,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       && item.group === group && item.project === root && item.taskId === taskId && !item.isStopped() && item.isActive());
   };
   const progressJournal = (task, progress) => {
-    const body = task?.body ?? '';
-    let fence;
-    for (const line of body.split(/\r?\n/u)) {
-      const marker = markdownFenceMarker(line);
-      if (fence) {
-        if (marker && marker[0] === fence[0] && marker.length >= fence.length && /^(?:`+|~+)$/u.test(line.trim())) fence = undefined;
-      } else if (marker) fence = marker;
-    }
-    if (fence) throw new Error('The task body has an unclosed code fence. Correct that task formatting in planning before appending progress.');
+    if (splitTaskContent(task?.body ?? '').openFence) throw new Error('The task body has an unclosed code fence. Correct that task formatting in planning before appending progress.');
     // Every append re-enters the journal after any later acceptance section.
     // Quoted lines cannot introduce task headings, contract labels or fences.
     const journal = progress.trim().split(/\r?\n/u).map(line => `> ${line}`).join('\n');
@@ -1218,7 +1221,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
   pi.registerTool({
     name: 'flow_task', label: 'Project task', loadMode: 'essential', approval: 'write',
-    description: 'Manage the repository backlog on the user’s behalf. Call alone. list reads tasks and revision. draft saves an idea. activate starts agreed work with your chosen work profile. For an existing task use id and work. Put agreed requirements and approach in body before the progress journal. Preserve existing content, omit the generated ID heading and supply expectedRevision for any body replacement. Use progress only for findings or status. Only update and finish accept progress. During review use progress only. finish requires verified checks and the result in progress. The result is saved after your final report and native drain. Never ask the user to fill a card or choose a technical profile.',
+    description: 'Manage the repository backlog on the user’s behalf. Call alone. list reads tasks and revision. draft saves an idea. activate starts agreed work with your chosen work profile. For an existing task use id and work. Put agreed requirements and approach in body before the progress journal. Include all current requirements, omit the ID heading and journal, and supply expectedRevision for any body replacement. Existing progress is retained. Use progress only for findings or status. Only update and finish accept progress. During review use progress only. finish requires verified checks and the result in progress. The result is saved after your final report and native drain. Never ask the user to fill a card or choose a technical profile.',
     parameters: z.object({ action: z.enum(['list', 'draft', 'activate', 'update', 'finish']),
       id: z.string().optional(), title: z.string().optional(), body: z.string().optional(), progress: z.string().optional(),
       work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional(), expectedRevision: z.string().optional() }),
@@ -1237,7 +1240,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
   pi.registerTool({
     name: 'flow_stage', label: 'Flow stage', loadMode: 'essential', approval: 'read',
-    description: 'Select the next agreed phase and a suitable subscription model. Call alone. For verify, supply checks as an array of exact project commands, then run each with foreground bash. This tool never executes commands. Optionally classify with work: quick, feature, investigate, design, high-risk. Explain changes in reason. Declared risk/complexity cannot be lowered by the agent. Uncertainty may fall after research. Required review keeps a separate physical model outside writing fallback. Children cannot reclassify or broaden their assignment.',
+    description: 'Select the next agreed phase and a suitable subscription model. Call alone. For verify, supply checks as an array of exact project commands, then run each with foreground bash. Include the project minimum and previously failed commands shown in verification.pending. This tool never executes commands. Optionally classify with work: quick, feature, investigate, design, high-risk. Explain changes in reason. Declared risk/complexity cannot be lowered by the agent. Uncertainty may fall after research. Required review keeps a separate physical model outside writing fallback. Children cannot reclassify or broaden their assignment.',
     parameters: z.object({ stage: z.enum(STAGES), work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional(),
       checks: z.array(z.string()).optional() }),
     async execute(_id, params, signal, _onUpdate, ctx) {
@@ -1446,7 +1449,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
           ? 'The user starts with an ordinary chat request. Inspect just enough context to identify the goal, risk and uncertainty. Ask only necessary questions. You own task bookkeeping. Save a concise draft when useful. For clear, authorized, bounded changes activate directly with a title, body and your chosen work profile. Record the agreed approach. Do not ask the user to fill Markdown, invent an ID, or select a technical profile. Existing authorization counts. An unrelated backlog item is never selected automatically. Until activation only reading, questions and the dedicated flow tools are available. No implementation or child dispatch.'
           : main(ctx) ? `Agree the approach once, then implement and verify it. Research consequential unknowns only. Maintain the active task through flow_task; use progress for findings and journal updates. Preserve existing project instructions and backlog organization in ${taskSourceOf(initial.context).path}.`
             : 'Work only within the assigned child scope. Return findings and progress to the coordinator; it owns backlog updates and project completion.',
-        main(ctx) ? 'Use flow_task alone to list, draft, activate or update tasks. Choose the work profile yourself. Keep the agreed criteria and approach concise in body before Прогресс:. For new requirements on an existing task, preserve prior content and use body with expectedRevision. Progress is a journal excluded from verification.' : '',
+        main(ctx) ? 'Use flow_task alone to list, draft, activate or update tasks. Choose the work profile yourself. Keep the agreed criteria and approach concise in body before Прогресс:. For revised requirements, provide the full current contract in body with expectedRevision. Existing progress is retained automatically. Append new findings separately with progress.' : '',
         initial.intake ? 'For consequential uncertainty, complex design or high risk, classify the discussion before recommending an approach or activating work. Call flow_stage alone with stage "research" and work "investigate" for an unresolved cause, or stage "plan" and work "design" for architecture or "high-risk" for sensitive changes such as data migrations, persistent side effects or authorization. Choose the highest applicable risk. Skip this transition if already classified appropriately. Classification keeps the discussion read-only. Once agreed, activate with flow_task using the assessment and explain any justified reassessment in reason.' : '',
         'Choose the work phase and call flow_stage alone at each phase boundary; the policy selects its capable subscription model and native fallback. Use plan for agreement, research for consequential unknowns, routine for small mechanical work, implement for the agreed change, verify for checks, review for independent review, and escalate when engineering progress stalls.',
         initial.workPlan
@@ -1454,7 +1457,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
           : main(ctx) ? 'Use quick for a known low-risk mechanical edit, feature for a bounded material change, investigate for high uncertainty, design for complex architecture, high-risk for sensitive changes. For an already active unclassified task set work once via flow_stage. Do not label a risky task quick to save quota. Explain substantive reassessment. A task plan is not a new mandatory document.'
             : 'The coordinator selects the task assessment. Preserve the inherited phase and model bounds.',
         'Defer a blocked demanding phase; do not silently lower its quality floor. Use independent review for substantial or risky changes. A skill or written plan does not enforce model routing; only the loaded runtime policy does.',
-        main(ctx) ? 'Before automatic finish, call flow_stage with stage "verify" and checks listing the exact meaningful project commands you chose for the acceptance criteria. Then run each via built-in foreground bash. A declaration alone, an inspection or a background job is insufficient. If no applicable check can run, explain the gap and leave the task active. After edits, changed criteria or a cold restart, verify again.' : '',
+        main(ctx) ? 'Before automatic finish, call flow_stage with stage "verify" and checks listing the exact meaningful project commands you chose for the acceptance criteria. Then run each via built-in foreground bash. Include required project checks and unresolved tests shown in verification.pending, even after changing the list. For notStarted, declare and run the corrected script. Plain Git inspections alone cannot verify an implementation. Never include secrets in commands. A declaration alone, an inspection or a background job is insufficient. If no applicable check can run, explain the gap and leave the task active. After edits, changed criteria or a cold restart, verify again.' : '',
         main(ctx) ? 'A successful finish means a checked diff and report. When independent review is required, inspect the latest diff and checks in review and call flow_task finish from that phase. After fixes verify and review again. Put the result in progress, then return a nonempty final report without further tools. The runtime confirms native work drained before moving the task to Done. Do not start the next backlog item automatically.'
           : 'Return a checked result for your bounded assignment. Do not call flow_task or finish the parent project; report any newly discovered work to the coordinator.',
         main(ctx) ? '' : 'You are a bounded child task. Preserve the assigned scope; ask the coordinator if it requires another model set.',
@@ -1605,7 +1608,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (!main(ctx) || !sameSession(ctx) || stopped || !verification.matches(event)) return;
     const admission = admittedRouting;
     return bounded(ctx, signal => {
-      if (admission === admittedRouting && !stopped) return verification.settle(event, admission, signal);
+      if (admission !== admittedRouting || stopped) return;
+      return verification.settle(event, admission, signal).then(changed => {
+        if (changed && last && !signal.aborted) checkpoint(ctx, last.config);
+      });
     })
       .catch(error => { notify(ctx, reason(error), 'error'); });
   });

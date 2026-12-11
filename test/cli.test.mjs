@@ -479,6 +479,8 @@ test('doctor separates an installed runtime, an empty profile and a project with
   assert.equal(status.installation.status, 'ready');
   assert.equal(status.profile.status, 'needs_models');
   assert.equal(status.project.status, 'ready');
+  assert.deepEqual(status.project.requiredChecks, []);
+  assert.ok(status.limitations.some(message => message.includes('requiredChecks')));
   assert.equal(status.task.status, 'not_selected');
   assert.ok(status.nextActions.some(action => action.args?.[0] === 'connect'));
   assert.ok(!status.nextActions.some(action => action.args?.[0] === 'start'));
@@ -528,4 +530,35 @@ test('version and portable agent guide are available without a configured profil
   assert.equal(guide.code, 0, guide.stderr);
   assert.equal(guide.stdout, await readFile(location.stdout.trim(), 'utf8'));
   assert.match(guide.stdout, /name: ai-setup/u);
+});
+
+test('attach previews and pins repeated project checks without running them or replacing an existing binding', async t => {
+  const { root } = await fixture(t);
+  const checks = ['bash check.sh', 'git diff --check'];
+  const args = ['attach', root, '--require-check', checks[0], '--require-check=' + checks[1]];
+  const descriptor = path.join(root, '.ai-setup', 'project.json');
+  await writeFile(path.join(root, 'check.sh'), 'touch unexpected\n');
+  const preview = await run(args, { cwd: root });
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.deepEqual(JSON.parse(preview.stdout).requiredChecks, checks);
+  await assert.rejects(access(descriptor), { code: 'ENOENT' });
+  const created = await run([...args, '--apply'], { cwd: root });
+  assert.equal(created.code, 0, created.stderr);
+  const before = await readFile(descriptor, 'utf8');
+  assert.deepEqual(JSON.parse(before).requiredChecks, checks);
+  const context = await run(['context', root]);
+  assert.match(context.stdout, /bash check\.sh/);
+  const conflict = await run(['attach', root, '--require-check', 'other', '--apply']);
+  assert.equal(conflict.code, 2);
+  assert.match(conflict.stderr, /requiredChecks/);
+  assert.equal(await readFile(descriptor, 'utf8'), before);
+  await assert.rejects(access(path.join(root, 'unexpected')), { code: 'ENOENT' });
+});
+
+test('attach rejects multi-line checks without repeating the supplied command', async t => {
+  const { root } = await fixture(t);
+  const result = await run(['attach', root, '--require-check=invalid\nexample', '--apply']);
+  assert.equal(result.code, 2);
+  assert.doesNotMatch(result.stderr, /example/);
+  await assert.rejects(access(path.join(root, '.ai-setup')), { code: 'ENOENT' });
 });

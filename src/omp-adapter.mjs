@@ -4,6 +4,8 @@ import { buildStageRequest, buildWorkRequest, deriveWorkPlan, mergeDiscussionAss
 import { selectModel as routeModel } from './routing.mjs';
 import { loadProjectContext, markdownFenceMarker } from './project.mjs';
 import { listProjectTasks, saveProjectTask } from './task-store.mjs';
+import { fingerprintTaskInputs } from './evidence.mjs';
+import { Verification, validateChecks } from './verification.mjs';
 import { readNativeUsage, usageInventory } from './usage.mjs';
 import { claimProject, transitionProject, readState, resumeProject, beginStopProject, finishStopProject } from './state.mjs';
 
@@ -91,6 +93,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     loadContext = loadProjectContext,
     listTasks = listProjectTasks,
     saveTask = saveProjectTask,
+    fingerprintInputs = fingerprintTaskInputs,
     selectModel = routeModel,
     readUsage = readNativeUsage,
     now = Date.now,
@@ -149,6 +152,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
   let binding;
   let pendingCompletion;
   let reviewerCall;
+  const verification = new Verification(async signal => {
+    try { return await fingerprintInputs(ownedProject, taskId, signal); }
+    catch (error) {
+      signal?.throwIfAborted();
+      throw new Error(`Cannot verify the current Git project and active task (${error.code ?? 'snapshot failed'}). Check the project root and inputs before retrying.`);
+    }
+  });
 
   const main = ctx => ctx.agent?.kind === 'main';
   const launchAssessment = () => initialWork === undefined ? undefined : normalizeWorkAssessment(
@@ -413,6 +423,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
     blockedReason = undefined;
     historyReconcile = false;
     pendingCompletion = undefined;
+    reviewerCall = undefined;
+    verification.reset();
     const entries = ctx.sessionManager.getBranch?.() ?? [];
     for (const entry of entries) {
       if (entry.type !== 'custom' || entry.customType !== ENTRY || entry.data?.taskId !== taskId) continue;
@@ -498,12 +510,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (!restoredStage && !STAGES.includes(initialStage)) throw new Error(`Invalid AI_SETUP_STAGE: ${initialStage}`);
   }
 
-  function checkpoint(ctx, config, quotas = []) {
+  function checkpoint(ctx, config, quotas = [], completionEvidence = pendingCompletion?.evidence) {
     pi.appendEntry(ENTRY, {
       schemaVersion: 1, taskId, stage, authors: [...authors], authorProvenanceUnknown, quotas: clone(quotas), stopped, stopStatus,
       billingEvidence: clone([...billingEvidence.values()]),
       needsReconcile: historyReconcile,
       completionPending: Boolean(pendingCompletion),
+      ...(completionEvidence ? { completionEvidence: clone(completionEvidence) } : {}),
       workAssessment: workAssessment ? clone(workAssessment) : null, workReason: workReason ?? null,
       ...(childContract ? { childContract: clone(childContract) } : {}),
       ...(childAllowed ? { childAllowed: [...childAllowed] } : {}),
@@ -738,7 +751,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     throw new Error('Native work has not confirmed completion after cancellation; ownership remains stopping. Retry the stop command after inspecting /jobs.');
   }
 
-  async function stopFlow(ctx, targetStatus, message, signal) {
+  async function stopFlow(ctx, targetStatus, message, signal, confirmAfterDrain) {
     signal?.throwIfAborted();
     if (!sameSession(ctx)) throw new Error('The session changed before the stop command; no previous task was modified.');
     if (!ownedProject) throw new Error('This session does not own an active flow.');
@@ -757,12 +770,26 @@ export function registerFlowExtension(pi, dependencies = {}) {
     await drain(ctx, signal);
     signal?.throwIfAborted();
     if (!sameSession(ctx)) throw new Error('The session changed while draining; ownership remains stopping.');
+    let rejected;
+    if (confirmAfterDrain) {
+      try { await confirmAfterDrain(); }
+      catch (error) {
+        // A cancelled native job can write one last file while draining.
+        // Retain a resumable task and never commit a stale completion.
+        rejected = error;
+        details.targetStatus = 'paused';
+        details.reason = 'Completion verification failed after drain.';
+        pendingCompletion = undefined;
+      }
+      signal?.throwIfAborted();
+    }
     if (lifecycle.endStop) await lifecycle.endStop(ctx, details);
     else await finishStopProject(details);
     signal?.throwIfAborted();
     clearDispatches();
-    stopStatus = targetStatus;
+    stopStatus = details.targetStatus;
     if (last) checkpoint(ctx, last.config);
+    if (rejected) throw rejected;
   }
 
   const retainedEvidence = () => ({ taskId, authors: [...authors], authorProvenanceUnknown, workAssessment: clone(workAssessment), workReason,
@@ -777,6 +804,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     sessionFile = undefined;
     last = undefined;
     admittedRouting = undefined;
+    verification.reset();
     preflightInterrupted = false;
     clearDispatches();
     generation++;
@@ -805,6 +833,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       reviewReserve: admittedRouting ? admittedRouting.reviewReserve : evaluation?.reviewReserve ?? null,
       mutatingToolsBlocked: Boolean(pendingCompletion) || (admittedRouting ? admittedRouting.mutatingToolsBlocked : taskId === null || Boolean(workAssessment)),
       completionPending: Boolean(pendingCompletion),
+      verification: verification.status,
       admittedRouting: admittedRouting ? clone(admittedRouting) : null,
       ...(evaluation?.mutatingToolsBlocked ? { reservationReason: evaluation.reservationReason } : {}),
       ...(evaluation?.request ? { stageRequirements: clone(evaluation.request), workReason: evaluation.workReason } : {}),
@@ -828,7 +857,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     };
   }
 
-  async function applyStage(ctx, requestedStage, signal, prepared, workChange) {
+  async function applyStage(ctx, requestedStage, signal, prepared, workChange, checks) {
     requireWorkMode(ctx);
     signal?.throwIfAborted();
     const evaluation = prepared ?? await evaluate(ctx, requestedStage, signal, { persistUsage: true, workChange });
@@ -849,6 +878,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       await own(ctx, evaluation, signal);
       if (stopped || generation !== token || ctx.sessionManager.getSessionId() !== sessionId) throw new Error('Session changed while preparing routing.');
       const { config, decision, live } = evaluation;
+      // A waiting decision also commits the new phase. A retry on the same
+      // phase must not resurrect evidence for earlier checks.
+      if (main(ctx) && (checks || phaseChange && evaluation.requestedStage !== 'review')) verification.reset(checks);
       if (decision.status !== 'selected') {
         // Persist the intended phase, including a waiting review/escalation. A
         // restart must not silently fall back to the previous cheaper phase.
@@ -874,6 +906,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
         ctx.abort();
         throw new Error('OMP did not apply the requested model; routing was not committed.');
       }
+      if (main(ctx) && evaluation.requestedStage === 'review') await verification.enterReview(signal);
+      signal?.throwIfAborted();
+      if (generation !== token || !sameSession(ctx)) throw new Error('Session changed while checking the review inputs.');
       stage = requestedStage ?? stage;
       workAssessment = clone(evaluation.workPlan?.assessment);
       workReason = evaluation.workReason;
@@ -1046,6 +1081,19 @@ export function registerFlowExtension(pi, dependencies = {}) {
       update.journal = progressJournal(active, params.progress);
     }
     if (params.action === 'update' && params.body === undefined && params.title === undefined && params.progress === undefined) throw new Error('Provide a substantive task or progress update.');
+    if (params.action === 'finish') {
+      await guardTaskWrite(ctx, root, { previousActiveTaskId: taskId, nextActiveTaskId: taskId }, signal);
+      const reviewRequired = Boolean(evaluation.workPlan?.reviewRequired);
+      const proof = await verification.confirm(reviewRequired, undefined, signal);
+      signal.throwIfAborted();
+      const evidence = { ...proof, reviewRequired, reviewer: reviewRequired ? finishCall.modelId : null };
+      // Until the terminal answer and drain both succeed, even the journal
+      // must not claim that a stale or interrupted result was accepted.
+      pendingCompletion = { taskId, root, revision: inventory.revision, journal: update.journal, evidence };
+      checkpoint(ctx, evaluation.config);
+      return taskResult({ id, activeTaskId: taskId, revision: inventory.revision, status: 'completion_pending',
+        instruction: 'Return the checked diff and report in your final answer. Make no further task or code changes. The result is saved only after a normal terminal answer, confirmed native drain and a final verification of the same inputs.' });
+    }
     let claimedTask;
     let result;
     try {
@@ -1081,12 +1129,6 @@ export function registerFlowExtension(pi, dependencies = {}) {
       // Show the committed backlog revision immediately, including when a
       // review progress update is the final tool call before a pause.
       if (last === evaluation) last = { ...evaluation, context: { ...evaluation.context, taskRevision: result.revision } };
-      if (params.action === 'finish') {
-        pendingCompletion = { taskId, root, revision: result.revision, policyRevision: evaluation.config.revision };
-        checkpoint(ctx, evaluation.config);
-        return taskResult({ ...result, status: 'completion_pending',
-          instruction: 'Return the checked diff and report in your final answer. Make no further task or code changes. The task moves to Done only after a normal terminal answer and confirmed native drain.' });
-      }
       return taskResult(result);
     } catch (error) {
       if (claimedTask || error.code === 'TASK_WRITE_UNCERTAIN') {
@@ -1105,33 +1147,44 @@ export function registerFlowExtension(pi, dependencies = {}) {
     }
   }
 
-  async function completeTask(ctx, signal, message) {
+  async function completeTask(ctx, signal, message, { operator = false } = {}) {
     requireWorkMode(ctx);
     if (!main(ctx) || !ownedProject || !sameSession(ctx)) throw new Error('Only the current task owner can finish its backlog item.');
     const root = ownedProject;
     const inventory = await listTasks(root);
     signal?.throwIfAborted();
-    const intent = pendingCompletion ?? { taskId, root, revision: inventory.revision };
+    const intent = operator ? { taskId, root, revision: inventory.revision, evidence: { operatorOverride: true } } : pendingCompletion;
+    if (!intent?.evidence) throw new Error('Automatic completion requires current verification.');
     if (intent.taskId !== taskId || intent.root !== root) throw new Error('Completion belongs to a different task.');
     const item = inventory.tasks.find(item => item.id === taskId);
     if (item?.section !== 'Готово' && inventory.activeTaskId !== taskId) throw new Error('The active backlog task changed before completion.');
-    if (item?.section !== 'Готово' && inventory.revision !== intent.revision) throw new Error('The task changed after the final report was prepared. Inspect it before explicitly finishing.');
     const config = last?.config ?? await loadConfig();
+    const confirm = async () => {
+      await verification.confirm(intent.evidence.reviewRequired, intent.evidence.digest, signal);
+      signal.throwIfAborted();
+    };
+    if (!operator) {
+      if (inventory.revision !== intent.revision) throw new Error('The task changed after the final report was prepared. Inspect it and verify the result before finishing again.');
+      await confirm();
+    }
     pendingCompletion = intent;
+    let admitted = false;
     try {
       if (item?.section === 'Готово') {
+        admitted = true;
         await guardTaskWrite(ctx, root, {}, signal, { completing: true });
       } else {
-        await saveTask(root, { id: taskId, section: 'Готово', expectedRevision: inventory.revision }, { beforeWrite: async metadata => {
+        await saveTask(root, { id: taskId, section: 'Готово', journal: intent.journal, expectedRevision: inventory.revision }, { beforeWrite: async metadata => {
           if (metadata.previousActiveTaskId !== taskId) throw new Error('The active task changed before its completion commit.');
-          await stopFlow(ctx, 'completed', message, signal);
+          admitted = true;
+          await stopFlow(ctx, 'completed', message, signal, operator ? undefined : confirm);
           await guardTaskWrite(ctx, root, metadata, signal, { completing: true });
         } });
       }
       signal?.throwIfAborted();
       const completedTaskId = taskId;
       pendingCompletion = undefined;
-      checkpoint(ctx, config);
+      checkpoint(ctx, config, [], intent.evidence);
       const resources = resourcesToRetain();
       const context = await loadContext(ctx.cwd);
       signal?.throwIfAborted();
@@ -1146,6 +1199,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
       checkpoint(ctx, config, quotaHistory);
       notify(ctx, `Task ${completedTaskId} completed and recorded in ${inventory.taskSource.path}. The next task is not selected; describe new work in chat when ready.`);
     } catch (error) {
+      if (!admitted && !operator && error.code !== 'TASK_WRITE_UNCERTAIN') throw error;
+      if (!pendingCompletion && stopStatus === 'paused') {
+        throw new Error(`Verification failed after native drain. The task is paused. Inspect /flow-resume, then verify and review again. ${reason(error.cause ?? error)}`);
+      }
       pendingCompletion = intent;
       historyReconcile = true;
       checkpoint(ctx, config);
@@ -1161,7 +1218,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
   pi.registerTool({
     name: 'flow_task', label: 'Project task', loadMode: 'essential', approval: 'write',
-    description: 'Manage the repository backlog on the user’s behalf. Call alone. list reads tasks and revision. draft saves an idea. activate starts agreed work with your chosen work profile. For an existing task, activate with id and work, then use update to append progress. Only update and finish accept progress. finish requires the checked result in progress and completes after your final report and native drain. Use either body or progress, never both. Body omits the generated ID heading. Replacing an existing body requires expectedRevision. During review use progress only. Preserve planning conventions. Never ask the user to fill a card or choose a technical profile.',
+    description: 'Manage the repository backlog on the user’s behalf. Call alone. list reads tasks and revision. draft saves an idea. activate starts agreed work with your chosen work profile. For an existing task use id and work. Put agreed requirements and approach in body before the progress journal. Preserve existing content, omit the generated ID heading and supply expectedRevision for any body replacement. Use progress only for findings or status. Only update and finish accept progress. During review use progress only. finish requires verified checks and the result in progress. The result is saved after your final report and native drain. Never ask the user to fill a card or choose a technical profile.',
     parameters: z.object({ action: z.enum(['list', 'draft', 'activate', 'update', 'finish']),
       id: z.string().optional(), title: z.string().optional(), body: z.string().optional(), progress: z.string().optional(),
       work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional(), expectedRevision: z.string().optional() }),
@@ -1180,12 +1237,19 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
   pi.registerTool({
     name: 'flow_stage', label: 'Flow stage', loadMode: 'essential', approval: 'read',
-    description: 'Select the next agreed phase and a suitable subscription model. Call alone. Optionally classify the task with work: quick, feature, investigate, design, high-risk. Explain a changed assessment in reason. Declared risk/complexity cannot be lowered by the agent; uncertainty may fall after research. Required review keeps a separate physical model outside writing fallback. Children cannot reclassify or broaden their assignment.',
-    parameters: z.object({ stage: z.enum(STAGES), work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional() }),
+    description: 'Select the next agreed phase and a suitable subscription model. Call alone. For verify, supply checks as an array of exact project commands, then run each with foreground bash. This tool never executes commands. Optionally classify with work: quick, feature, investigate, design, high-risk. Explain changes in reason. Declared risk/complexity cannot be lowered by the agent. Uncertainty may fall after research. Required review keeps a separate physical model outside writing fallback. Children cannot reclassify or broaden their assignment.',
+    parameters: z.object({ stage: z.enum(STAGES), work: z.enum(Object.keys(WORK_PRESETS)).optional(), reason: z.string().optional(),
+      checks: z.array(z.string()).optional() }),
     async execute(_id, params, signal, _onUpdate, ctx) {
+      if (params.checks !== undefined) {
+        try {
+          if (!main(ctx) || params.stage !== 'verify') throw new Error('Only the coordinator can declare checks in verify.');
+          validateChecks(params.checks);
+        } catch (error) { return { content: [{ type: 'text', text: reason(error) }], details: { status: 'blocked' }, isError: true }; }
+      }
       try {
         const status = await bounded(ctx, scopedSignal => applyStage(ctx, params.stage, scopedSignal, undefined,
-          params.work === undefined ? undefined : { work: params.work, reason: params.reason }), signal);
+          params.work === undefined ? undefined : { work: params.work, reason: params.reason }, params.checks), signal);
         if (status.status === 'selected') publishRuntimeHandoff(ctx, status.taskRevision);
         return { content: [{ type: 'text', text: JSON.stringify(status, null, 2) }], details: status, isError: status.status !== 'selected' };
       } catch (error) {
@@ -1248,7 +1312,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   for (const [command, status] of [['flow-pause', 'paused'], ['flow-cancel', 'cancelled'], ['flow-finish', 'completed']]) {
     pi.registerCommand(command, {
-      description: status === 'completed' ? 'Confirm the checked diff and report, release this task, and stop. Does not advance the backlog.'
+      description: status === 'completed' ? 'Operator override: accept the result without automatic verification, reviewer or final report checks. Still drains native work.'
         : `${status === 'paused' ? 'Pause' : 'Cancel'} this flow; it will not resume implicitly.`,
       handler: async (_args, ctx) => {
         if (connectOnly) { ctx.abort(); notify(ctx, connectReason, 'error'); return; }
@@ -1266,7 +1330,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         try {
           await bounded(ctx, async signal => {
             if (status === 'completed') {
-              await completeTask(ctx, signal, `Explicit ${command}`);
+              await completeTask(ctx, signal, `Explicit ${command}`, { operator: true });
               return;
             }
             pendingCompletion = undefined;
@@ -1382,7 +1446,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
           ? 'The user starts with an ordinary chat request. Inspect just enough context to identify the goal, risk and uncertainty. Ask only necessary questions. You own task bookkeeping. Save a concise draft when useful. For clear, authorized, bounded changes activate directly with a title, body and your chosen work profile. Record the agreed approach. Do not ask the user to fill Markdown, invent an ID, or select a technical profile. Existing authorization counts. An unrelated backlog item is never selected automatically. Until activation only reading, questions and the dedicated flow tools are available. No implementation or child dispatch.'
           : main(ctx) ? `Agree the approach once, then implement and verify it. Research consequential unknowns only. Maintain the active task through flow_task; use progress for findings and journal updates. Preserve existing project instructions and backlog organization in ${taskSourceOf(initial.context).path}.`
             : 'Work only within the assigned child scope. Return findings and progress to the coordinator; it owns backlog updates and project completion.',
-        main(ctx) ? 'Use flow_task alone to list, draft, activate or update tasks. You choose the work profile from the actual complexity, risk and uncertainty. Keep useful research with its task rather than creating mandatory specification documents.' : '',
+        main(ctx) ? 'Use flow_task alone to list, draft, activate or update tasks. Choose the work profile yourself. Keep the agreed criteria and approach concise in body before Прогресс:. For new requirements on an existing task, preserve prior content and use body with expectedRevision. Progress is a journal excluded from verification.' : '',
         initial.intake ? 'For consequential uncertainty, complex design or high risk, classify the discussion before recommending an approach or activating work. Call flow_stage alone with stage "research" and work "investigate" for an unresolved cause, or stage "plan" and work "design" for architecture or "high-risk" for sensitive changes such as data migrations, persistent side effects or authorization. Choose the highest applicable risk. Skip this transition if already classified appropriately. Classification keeps the discussion read-only. Once agreed, activate with flow_task using the assessment and explain any justified reassessment in reason.' : '',
         'Choose the work phase and call flow_stage alone at each phase boundary; the policy selects its capable subscription model and native fallback. Use plan for agreement, research for consequential unknowns, routine for small mechanical work, implement for the agreed change, verify for checks, review for independent review, and escalate when engineering progress stalls.',
         initial.workPlan
@@ -1390,6 +1454,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
           : main(ctx) ? 'Use quick for a known low-risk mechanical edit, feature for a bounded material change, investigate for high uncertainty, design for complex architecture, high-risk for sensitive changes. For an already active unclassified task set work once via flow_stage. Do not label a risky task quick to save quota. Explain substantive reassessment. A task plan is not a new mandatory document.'
             : 'The coordinator selects the task assessment. Preserve the inherited phase and model bounds.',
         'Defer a blocked demanding phase; do not silently lower its quality floor. Use independent review for substantial or risky changes. A skill or written plan does not enforce model routing; only the loaded runtime policy does.',
+        main(ctx) ? 'Before automatic finish, call flow_stage with stage "verify" and checks listing the exact meaningful project commands you chose for the acceptance criteria. Then run each via built-in foreground bash. A declaration alone, an inspection or a background job is insufficient. If no applicable check can run, explain the gap and leave the task active. After edits, changed criteria or a cold restart, verify again.' : '',
         main(ctx) ? 'A successful finish means a checked diff and report. When independent review is required, inspect the latest diff and checks in review and call flow_task finish from that phase. After fixes verify and review again. Put the result in progress, then return a nonempty final report without further tools. The runtime confirms native work drained before moving the task to Done. Do not start the next backlog item automatically.'
           : 'Return a checked result for your bounded assignment. Do not call flow_task or finish the parent project; report any newly discovered work to the coordinator.',
         main(ctx) ? '' : 'You are a bounded child task. Preserve the assigned scope; ask the coordinator if it requires another model set.',
@@ -1419,7 +1484,15 @@ export function registerFlowExtension(pi, dependencies = {}) {
       return;
     }
     try { await bounded(ctx, signal => completeTask(ctx, signal, 'Agent reported the checked result and ended normally')); }
-    catch (error) { notify(ctx, reason(error), 'error'); }
+    catch (error) {
+      // Only a write with an uncertain outcome needs operator reconciliation.
+      // A rejected preflight must release the intent for another verify cycle.
+      if (pendingCompletion && !historyReconcile && sameSession(ctx)) {
+        pendingCompletion = undefined;
+        if (last) checkpoint(ctx, last.config);
+      }
+      notify(ctx, reason(error), 'error');
+    }
   });
 
   pi.on('before_subagent_spawn', async (event, ctx) => {
@@ -1510,12 +1583,31 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (workAssessment && potentiallyMutating && !admittedRouting.modelIds.includes(selector(ctx.models.current()))) {
       return { block: true, reason: 'The current model is outside the admitted chain; apply the phase again before commands that may change files.' };
     }
-    if (stage === 'review' || !last || !potentiallyMutating) return;
-    const model = last.config.models.find(candidate => candidate.id === selector(ctx.models.current()));
-    if (model && (!physical(model) || !authors.has(physical(model)))) {
-      rememberAuthor(model);
-      checkpoint(ctx, last.config);
+    if (stage !== 'review' && last && potentiallyMutating) {
+      const model = last.config.models.find(candidate => candidate.id === selector(ctx.models.current()));
+      if (model && (!physical(model) || !authors.has(physical(model)))) {
+        rememberAuthor(model);
+        checkpoint(ctx, last.config);
+      }
     }
+    if (main(ctx) && verification.matches(event)) {
+      const builtin = pi.getAllTools?.().find(tool => tool.name === 'bash')?.sourceInfo?.source === 'builtin';
+      const admission = admittedRouting;
+      return bounded(ctx, signal => {
+        if (admission !== admittedRouting || stopped) return { block: true, reason: 'Phase changed before verification.' };
+        return verification.begin(event, admission, builtin, signal);
+      })
+        .catch(error => ({ block: true, reason: reason(error) }));
+    }
+  });
+
+  pi.on('tool_result', (event, ctx) => {
+    if (!main(ctx) || !sameSession(ctx) || stopped || !verification.matches(event)) return;
+    const admission = admittedRouting;
+    return bounded(ctx, signal => {
+      if (admission === admittedRouting && !stopped) return verification.settle(event, admission, signal);
+    })
+      .catch(error => { notify(ctx, reason(error), 'error'); });
   });
 
   const beforeHistoryChange = async (event, ctx) => {

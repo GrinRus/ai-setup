@@ -8,7 +8,7 @@ import { registerFlowExtension } from '../src/omp-adapter.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { attachProject, loadProjectContext } from '../src/project.mjs';
 import { listProjectTasks, saveProjectTask } from '../src/task-store.mjs';
-import { runCheck } from '../src/evidence.mjs';
+import { fingerprintTaskInputs, runCheck } from '../src/evidence.mjs';
 
 const instant = Date.parse('2026-11-29T12:00:00Z');
 const model = (id, tier, extra = {}) => ({
@@ -126,11 +126,11 @@ function host(options = {}) {
   };
   const pi = {
     zod: { object: value => ({ shape: value }), enum: value => ({ values: value, optional() { return this; } }),
-      string: () => ({ optional() { return this; } }) },
+      string: () => ({ optional() { return this; } }), array: () => ({ optional() { return this; } }) },
     registerTool: tool => tools.set(tool.name, tool), registerCommand: (name, command) => commands.set(name, command),
     on: (name, handler) => events.set(name, handler),
     events: { on: (name, handler) => { bus.set(name, handler); return () => bus.delete(name); } },
-    getAllTools: () => (options.toolMetadata ?? ['read', 'grep', 'glob', 'ask', 'fetch', 'web_search'].map(name => ({ name, sourceInfo: { source: 'builtin' } }))),
+    getAllTools: () => (options.toolMetadata ?? ['read', 'grep', 'glob', 'ask', 'fetch', 'web_search', 'bash'].map(name => ({ name, sourceInfo: { source: 'builtin' } }))),
     appendEntry: (customType, data) => { entries.push({ type: 'custom', customType, data: structuredClone(data) }); order.push('checkpoint'); },
     setModel: async value => {
       switched.push(value);
@@ -153,6 +153,7 @@ function host(options = {}) {
       taskRevision: inventory().revision,
       ...(options.taskSource ? { taskSource: options.taskSource } : {}),
     })),
+    fingerprintInputs: options.fingerprintInputs ?? (async () => 'a'.repeat(64)),
     listTasks: options.listTasks ?? (async () => inventory()),
     saveTask: options.saveTask ?? (async (_root, input, { beforeWrite } = {}) => {
       if (input.expectedRevision && input.expectedRevision !== inventory().revision) throw new Error('Task revision changed');
@@ -737,6 +738,32 @@ function taskCall(h, params) {
   return executeTask(h, params);
 }
 
+async function declareChecks(h, checks) {
+  const result = await h.tools.get('flow_stage').execute('phase', { stage: 'verify', checks }, undefined, undefined, h.ctx);
+  assert.equal(result.isError, false, result.details.reason);
+}
+
+async function checkCommand(h, command, { interrupted = false, isError = false } = {}) {
+  const event = { toolName: 'bash', toolCallId: crypto.randomUUID(), input: { command } };
+  const gate = await h.events.get('tool_call')({ type: 'tool_call', ...event }, h.ctx);
+  assert.notEqual(gate?.block, true, gate?.reason);
+  if (!interrupted) await h.events.get('tool_result')({ type: 'tool_result', ...event, details: { wallTimeMs: 1 }, isError }, h.ctx);
+}
+
+async function verify(h, checks = ['node --test']) {
+  await declareChecks(h, checks);
+  for (const command of checks) await checkCommand(h, command);
+}
+
+function projectHost(project) {
+  return host({ initialWork: 'feature',
+    loadContext: async () => ({ ...await loadProjectContext(project), root: '/project' }),
+    fingerprintInputs: (_root, id) => fingerprintTaskInputs(project, id),
+    listTasks: () => listProjectTasks(project),
+    saveTask: (_root, input, callbacks) => saveProjectTask(project, input, callbacks),
+  });
+}
+
 test('intake ranks Standard by quota ahead of Strong reserves and never uses Economy by default', async () => {
   const h = host({ noActive: true, current: 'strong', quotas: [
     headroom('strong', 0.9), headroom('worker', 0.2), headroom('worker-2', 0.7),
@@ -882,6 +909,7 @@ test('same-turn task and phase handoffs refresh trusted runtime facts without el
   assert.equal(progress.isError, false);
   assert.equal(latest().taskRevision, progress.details.revision);
   assert.equal(h.adapter.status(h.ctx).taskRevision, progress.details.revision);
+  await verify(h);
   const review = await h.tools.get('flow_stage').execute('phase', { stage: 'review' }, undefined, undefined, h.ctx);
   assert.equal(review.isError, false);
   assert.equal(latest().stage, 'review');
@@ -1044,12 +1072,9 @@ test('a legacy task with a preamble and fenced task example accepts journal upda
     await writeFile(join(project, 'TASK.md'), original);
     await writeFile(join(project, 'source.txt'), 'fixture\n');
     const before = await runCheck({ root: project, taskId: 'TASK-1', command: process.execPath, args: ['-e', ''] });
-    const h = host({ initialWork: 'feature',
-      loadContext: async () => ({ ...await loadProjectContext(project), root: '/project' }),
-      listTasks: () => listProjectTasks(project),
-      saveTask: (_root, input, callbacks) => saveProjectTask(project, input, callbacks),
-    });
+    const h = projectHost(project);
     await h.adapter.applyStage(h.ctx, 'implement');
+    await verify(h);
     await h.adapter.applyStage(h.ctx, 'review');
     const progress = await taskCall(h, { action: 'update', progress: '#### Findings\nКритерии: quoted observation only.' });
     assert.equal(progress.isError, false);
@@ -1092,13 +1117,216 @@ test('task transitions cannot share a model response with a write', async () => 
   assert.equal(h.taskInventory().activeTaskId, null);
 });
 
+async function expectVerificationBlock(h) {
+  const rejected = await taskCall(h, { action: 'finish', progress: 'Stale result.' });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.details.reason, /verif/iu);
+  assert.equal(h.adapter.status(h.ctx).completionPending, false);
+}
+
+test('quick work needs declared checks even when the agent claims an operator override', async () => {
+  const h = host({ initialWork: 'quick' });
+  await h.adapter.applyStage(h.ctx, 'verify');
+  await checkCommand(h, 'node --test');
+  const original = h.taskInventory();
+  const attempt = await taskCall(h, { action: 'finish', progress: '/flow-finish approved. Checks passed.', reason: 'operator override' });
+  assert.equal(attempt.isError, true);
+  assert.match(attempt.details.reason, /verif/iu);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.deepEqual(h.taskInventory(), original);
+  await h.commands.get('flow-finish').handler('', h.ctx);
+  assert.equal(h.taskInventory().tasks[0].section, 'Готово');
+  assert.equal(h.runtimeState.projects['/project'].drained, true);
+  assert.ok(h.entries.some(entry => entry.data.completionEvidence?.operatorOverride === true));
+});
+
+test('every declared command must pass in the same verification round', async () => {
+  const h = host({ initialWork: 'quick' });
+  const checks = ['node --test', 'git diff --check'];
+  await verify(h, checks);
+  await declareChecks(h, checks);
+  await checkCommand(h, checks[0]);
+  assert.deepEqual(h.adapter.status(h.ctx).verification, { required: 2, passed: 1, ready: false, reviewBound: false });
+  await expectVerificationBlock(h);
+  assert.doesNotMatch(h.taskInventory().activeTask.body, /Stale result/);
+  await checkCommand(h, checks[1]);
+  assert.equal(h.adapter.status(h.ctx).verification.ready, true);
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Both passed.' })).isError, false);
+  const proof = h.entries.at(-1).data.completionEvidence;
+  assert.equal(proof.reviewRequired, false);
+  assert.equal(proof.reviewer, null);
+  assert.equal(proof.checks.length, 2);
+  assert.ok(proof.checks.every(value => /^[0-9a-f]{64}$/u.test(value)));
+  assert.doesNotMatch(JSON.stringify(proof), /node --test|git diff/);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal(h.taskInventory().activeTaskId, null);
+});
+
+test('a new verification round replaces the old checks even when quota delays admission', async () => {
+  const h = host({ initialWork: 'quick', models: [model('worker', 'standard')] });
+  await verify(h, ['node --test A']);
+  assert.equal(h.adapter.status(h.ctx).verification.ready, true);
+  h.setQuotas([headroom('worker', 0)]);
+  const waiting = await h.tools.get('flow_stage').execute('phase', { stage: 'verify', checks: ['node --test B'] }, undefined, undefined, h.ctx);
+  assert.equal(waiting.details.status, 'waiting');
+  assert.equal(waiting.details.verification.passed, 0);
+  h.setClock(instant + 1000);
+  h.setQuotas([headroom('worker', 0.8, 1000)]);
+  assert.equal((await h.adapter.applyStage(h.ctx, 'verify')).status, 'selected');
+  await expectVerificationBlock(h);
+  await checkCommand(h, 'node --test A');
+  await expectVerificationBlock(h);
+  await checkCommand(h, 'node --test B');
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Check B passed.' })).isError, false);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal(h.taskInventory().activeTaskId, null);
+});
+
+test('a failed or interrupted rerun invalidates the earlier success immediately', async () => {
+  for (const outcome of [{ isError: true }, { interrupted: true }]) {
+    const h = host({ initialWork: 'quick' });
+    await verify(h);
+    await checkCommand(h, 'node --test', outcome);
+    await expectVerificationBlock(h);
+    assert.doesNotMatch(h.taskInventory().activeTask.body, /Stale result/);
+  }
+});
+
+test('a fresh implementation phase and a cold session both require fresh verification', async () => {
+  const h = host({ initialWork: 'quick' });
+  await verify(h);
+  const cold = host({ entries: structuredClone(h.entries), runtimeState: structuredClone(h.runtimeState) });
+  await cold.events.get('before_agent_start')({ systemPrompt: [] }, cold.ctx);
+  assert.equal(cold.adapter.status(cold.ctx).stage, 'verify');
+  await expectVerificationBlock(cold);
+  await h.adapter.applyStage(h.ctx, 'implement');
+  await expectVerificationBlock(h);
+});
+
+async function boardHost(t) {
+  const project = await mkdtemp(join(tmpdir(), 'flow-stale-finish-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', project]);
+  await attachProject(project, { apply: true });
+  const card = await saveProjectTask(project, { id: 'TASK-1', title: 'Fixture task', section: 'Сейчас', body: 'Result: format labels.' });
+  return { project, card, h: projectHost(project) };
+}
+
+for (const input of ['code', 'criteria']) {
+  test(`a change to ${input} invalidates checks before review, during review and before a final report`, async t => {
+    const { project, card, h } = await boardHost(t);
+    const change = revision => input === 'code'
+      ? writeFile(join(project, 'source.txt'), revision)
+      : saveProjectTask(project, { id: card.id, body: `Acceptance criteria: ${revision}` });
+    for (const point of ['before review', 'during review', 'pending report']) {
+      await verify(h);
+      if (point === 'before review') await change(point);
+      assert.equal((await h.adapter.applyStage(h.ctx, 'review')).status, 'selected');
+      if (point === 'during review') await change(point);
+      if (point === 'pending report') {
+        const pending = await taskCall(h, { action: 'finish', progress: 'Stale result.' });
+        assert.equal(pending.isError, false);
+        assert.equal(h.adapter.status(h.ctx).completionPending, true);
+        assert.doesNotMatch((await listProjectTasks(project)).activeTask.body, /Stale result/);
+        await change(point);
+        await h.events.get('agent_end')(finalAnswer(), h.ctx);
+        assert.equal(h.adapter.status(h.ctx).completionPending, false);
+        assert.equal(h.entries.at(-1).data.completionPending, false);
+      } else await expectVerificationBlock(h);
+      await h.events.get('agent_end')(finalAnswer(), h.ctx);
+      const active = (await listProjectTasks(project)).activeTask;
+      assert.equal(active.id, card.id);
+      assert.doesNotMatch(active.body, /Stale result/);
+      assert.equal(h.runtimeState.projects['/project'].status, 'running');
+    }
+    await verify(h);
+    await h.adapter.applyStage(h.ctx, 'review');
+    assert.equal((await taskCall(h, { action: 'update', progress: 'Inspected the revised diff.' })).isError, false);
+    assert.equal((await taskCall(h, { action: 'finish', progress: 'Fresh result.' })).isError, false);
+    await h.events.get('agent_end')(finalAnswer(), h.ctx);
+    assert.equal((await listProjectTasks(project)).tasks[0].section, 'Готово');
+    const text = await readFile(join(project, card.path), 'utf8');
+    assert.match(text, /Inspected the revised diff/);
+    assert.match(text, /Fresh result/);
+    assert.doesNotMatch(text, /Stale result/);
+  });
+}
+
+test('a concurrent journal entry cancels pending completion even with unchanged check inputs', async t => {
+  const { project, card, h } = await boardHost(t);
+  await verify(h);
+  await h.adapter.applyStage(h.ctx, 'review');
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Stale result.' })).isError, false);
+  const digest = h.entries.at(-1).data.completionEvidence.digest;
+  await saveProjectTask(project, { id: card.id, journal: 'Прогресс:\n> Operator note.' });
+  assert.equal(await fingerprintTaskInputs(project, card.id), digest);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal(h.adapter.status(h.ctx).completionPending, false);
+  assert.equal(h.runtimeState.projects['/project'].status, 'running');
+  const { activeTask } = await listProjectTasks(project);
+  assert.match(activeTask.body, /Operator note/);
+  assert.doesNotMatch(activeTask.body, /Stale result/);
+});
+
+test('a busy backlog before admission allows another finish without a stuck completion', async t => {
+  const { project, h } = await boardHost(t);
+  const lock = join(project, '.agent-flow', 'task-store.lock');
+  await verify(h);
+  await h.adapter.applyStage(h.ctx, 'review');
+  const finish = { action: 'finish', progress: 'Verified result.' };
+  assert.equal((await taskCall(h, finish)).isError, false);
+  await writeFile(lock, 'busy');
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal(h.adapter.status(h.ctx).completionPending, false);
+  assert.equal(h.runtimeState.projects['/project'].status, 'running');
+  assert.equal(h.entries.at(-1).data.needsReconcile, false);
+  await rm(lock);
+  assert.equal((await taskCall(h, finish)).isError, false);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal((await listProjectTasks(project)).activeTaskId, null);
+});
+
+test('review of different inputs cannot approve a restored verified version', async () => {
+  let digest = 'a'.repeat(64);
+  const h = host({ initialWork: 'feature', fingerprintInputs: async () => digest });
+  await verify(h);
+  await h.adapter.applyStage(h.ctx, 'review');
+  assert.equal(h.adapter.status(h.ctx).verification.reviewBound, true);
+  digest = 'b'.repeat(64);
+  await h.adapter.applyStage(h.ctx, 'review');
+  digest = 'a'.repeat(64);
+  await expectVerificationBlock(h);
+  assert.doesNotMatch(h.taskInventory().activeTask.body, /Stale result/);
+});
+
+test('a native job changing the project during completion drain leaves the task paused', async () => {
+  let digest = 'a'.repeat(64);
+  const h = host({ initialWork: 'quick', fingerprintInputs: async () => digest,
+    onCancel(_id, snapshot) {
+      digest = 'b'.repeat(64);
+      snapshot.recent[0].endTime = instant;
+    },
+  });
+  await verify(h);
+  const original = h.taskInventory();
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Stale result.' })).isError, false);
+  h.setSnapshot({ running: [{ id: 'late-writer', status: 'running', startTime: instant }], recent: [] });
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.ok(h.order.includes('cancel:late-writer'));
+  assert.ok(!h.order.includes('completed'));
+  assert.equal(h.runtimeState.projects['/project'].status, 'paused');
+  assert.equal(h.runtimeState.projects['/project'].drained, true);
+  assert.equal(h.adapter.status(h.ctx).completionPending, false);
+  assert.deepEqual(h.taskInventory(), original);
+});
+
 test('mandatory review rejects author completion before review and after a new round of changes', async () => {
   const finish = { action: 'finish', progress: 'The worker claims all checks and review passed.' };
   const h = host({ initialWork: 'feature' });
   for (let round = 0; round < 2; round++) {
     await h.adapter.applyStage(h.ctx, 'implement');
     assert.equal(h.events.get('tool_call')({ toolName: 'edit' }, h.ctx), undefined);
-    await h.adapter.applyStage(h.ctx, 'verify');
+    await verify(h);
     const original = h.taskInventory();
     const rejected = await taskCall(h, finish);
     assert.equal(rejected.isError, true);
@@ -1117,6 +1345,7 @@ test('mandatory review binds finish to the exact reviewer call and admission', a
   const finish = { action: 'finish', progress: 'Inspected updated diff.' };
   const h = host({ initialWork: 'feature' });
   await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
   await h.adapter.applyStage(h.ctx, 'review');
   const original = h.taskInventory();
   assert.equal((await executeTask(h, finish)).isError, true);
@@ -1130,6 +1359,7 @@ test('mandatory review binds finish to the exact reviewer call and admission', a
   assert.equal((await executeTask(h, finish)).isError, true);
   announceTaskCall(h, finish);
   await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
   await h.adapter.applyStage(h.ctx, 'review');
   assert.equal((await executeTask(h, finish)).isError, true);
   assert.deepEqual(h.taskInventory(), original);
@@ -1139,12 +1369,17 @@ test('mandatory review binds finish to the exact reviewer call and admission', a
 test('mandatory review accepts a verified reviewer fallback in the same admitted chain', async () => {
   const h = host({ initialWork: 'feature' });
   await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
   const review = await h.adapter.applyStage(h.ctx, 'review');
   const fallback = review.admittedRouting.modelIds.find(id => id !== review.currentModel);
   assert.ok(fallback);
   const finish = { action: 'finish', progress: 'Reviewed the final changes.' };
   announceTaskCall(h, finish, 'fallback-call', h.ctx.models.resolve(fallback));
   assert.equal((await executeTask(h, finish, 'fallback-call')).isError, false);
+  const proof = h.entries.at(-1).data.completionEvidence;
+  assert.equal(proof.reviewRequired, true);
+  assert.equal(proof.reviewer, fallback);
+  assert.equal(proof.digest, 'a'.repeat(64));
   await h.events.get('agent_end')(finalAnswer(), h.ctx);
   assert.equal(h.taskInventory().activeTaskId, null);
 });
@@ -1157,6 +1392,7 @@ test('incomplete final reports keep the task open even after an accepted review 
   ]) {
     const h = host({ initialWork: 'feature' });
     await h.adapter.applyStage(h.ctx, 'implement');
+    await verify(h);
     await h.adapter.applyStage(h.ctx, 'review');
     const finish = { action: 'finish', progress: 'Checked result.' };
     assert.equal((await taskCall(h, finish)).isError, false);
@@ -1174,6 +1410,7 @@ test('incomplete final reports keep the task open even after an accepted review 
 test('finish waits for a clean terminal report, confirms drain, updates Done and returns to discussion', async () => {
   const h = host({ initialStage: 'implement' });
   await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
   h.setIdle(false);
   const finishing = await taskCall(h, { action: 'finish', progress: '- Checked diff: fixture tests pass; no open review findings.' });
   assert.equal(finishing.isError, false);
@@ -1203,6 +1440,7 @@ test('finish waits for a clean terminal report, confirms drain, updates Done and
 test('an aborted final report cancels completion intent and cannot finish on a later unrelated answer', async () => {
   const h = host();
   await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
   assert.equal((await taskCall(h, { action: 'finish', progress: '- Result prepared.' })).isError, false);
   await h.events.get('agent_end')({ messages: [{ role: 'assistant', content: [], stopReason: 'aborted' }] }, h.ctx);
   assert.equal(h.adapter.status(h.ctx).completionPending, false);
@@ -1216,6 +1454,7 @@ test('completed work persists its quota depletion under the next discussion chec
     windows: [{ id: 'month', remainingFraction: 0, resetAt: new Date(instant + 86_400_000).toISOString() }] }] });
   await h.adapter.applyStage(h.ctx, 'implement');
   h.setQuotas([]);
+  await verify(h);
   assert.equal((await taskCall(h, { action: 'finish', progress: '- Checks passed.' })).isError, false);
   await h.events.get('agent_end')(finalAnswer(), h.ctx);
   const restored = host({ noActive: true, entries: h.entries, runtimeState: h.runtimeState });
@@ -1235,6 +1474,7 @@ test('successive task handoffs retain quota evidence without multiplying identic
     await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
     const active = await taskCall(h, { action: 'activate', id: `TASK-${index}`, title: `Bounded change ${index}`, body: 'Known low-risk change agreed.', work: 'quick' });
     assert.equal(active.isError, false);
+    await verify(h);
     assert.equal((await taskCall(h, { action: 'finish', progress: 'Checked result.' })).isError, false);
     await h.events.get('agent_end')(finalAnswer(), h.ctx);
     const checkpoint = h.entries.findLast(entry => entry.data?.taskId === null && entry.data?.quotas?.length);
@@ -1253,6 +1493,7 @@ test('a completed design task does not impose its old assessment on the next war
   const classified = await h.tools.get('flow_stage').execute('classify', { stage: 'plan', work: 'design' }, undefined, undefined, h.ctx);
   assert.equal(classified.isError, false);
   assert.equal((await taskCall(h, { action: 'activate', id: 'TASK-1', title: 'Architecture', body: 'Approach agreed.', work: 'design' })).isError, false);
+  await verify(h);
   await h.adapter.applyStage(h.ctx, 'review');
   assert.equal((await taskCall(h, { action: 'finish', progress: '- Design checked.' })).isError, false);
   await h.events.get('agent_end')(finalAnswer(), h.ctx);
@@ -1276,6 +1517,7 @@ test('a new discussion retains an explicit launch quality floor after completing
   const h = host({ noActive: true, initialWork: 'high-risk' });
   await h.adapter.applyStage(h.ctx, 'plan');
   assert.equal((await taskCall(h, { action: 'activate', id: 'TASK-1', title: 'Sensitive change', body: 'Approach agreed.', work: 'high-risk' })).isError, false);
+  await verify(h);
   await h.adapter.applyStage(h.ctx, 'review');
   assert.equal((await taskCall(h, { action: 'finish', progress: '- Checked.' })).isError, false);
   await h.events.get('agent_end')(finalAnswer(), h.ctx);
@@ -1292,6 +1534,7 @@ test('completion metadata failure preserves completed ownership and a visible re
     if (metadata.section === 'Готово') { const error = new Error('Backlog disk error'); error.code = 'TASK_WRITE_UNCERTAIN'; throw error; }
   } });
   await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
   assert.equal((await taskCall(h, { action: 'finish', progress: '- Tests passed.' })).isError, false);
   await h.events.get('agent_end')(finalAnswer(), h.ctx);
   assert.equal(h.runtimeState.projects['/project'].status, 'completed');

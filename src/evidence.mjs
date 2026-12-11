@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { constants } from 'node:fs';
+import { constants, createReadStream } from 'node:fs';
 import { lstat, mkdir, open, readFile, readlink, realpath, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -35,11 +35,20 @@ async function git(root, args) {
   return (await exec('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })).stdout;
 }
 
+async function fileDigest(file, size, signal) {
+  if (size <= 1024 * 1024) return hash(await readFile(file, { signal }));
+  // Large assets must not be loaded into memory together.
+  const digest = createHash('sha256');
+  for await (const chunk of createReadStream(file, { signal })) digest.update(chunk);
+  return digest.digest('hex');
+}
+
 /** Hash Git-visible working files and explicitly selected project rules/binding.
  * Ignored build/dependency files are outside this scope. The selected task source is checked separately as a contract.
  * Index staging alone does not invalidate a check of identical working bytes.
  */
-export async function fingerprintProject(root, { excludePaths = [] } = {}) {
+export async function fingerprintProject(root, { excludePaths = [], signal } = {}) {
+  signal?.throwIfAborted();
   const projectRoot = await realpath(root);
   const gitRoot = await realpath((await git(projectRoot, ['rev-parse', '--show-toplevel'])).trim());
   if (gitRoot !== projectRoot) fail('Checks must use the Git repository root.', 'INVALID_PROJECT_ROOT');
@@ -55,12 +64,12 @@ export async function fingerprintProject(root, { excludePaths = [] } = {}) {
   try { head = (await git(projectRoot, ['rev-parse', '--verify', 'HEAD'])).trim(); } catch { /* An unborn repository is supported. */ }
   const entries = [];
 
-  for (const name of names) {
+  async function entryFor(name) {
     const normalized = name.replaceAll(path.sep, '/');
     // A planning card may also have been explicitly selected as project rules.
     // In that role its full bytes remain inputs, even when ordinary planning
     // updates are otherwise excluded from the code fingerprint.
-    if (!explicitInputs.has(normalized) && ignored.some(entry => normalized === entry || normalized.startsWith(`${entry}/`))) continue;
+    if (!explicitInputs.has(normalized) && ignored.some(entry => normalized === entry || normalized.startsWith(`${entry}/`))) return;
     const file = path.resolve(projectRoot, name);
     if (!inside(projectRoot, file)) fail('Git returned a path outside the project.', 'UNSAFE_PROJECT_PATH');
     let metadata;
@@ -69,7 +78,7 @@ export async function fingerprintProject(root, { excludePaths = [] } = {}) {
       // Removing a file removes its byte entry. A tombstone here would vanish
       // when that deletion is staged, invalidating identical working inputs.
       // Legacy checks also do not require a never-present AGENTS.md.
-      continue;
+      return;
     }
     if (metadata.isSymbolicLink()) {
       const target = await readlink(file);
@@ -78,20 +87,27 @@ export async function fingerprintProject(root, { excludePaths = [] } = {}) {
       let resolved;
       try { resolved = await realpath(file); } catch (error) {
         if (error.code !== 'ENOENT') throw error;
-        entries.push({ path: normalized, kind: 'symlink', target, dangling: true });
-        continue;
+        return { path: normalized, kind: 'symlink', target, dangling: true };
       }
       if (!inside(projectRoot, resolved)) fail(`Symlink escapes the project: ${normalized}.`, 'UNSAFE_PROJECT_PATH');
       const targetMetadata = await lstat(resolved);
       if (!targetMetadata.isFile()) fail(`Directory symlinks require an explicit check adapter: ${normalized}.`, 'UNSUPPORTED_CHECK_INPUT');
-      entries.push({ path: normalized, kind: 'symlink', target, content: hash(await readFile(resolved)), executable: targetMetadata.mode & 0o111 });
+      return { path: normalized, kind: 'symlink', target, content: await fileDigest(resolved, targetMetadata.size, signal), executable: targetMetadata.mode & 0o111 };
     } else if (metadata.isFile()) {
       // Resolve parent-directory links too, not only a symlink at the final path.
       if (!inside(projectRoot, await realpath(file))) fail(`File resolves outside the project: ${normalized}.`, 'UNSAFE_PROJECT_PATH');
-      entries.push({ path: normalized, kind: 'file', content: hash(await readFile(file)), executable: metadata.mode & 0o111 });
+      return { path: normalized, kind: 'file', content: await fileDigest(file, metadata.size, signal), executable: metadata.mode & 0o111 };
     } else {
       fail(`Nested repositories or special files require an explicit check adapter: ${normalized}.`, 'UNSUPPORTED_CHECK_INPUT');
     }
+  }
+  // Read a bounded batch in parallel, retaining the original Git path order
+  // and the exact byte format used by existing CLI evidence.
+  const batchSize = 8;
+  for (let start = 0; start < names.length; start += batchSize) {
+    signal?.throwIfAborted();
+    const batch = await Promise.all(names.slice(start, start + batchSize).map(entryFor));
+    entries.push(...batch.filter(Boolean));
   }
   return { digest: hash(JSON.stringify(entries)), head, files: entries.length, excludedPaths: ignored };
 }
@@ -126,6 +142,13 @@ async function taskContract(root, taskId) {
   }
   const contract = retained.join('\n').trim();
   return hash(JSON.stringify({ source: selected.taskSource, canonicalSource: selected.canonicalTaskPath, contract }));
+}
+
+/** Same input scope as the CLI check, without writing a report or running a command. */
+export async function fingerprintTaskInputs(root, taskId, signal) {
+  const [project, contract] = await Promise.all([fingerprintProject(root, { signal }), taskContract(root, taskId)]);
+  if (!contract) fail('Verification requires an active task.', 'TASK_MISMATCH');
+  return hash(JSON.stringify({ taskId, project: project.digest, contract }));
 }
 
 async function ensureSafeDirectory(root, directory) {

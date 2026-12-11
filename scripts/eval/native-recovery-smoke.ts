@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +37,7 @@ const { attachProject } = await local('project.mjs');
 const { listProjectTasks } = await local('task-store.mjs');
 const cwd = await realpath(join(base, 'project'));
 const directory = join(base, 'state');
+execFileSync('git', ['init', '-q', cwd]);
 await attachProject(cwd, { apply: true });
 const queues: any[][] = [[], [], []];
 const models = ['planner', 'worker', 'reviewer'].map((id, index) => createMockModel({ id, handler: (context: any) => {
@@ -105,10 +107,11 @@ try {
   await session.prompt('Activate the agreed probe task.');
   const task = (await listProjectTasks(cwd)).activeTaskId;
   assert.ok(task);
-  call(0, 'flow_stage', { stage: 'verify' });
+  const command = 'node --test check.mjs';
+  call(0, 'flow_stage', { stage: 'verify', checks: [command] });
   await session.prompt('Run the baseline check to observe the known formatter bug.');
   assert.equal(session.model?.id, 'worker');
-  call(1, 'bash', { command: 'node --test check.mjs' });
+  call(1, 'bash', { command });
   await session.prompt('Execute the baseline check; its failure is recoverable and does not finish the task.');
   const failingCheck = results.findLast(result => result.toolName === 'bash');
   assert.equal(failingCheck.isError, true);
@@ -120,9 +123,9 @@ try {
   await session.prompt('Return to implementation after the failed check.');
   call(1, 'write', { path: 'formatter.mjs', content: "export const normalizeLabel = value => value.trim().toLowerCase();\n" });
   await session.prompt('Implement the first correction.');
-  call(1, 'flow_stage', { stage: 'verify' });
+  call(1, 'flow_stage', { stage: 'verify', checks: [command] });
   await session.prompt('Select verify.');
-  call(1, 'bash', { command: 'node --test check.mjs' });
+  call(1, 'bash', { command });
   await session.prompt('Verify the first correction.');
   assert.equal(results.findLast(result => result.toolName === 'bash').isError, false);
   call(1, 'flow_stage', { stage: 'review' });
@@ -149,9 +152,9 @@ try {
   await session.prompt('Fix repeated whitespace.');
   call(1, 'write', { path: 'check.mjs', content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { normalizeLabel } from './formatter.mjs';\ntest('trim and lowercase', () => assert.equal(normalizeLabel('  HELLO '), 'hello'));\ntest('repeat whitespace', () => assert.equal(normalizeLabel('  HELLO \\t  WORLD '), 'hello world'));\n" });
   await session.prompt('Add the regression check.');
-  call(1, 'flow_stage', { stage: 'verify' });
+  call(1, 'flow_stage', { stage: 'verify', checks: [command] });
   await session.prompt('Verify again after the correction.');
-  call(1, 'bash', { command: 'node --test check.mjs' });
+  call(1, 'bash', { command });
   await session.prompt('Execute the final two checks.');
   assert.equal(results.findLast(result => result.toolName === 'bash').isError, false);
   call(1, 'flow_stage', { stage: 'review' });
@@ -183,7 +186,7 @@ try {
     expectedToolErrors: results.filter(result => result.isError).map(result => result.toolName), policyBlockedTools: ['write'],
     ...metrics.snapshot(), restoredMetrics: restoredMetrics.snapshot(),
     finalProjectTests: 2, networkAttempts, runtimeErrors, transitions,
-    limitations: ['Scripted answers and simulated physical identities.', 'No subscription/provider inference, no automatic evidence gate tested.', 'Supported in-memory SessionManager; disk-backed sessions not tested.'] };
+    limitations: ['Scripted answers and simulated physical identities.', 'No subscription/provider inference.', 'Supported in-memory SessionManager; disk-backed sessions not tested.'] };
   await writeFile(join(base, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
   await writeFile(join(base, 'tool-results.json'), JSON.stringify(results, null, 2) + '\n');
   console.log(JSON.stringify({ ...summary, outputDirectory: base }));

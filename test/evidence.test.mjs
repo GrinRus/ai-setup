@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +31,21 @@ test('fingerprint supports an unborn repository and includes untracked bytes', a
   assert.equal(before.files, 1);
   await writeFile(path.join(root, 'code.mjs'), 'export const value = 2;\n');
   assert.notEqual((await fingerprintProject(root)).digest, before.digest);
+});
+
+test('batched snapshots preserve the CLI digest for sorted files and streamed binary assets', async t => {
+  const root = await repository(t);
+  const hash = content => createHash('sha256').update(content).digest('hex');
+  const files = new Map([['code.mjs', await readFile(path.join(root, 'code.mjs'))]]);
+  for (let i = 0; i < 16; i++) files.set(`data-${i}.bin`, Buffer.alloc(i === 1 ? 2 ** 21 : 1024, i));
+  await Promise.all([...files].map(([name, bytes]) => writeFile(path.join(root, name), bytes)));
+  const legacy = [...files.keys()].sort().map(name => ({ path: name, kind: 'file', content: hash(files.get(name)), executable: 0 }));
+  const before = await fingerprintProject(root);
+  assert.equal(before.digest, hash(JSON.stringify(legacy)));
+  files.get('data-1.bin').writeUInt8(99, 2 ** 21 - 1);
+  await writeFile(path.join(root, 'data-1.bin'), files.get('data-1.bin'));
+  assert.notEqual((await fingerprintProject(root)).digest, before.digest);
+  await assert.rejects(fingerprintProject(root, { signal: AbortSignal.abort() }), /abort/iu);
 });
 
 test('working bytes, file execution mode and tracked deletion affect evidence', async t => {

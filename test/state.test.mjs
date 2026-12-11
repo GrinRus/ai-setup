@@ -182,6 +182,21 @@ test('stop intent retains ownership until native work is drained and never becom
   assert.equal(stopped.result.status, 'cancelled');
 });
 
+test('a completion withdrawn after drain can pause and resume but a pause can never be upgraded', async t => {
+  const base = { directory: await directory(t), project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
+  await claimProject(base);
+  await beginStopProject({ ...base, targetStatus: 'completed' });
+  await assert.rejects(finishStopProject({ ...base, ownerId: 'other', targetStatus: 'paused' }), /ownership changed/u);
+  const paused = await finishStopProject({ ...base, targetStatus: 'paused', reason: 'Inputs changed' });
+  assert.equal(paused.result.stopIntent, 'paused');
+  assert.equal(paused.result.status, 'paused');
+  assert.equal(paused.result.drained, true);
+  assert.equal(paused.result.reason, 'Inputs changed');
+  await resumeProject({ ...base, expectedRevision: paused.state.revision });
+  await beginStopProject({ ...base, targetStatus: 'paused' });
+  await assert.rejects(finishStopProject({ ...base, targetStatus: 'completed' }), /Stop intent changed/u);
+});
+
 test('drained pause can transfer to a new native session in the same process without letting the old owner mutate it', async t => {
   const dir = await directory(t);
   const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };

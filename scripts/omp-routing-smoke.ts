@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,8 +27,10 @@ const { attachProject } = await local('project.mjs');
 const { listProjectTasks } = await local('task-store.mjs');
 // Match loadProjectContext's canonical-root contract. On macOS /var is an
 // alias of /private/var, while durable project ownership is keyed by realpath.
-const cwd = await realpath(await mkdtemp(join(tmpdir(), 'omp-routing-smoke-')));
-const directory = join(cwd, 'runtime');
+const base = await realpath(await mkdtemp(join(tmpdir(), 'omp-routing-smoke-')));
+const cwd = join(base, 'project');
+const directory = join(base, 'runtime');
+execFileSync('git', ['init', '-q', cwd]);
 await attachProject(cwd, { apply: true });
 const models = ['planner', 'worker', 'reviewer'].map(id => createMockModel({ id, handler: { content: [`${id} completed`] } }));
 const hintModel = createMockModel({ id: 'unconfigured-helper', handler: { content: ['This helper must never run.'] } });
@@ -42,7 +45,7 @@ const settings = Settings.isolated({ 'retry.modelFallback': false, 'lsp.enabled'
 // sessions whose hint work starts before session_start.
 settings.overrideModelRoles(NATIVE_HINT_QUARANTINE.modelRoles);
 lookup('retry.fallbackChains')!.override(settings, NATIVE_HINT_QUARANTINE.retry.fallbackChains);
-const registry = new ModelRegistry(authStorage, join(cwd, 'models.yml'), { settings, ignoreLocalModelConfig: true });
+const registry = new ModelRegistry(authStorage, join(base, 'models.yml'), { settings, ignoreLocalModelConfig: true });
 registry.registerProvider('mock', {
   api: 'mock-routing-smoke', baseUrl: 'https://mock.invalid',
   oauth: {
@@ -88,6 +91,10 @@ const skill = {
   filePath: join(cwd, 'ROUTING_SKILL.md'), baseDir: cwd, source: 'fixture',
 };
 await writeFile(skill.filePath, '# Routing fixture\n\nPreserve every recorded exclusion. Read the fixture catalogue only.\n');
+await writeFile(join(cwd, 'routing.test.mjs'), `import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+assert.match(await readFile('ROUTING_SKILL.md', 'utf8'), /Preserve every recorded exclusion/);
+`);
 const mcpFixture = {
   name: 'mcp__routing_fixture_lookup', label: 'Routing fixture lookup', loadMode: 'essential' as const,
   description: 'Inspect the deterministic routing fixture catalogue and return its recorded result.',
@@ -123,10 +130,10 @@ const factory = (pi: any) => {
   });
 };
 const { session, eventBus } = await createAgentSession({
-  cwd, agentDir: join(cwd, 'agent'), settings, model: registry.find('mock', 'planner'), modelRegistry: registry, authStorage,
+  cwd, agentDir: join(base, 'agent'), settings, model: registry.find('mock', 'planner'), modelRegistry: registry, authStorage,
   getApiKey: async () => 'mock-not-a-credential', sessionManager: SessionManager.inMemory(cwd),
   extensions: [factory], disableExtensionDiscovery: true, enableMCP: false, noContextFiles: true,
-  toolNames: ['write', 'eval'], mcpTools: [mcpFixture], skills: [skill], rules: [], contextFiles: [], promptTemplates: [], slashCommands: [],
+  toolNames: ['write', 'eval', 'bash'], mcpTools: [mcpFixture], skills: [skill], rules: [], contextFiles: [], promptTemplates: [], slashCommands: [],
   cacheWarming: 'off', deferHintCompression: false, autoTitle: false,
 });
 const compressor = createSkillDescriptionCompressor(registry, settings, { getCostGate: () => session.costGate });
@@ -250,6 +257,13 @@ try {
   assert.equal(models[1].calls.length, 4);
   assert.equal(session.model?.id, 'planner');
 
+  const command = 'node --test routing.test.mjs';
+  models[0].push({ content: [{ type: 'toolCall', id: 'verify-stage', name: 'flow_stage', arguments: { stage: 'verify', checks: [command] } }] });
+  models[1].push({ content: [{ type: 'toolCall', id: 'verify-routing', name: 'bash', arguments: { command } }] });
+  await session.prompt('Verify that the fixture still records its exclusions.');
+  assert.equal(session.model?.id, 'worker');
+  const check = models[1].calls.at(-1)!.context.messages.findLast((item: any) => item.role === 'toolResult' && item.toolName === 'bash');
+  assert.equal(check?.isError, false);
   await session.prompt('/flow-stage review');
   assert.equal(session.model?.id, 'reviewer');
   const endsBeforeAbort = terminalAnswers.length;
@@ -261,7 +275,9 @@ try {
   for (let attempt = 0; attempt < 200 && terminalAnswers.length === endsBeforeAbort; attempt++) await delay(5);
   assert.equal(terminalAnswers.at(-1), 'aborted');
   assert.equal(handoff(models[2].calls.at(-1)!.context).completionPending, true);
-  assert.equal((await listProjectTasks(cwd)).activeTaskId, nativeTask, 'An aborted answer cannot complete its task.');
+  const interrupted = await listProjectTasks(cwd);
+  assert.equal(interrupted.activeTaskId, nativeTask, 'An aborted answer cannot complete its task.');
+  assert.doesNotMatch(interrupted.activeTask.body, /deliberately aborted/);
   assert.notEqual((await state.readState(directory)).projects[cwd].status, 'completed');
 
   await session.prompt('/flow-stage review');
@@ -284,14 +300,14 @@ try {
   assert.equal(compressor.modelKey(), undefined);
   assert.equal(hintModel.calls.length, 0);
   authStorage.close();
-  await rm(cwd, { recursive: true, force: true });
+  await rm(base, { recursive: true, force: true });
 }
 // The host can report a shutdown-hook failure without rejecting dispose().
 // Assert after teardown as well so a swallowed host error cannot pass the check.
 assert.deepEqual(runtimeErrors, []);
 assert.equal(networkAttempts, 0);
 console.log(JSON.stringify({ nativeRouting: 'passed', mainDispatches: models.reduce((total, model) => total + model.calls.length, 0) - 2,
-  modelTransition: 'intake -> planner -> worker -> reviewer -> planner -> reviewer -> intake',
+  modelTransition: 'intake -> planner -> worker -> reviewer -> planner -> worker -> reviewer -> intake',
   memoryChildren: 2, childDispatches: 2, childStorage: 'in-memory', mixedPhaseBatch: 'blocked', nativeHintCalls: hintModel.calls.length,
   skillsAndMcp: 'preserved', classifiedWork: 'feature', independentReview: 'passed', chatActivation: 'passed', sameTurnStateHandoff: 'passed',
   intakeWrites: 'blocked', interruptedFinish: 'blocked', terminalFinish: 'passed',

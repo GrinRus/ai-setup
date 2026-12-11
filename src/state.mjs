@@ -215,13 +215,17 @@ export async function beginStopProject({ directory = defaultStateDirectory(), pr
 /** Call only after the native executor has stopped the parent and drained every
  * owned child/job. Merely calling abort(), or observing a dead PID, is not enough.
  */
-export async function finishStopProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, targetStatus, expectedRevision, now = Date.now() }) {
+export async function finishStopProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, targetStatus, expectedRevision, now = Date.now(), reason }) {
   if (!stoppedStatuses.has(targetStatus)) throw new Error('Stop target must be paused, cancelled or completed');
   const key = await projectKey(project);
   return updateState(directory, state => {
     const current = ownedRecord(state, key, { taskId, ownerId, pid });
     if (current.status === targetStatus && current.drained === true) return current;
-    if (current.status !== 'stopping' || current.stopIntent !== targetStatus) throw new Error('Stop intent changed before its work was drained');
+    // A check after drain may veto completion. Only the same owner may
+    // downgrade that intent to a resumable pause, never the reverse.
+    const veto = current.stopIntent === 'completed' && targetStatus === 'paused';
+    if (current.status !== 'stopping' || current.stopIntent !== targetStatus && !veto) throw new Error('Stop intent changed before its work was drained');
+    if (veto) Object.assign(current, { stopIntent: 'paused', reason: reason ?? 'Completion withdrawn after drain.' });
     Object.assign(current, { status: targetStatus, drained: true, updatedAt: new Date(now).toISOString() });
     return current;
   }, { expectedRevision });

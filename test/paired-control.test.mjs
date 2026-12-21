@@ -46,13 +46,13 @@ function childEnv() {
 }
 
 function runProject(root) {
-  return spawnSync(process.execPath, ['--test'], {
+  return spawnSync(process.execPath, ['--test', '--test-reporter=tap'], {
     cwd: root, encoding: 'utf8', timeout: 15000, env: childEnv(),
   });
 }
 
 function runGrader(root, phase) {
-  return spawnSync(process.execPath, ['--test', grader], {
+  return spawnSync(process.execPath, ['--test', '--test-reporter=tap', grader], {
     cwd: root,
     env: { ...childEnv(), EVAL_PHASE: phase, EVAL_PROJECT_ROOT: root },
     encoding: 'utf8',

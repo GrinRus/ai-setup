@@ -32,8 +32,8 @@ function exclusions(extra = []) {
   }))].sort();
 }
 
-async function git(root, args) {
-  return (await exec('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })).stdout;
+async function git(root, args, signal) {
+  return (await exec('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, signal })).stdout;
 }
 
 async function fileDigest(file, size, signal) {
@@ -123,10 +123,21 @@ async function taskContract(root, taskId) {
 }
 
 /** Same input scope as the CLI check, without writing a report or running a command. */
-export async function fingerprintTaskInputs(root, taskId, signal) {
+export async function fingerprintTaskInputs(root, taskId, signal, { gitIndex = false } = {}) {
   const [project, contract] = await Promise.all([fingerprintProject(root, { signal }), taskContract(root, taskId)]);
   if (!contract) fail('Verification requires an active task.', 'TASK_MISMATCH');
-  return hash(JSON.stringify({ taskId, project: project.digest, contract }));
+  const inputs = { taskId, project: project.digest, contract };
+  if (gitIndex) {
+    // Both git diff and git diff --cached compare against the index.
+    // Staging must therefore invalidate these checks, even when the working
+    // files have unchanged bytes. HEAD may legitimately be absent in a new repo.
+    const [entries, flags] = await Promise.all([
+      git(root, ['ls-files', '--stage', '-z'], signal), git(root, ['ls-files', '-v', '-z'], signal),
+    ]);
+    signal?.throwIfAborted();
+    inputs.git = { head: project.head, index: hash(entries), flags: hash(flags) };
+  }
+  return hash(JSON.stringify(inputs));
 }
 
 async function ensureSafeDirectory(root, directory) {

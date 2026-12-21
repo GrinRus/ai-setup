@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readState, updateState, claimProject, transitionProject, beginStopProject, finishStopProject, resumeProject, recoveryCandidates, setPriority, orderedWaitingProjects } from '../src/state.mjs';
+import { readState, updateState, claimProject, transitionProject, beginStopProject, finishStopProject, resumeProject,
+  markCompletionConflict, confirmReconciledCompletion, settleWaitingProject, recoveryCandidates, setPriority, orderedWaitingProjects,
+  markInterruptedRecovery } from '../src/state.mjs';
 
 async function directory(t) {
   const path = await realpath(await mkdtemp(join(tmpdir(), 'ai-state-')));
@@ -12,8 +14,8 @@ async function directory(t) {
 }
 
 async function stopProject(base, targetStatus, details = {}) {
-  await beginStopProject({ ...base, targetStatus, ...details });
-  return finishStopProject({ ...base, targetStatus });
+  const stopping = await beginStopProject({ ...base, targetStatus, ...details });
+  return finishStopProject({ ...base, targetStatus, stopRevision: stopping.result.stopRevision });
 }
 
 test('concurrent updates are atomic and do not lose changes', async t => {
@@ -130,6 +132,32 @@ test('lost owner recovery requires a current revision and explicit reconciliatio
   assert.ok(result.result.reconciledAt);
 });
 
+test('only the unchanged waiting owner may confirm drain and a later owner must still reconcile', async t => {
+  const dir = await directory(t);
+  const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
+  await claimProject(base);
+  const details = { ...base, stage: 'review', sessionPath: '/saved.jsonl' };
+  const waiting = await transitionProject({ ...details, status: 'waiting', reason: 'Quota recovery' });
+  for (const change of [{ ownerId: 'other' }, { stage: 'implement' }, { sessionPath: '/other.jsonl' }, { policyRevision: 'changed' }]) {
+    await assert.rejects(settleWaitingProject({ ...details, ...change }));
+  }
+  const saved = await settleWaitingProject({ ...details, expectedRevision: waiting.state.revision });
+  assert.equal(saved.result.status, 'waiting');
+  assert.equal(saved.result.stage, 'review');
+  assert.equal(saved.result.reason, 'Quota recovery');
+  assert.equal(saved.result.drained, true);
+  await assert.rejects(settleWaitingProject(details), /changed/);
+  await assert.rejects(claimProject({ ...base, isAlive: () => false }), /reconcile/);
+  await assert.rejects(claimProject({ ...base, isAlive: () => true }), /reconcile/);
+  await assert.rejects(transitionProject({ ...base, status: 'running' }), /explicit continuation/);
+  await assert.rejects(resumeProject({ ...base, ownerId: 'replacement', pid: process.pid + 1,
+    isAlive: () => false, expectedRevision: saved.state.revision }), /reconciled/);
+  const resumed = await resumeProject({ ...base, ownerId: 'replacement', pid: process.pid + 1,
+    isAlive: () => false, expectedRevision: saved.state.revision, reconciled: true });
+  assert.equal(resumed.result.status, 'running');
+  assert.equal(resumed.result.stage, 'review');
+});
+
 test('explicit continuation cannot steal a live owner or reopen a completed task', async t => {
   const dir = await directory(t);
   const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
@@ -137,6 +165,25 @@ test('explicit continuation cannot steal a live owner or reopen a completed task
   await assert.rejects(resumeProject({ ...base, ownerId: 'other', expectedRevision: first.state.revision, reconciled: true, isAlive: () => true }), /live owner/);
   const done = await stopProject(base, 'completed');
   await assert.rejects(resumeProject({ ...base, expectedRevision: done.state.revision, reconciled: true }), /completed/);
+});
+
+test('automatic handoff preserves only the inspected journal and a manual resume releases it', async t => {
+  const dir = await directory(t);
+  const operationJournal = join(dir, 'original.jsonl');
+  const base = { directory:dir, project:await directory(t), taskId:'A-1', policyRevision:'r', ownerId:'session' };
+  await claimProject(base);
+  const running = await transitionProject({ ...base, status:'running', stage:'implement', operationJournal });
+  const claim = { ...base, expectedRevision:running.state.revision, operationJournal, pid:101,
+    reconciled:true, isAlive:()=>false };
+  for (const change of [{ operationJournal:join(dir,'other.jsonl') }, { ownerId:'different' },
+    { policyRevision:'changed' }, { reconciled:false }]) {
+    await assert.rejects(resumeProject({ ...claim, ...change }), /same active session/u);
+  }
+  assert.deepEqual(await readState(dir), running.state);
+  const automatic = await resumeProject(claim);
+  assert.equal(automatic.result.operationJournal, operationJournal);
+  const manual = await resumeProject({ ...claim, pid:102, operationJournal:undefined, expectedRevision:automatic.state.revision });
+  assert.equal(manual.result.operationJournal, undefined);
 });
 
 test('progress in another project does not invalidate an inspected resume decision', async t => {
@@ -177,7 +224,7 @@ test('stop intent retains ownership until native work is drained and never becom
   await assert.rejects(claimProject({ ...base, taskId: 'P-2', ownerId: 'other' }), /unfinished/u);
   await assert.rejects(transitionProject({ ...base, status: 'running' }), /drained/u);
   await assert.rejects(resumeProject({ ...base, expectedRevision: stopping.state.revision, reconciled: true, isAlive: () => false }), /Stop is unfinished/u);
-  const stopped = await finishStopProject({ ...base, targetStatus: 'cancelled' });
+  const stopped = await finishStopProject({ ...base, targetStatus: 'cancelled', stopRevision: stopping.result.stopRevision });
   assert.equal(stopped.result.drained, true);
   assert.equal(stopped.result.status, 'cancelled');
 });
@@ -185,9 +232,9 @@ test('stop intent retains ownership until native work is drained and never becom
 test('a completion withdrawn after drain can pause and resume but a pause can never be upgraded', async t => {
   const base = { directory: await directory(t), project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
   await claimProject(base);
-  await beginStopProject({ ...base, targetStatus: 'completed' });
+  const completing = await beginStopProject({ ...base, targetStatus: 'completed' });
   await assert.rejects(finishStopProject({ ...base, ownerId: 'other', targetStatus: 'paused' }), /ownership changed/u);
-  const paused = await finishStopProject({ ...base, targetStatus: 'paused', reason: 'Inputs changed' });
+  const paused = await finishStopProject({ ...base, targetStatus: 'paused', reason: 'Inputs changed', stopRevision: completing.result.stopRevision });
   assert.equal(paused.result.stopIntent, 'paused');
   assert.equal(paused.result.status, 'paused');
   assert.equal(paused.result.drained, true);
@@ -195,6 +242,39 @@ test('a completion withdrawn after drain can pause and resume but a pause can ne
   await resumeProject({ ...base, expectedRevision: paused.state.revision });
   await beginStopProject({ ...base, targetStatus: 'paused' });
   await assert.rejects(finishStopProject({ ...base, targetStatus: 'completed' }), /Stop intent changed/u);
+});
+
+test('a stopped completion holds ownership until explicit reconciliation of an already saved card', async t => {
+  const dir = await directory(t);
+  const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
+  await claimProject(base);
+  const stopping = await beginStopProject({ ...base, targetStatus: 'completed' });
+  const next = { ...base, ownerId: 'replacement', pid: process.pid + 1, expectedRevision: stopping.state.revision };
+  await assert.rejects(markCompletionConflict({ ...next, isAlive: () => true }), /still live/u);
+  const uncertain = await markCompletionConflict({ ...next, isAlive: () => false });
+  assert.equal(uncertain.result.status, 'needs_reconcile');
+  assert.equal(uncertain.result.drained, false);
+  await assert.rejects(claimProject({ ...next, taskId: 'P-2', isAlive: () => false }), /reconcile/u);
+  await assert.rejects(confirmReconciledCompletion({ ...next, expectedRevision: uncertain.state.revision, reconciled: false }), /confirmation/u);
+  await assert.rejects(confirmReconciledCompletion({ ...next, expectedRevision: stopping.state.revision, reconciled: true }), /revision changed/u);
+  const confirmed = await confirmReconciledCompletion({ ...next, expectedRevision: uncertain.state.revision, reconciled: true, isAlive: () => false });
+  assert.equal(confirmed.result.status, 'completed');
+  assert.equal(confirmed.result.drained, true);
+  assert.equal(confirmed.result.completionReconcile, undefined);
+  assert.equal((await claimProject({ ...next, taskId: 'P-2', isAlive: () => false })).result.status, 'running');
+});
+
+test('legacy completed state with an active card becomes uncertain and resumes only with reconciliation', async t => {
+  const dir = await directory(t);
+  const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
+  await claimProject(base);
+  const completed = await stopProject(base, 'completed');
+  const next = { ...base, ownerId: 'replacement', pid: process.pid + 1, expectedRevision: completed.state.revision, isAlive: () => false };
+  const uncertain = await markCompletionConflict(next);
+  await assert.rejects(resumeProject({ ...next, expectedRevision: uncertain.state.revision }), /reconciled/u);
+  const resumed = await resumeProject({ ...next, expectedRevision: uncertain.state.revision, reconciled: true });
+  assert.equal(resumed.result.status, 'running');
+  assert.equal(resumed.result.completionReconcile, undefined);
 });
 
 test('drained pause can transfer to a new native session in the same process without letting the old owner mutate it', async t => {
@@ -224,9 +304,9 @@ test('a later cancellation cannot be overwritten by completion of an earlier pau
   const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
   await claimProject(base);
   await beginStopProject({ ...base, targetStatus: 'paused' });
-  await beginStopProject({ ...base, targetStatus: 'cancelled' });
+  const cancelling = await beginStopProject({ ...base, targetStatus: 'cancelled' });
   await assert.rejects(finishStopProject({ ...base, targetStatus: 'paused' }), /Stop intent changed/u);
-  const stopped = await finishStopProject({ ...base, targetStatus: 'cancelled' });
+  const stopped = await finishStopProject({ ...base, targetStatus: 'cancelled', stopRevision: cancelling.result.stopRevision });
   assert.equal(stopped.result.status, 'cancelled');
 });
 
@@ -250,6 +330,190 @@ test('uncertain execution cannot be cleared through ordinary claim or transition
   assert.equal(resumed.result.status, 'running');
 });
 
+test('supervisor interruption keeps cancellation intent and requires explicit reconciliation', async t => {
+  const dir = await directory(t);
+  const project = await directory(t);
+  const base = { directory: dir, project, taskId: 'P-1', policyRevision: 'r', ownerId: 'first', pid: 12345 };
+  const journal = join(dir, 'operation.jsonl');
+  await claimProject(base);
+  await transitionProject({ ...base, status: 'running', stage: 'implement', sessionPath: join(dir, 'session.jsonl'),
+    operationJournal: journal });
+
+  const input = { directory: dir, project, journal, exitedPids: [12345], signal: 'SIGTERM', isAlive: () => false };
+  assert.equal(await markInterruptedRecovery({ ...input, exitedPids: [12346] }), null);
+  assert.equal(await markInterruptedRecovery({ ...input, journal: join(dir, 'other.jsonl') }), null);
+  assert.equal(await markInterruptedRecovery({ ...input, isAlive: () => true }), null);
+  assert.equal((await readState(dir)).projects[project].status, 'running');
+
+  const saved = await markInterruptedRecovery(input);
+  const record = saved.state.projects[project];
+  assert.equal(record.status, 'needs_reconcile');
+  assert.equal(record.stopIntent, 'cancelled');
+  assert.equal(record.interruptionSignal, 'SIGTERM');
+  assert.equal(record.drained, false);
+  assert.equal(record.pid, 12345);
+  assert.equal(record.operationJournal, journal);
+  assert.equal(record.stage, 'implement');
+  assert.equal(recoveryCandidates(saved.state, () => false)[0].action, 'reconcile');
+  await assert.rejects(claimProject({ ...base, ownerId: 'replacement', pid: 12346, isAlive: () => false }), /reconcile/);
+  const next = { ...base, ownerId: 'replacement', pid: 12346, expectedRevision: saved.state.revision,
+    isAlive: () => false };
+  await assert.rejects(resumeProject({ ...next, reconciled: true, operationJournal: journal }), /Automatic recovery/);
+  await assert.rejects(resumeProject(next), /reconciled/);
+  const resumed = await resumeProject({ ...next, reconciled: true });
+  assert.equal(resumed.result.status, 'running');
+  assert.equal(resumed.result.stopIntent, undefined);
+  assert.equal(resumed.result.interruptionSignal, undefined);
+  assert.equal(resumed.result.operationJournal, undefined);
+});
+
+async function inspectedCrash(t) {
+  const directoryPath = await directory(t);
+  const project = await directory(t);
+  const owner = { directory: directoryPath, project, taskId: 'P-1', policyRevision: 'r', ownerId: 'first', pid: 12345 };
+  const journal = join(directoryPath, 'operation.jsonl');
+  await claimProject(owner);
+  const crash = await transitionProject({ ...owner, status: 'running', operationJournal: journal });
+  const interruption = { directory: directoryPath, project, journal, exitedPids: [12344, 12345], signal: 'SIGTERM',
+    isAlive: () => false, crashRevision: crash.state.revision };
+  return { owner, interruption };
+}
+
+test('confirmed cancellation fences the crash before testing drain and still requires file reconciliation', async t => {
+  const { owner, interruption } = await inspectedCrash(t);
+  const other = await directory(t);
+  let pending;
+  const saved = await markInterruptedRecovery({ ...interruption, confirmDrain: async ownerId => {
+    pending = (await readState(owner.directory)).projects[owner.project];
+    await claimProject({ ...owner, project: other, ownerId: 'other', pid: 54321 });
+    return ownerId === owner.ownerId;
+  } });
+  assert.deepEqual([pending.status, pending.stopIntent, pending.drained], ['needs_reconcile', 'cancelled', false]);
+  assert.deepEqual([saved.result.status, saved.result.interruptionSignal, saved.result.drained], ['cancelled', 'SIGTERM', true]);
+  assert.equal(saved.state.projects[other].status, 'running');
+  assert.equal(saved.result.operationJournal, interruption.journal);
+  assert.equal(recoveryCandidates(saved.state, pid => pid === 54321)[0].action, 'reconcile');
+  const next = { ...owner, ownerId: 'other', pid: 12346, expectedRevision: saved.state.revision, isAlive: () => false };
+  await assert.rejects(claimProject({ ...next, taskId: 'P-2' }), /reconcile/);
+  await assert.rejects(resumeProject(next), /reconciled/);
+  await assert.rejects(resumeProject({ ...next, reconciled: true, operationJournal: interruption.journal }), /Automatic recovery/);
+  const resumed = await resumeProject({ ...next, reconciled: true });
+  assert.equal(resumed.result.status, 'running');
+  assert.equal(resumed.result.interruptionSignal, undefined);
+  assert.equal(resumed.result.operationJournal, undefined);
+});
+
+test('unknown or nonempty native work, stale crash inspection and disconnect cannot confirm cancellation', async t => {
+  for (const condition of ['error', 'busy', 'unknown', 'stale', 'disconnect']) {
+    const { owner, interruption } = await inspectedCrash(t);
+    if (condition === 'stale') await setPriority({ ...owner, priority: 12 });
+    if (condition === 'disconnect') interruption.signal = 'SIGHUP';
+    let scanned = false;
+    const saved = await markInterruptedRecovery({ ...interruption, confirmDrain: async () => {
+      scanned = true;
+      if (condition === 'error') throw new Error('Scanner unavailable');
+      if (condition === 'unknown') return 'unknown';
+      return condition !== 'busy';
+    } });
+    assert.equal(scanned, !['stale', 'disconnect'].includes(condition));
+    assert.equal(saved.result.status, 'needs_reconcile');
+    assert.equal(saved.result.drained, false);
+    assert.equal(saved.result.stopIntent, condition === 'disconnect' ? undefined : 'cancelled');
+  }
+});
+
+test('a late drain proof cannot overwrite a changed owner or certify a recycled PID of an earlier attempt', async t => {
+  for (const reuse of [false, true]) {
+    const { owner, interruption } = await inspectedCrash(t);
+    await assert.rejects(markInterruptedRecovery({ ...interruption, isAlive: pid => reuse && pid === 12344,
+      confirmDrain: async () => {
+        if (!reuse) {
+          const state = await readState(owner.directory);
+          await resumeProject({ ...owner, ownerId: 'next', pid: 12346, expectedRevision: state.revision,
+            reconciled: true, isAlive: () => false });
+        }
+        return true;
+      } }), /ownership changed during drain/);
+    const current = (await readState(owner.directory)).projects[owner.project];
+    assert.equal(current.ownerId, reuse ? 'first' : 'next');
+    assert.equal(current.drained, false);
+    assert.equal(current.status, reuse ? 'needs_reconcile' : 'running');
+  }
+});
+
+test('a disconnect is distinct from cancellation and an unrelated owner is never marked', async t => {
+  const dir = await directory(t);
+  const project = await directory(t);
+  const other = await directory(t);
+  const base = { directory: dir, project, taskId: 'P-1', policyRevision: 'r', ownerId: 'first', pid: 12345 };
+  const journal = join(dir, 'operation.jsonl');
+  await claimProject(base);
+  await transitionProject({ ...base, status: 'running', operationJournal: journal });
+  await claimProject({ ...base, project: other, ownerId: 'second', pid: 12346 });
+  const [disconnected] = await Promise.all([
+    markInterruptedRecovery({ directory: dir, project, journal, exitedPids: [12345], signal: 'SIGHUP',
+      isAlive: () => false }),
+    setPriority({ directory: dir, project: other, priority: 12 }),
+  ]);
+  assert.equal(disconnected.result.status, 'needs_reconcile');
+  assert.equal(disconnected.result.interruptionSignal, 'SIGHUP');
+  assert.equal(disconnected.result.stopIntent, undefined);
+  assert.equal(disconnected.result.drained, false);
+  const state = await readState(dir);
+  assert.equal(state.projects[other].status, 'running');
+  assert.equal(state.projects[other].priority, 12);
+});
+
+test('a concurrent resume and launcher interruption cannot both acquire the old owner', async t => {
+  for (let iteration = 0; iteration < 4; iteration++) {
+    const dir = await directory(t);
+    const project = await directory(t);
+    const base = { directory: dir, project, taskId: 'P-1', policyRevision: 'r', ownerId: 'first', pid: 12345 };
+    const journal = join(dir, 'operation.jsonl');
+    await claimProject(base);
+    const observed = await transitionProject({ ...base, status: 'running', operationJournal: journal });
+    const [interrupted, resumed] = await Promise.allSettled([
+      markInterruptedRecovery({ directory: dir, project, journal, exitedPids: [12345], signal: 'SIGTERM',
+        isAlive: () => false }),
+      resumeProject({ ...base, ownerId: 'next', pid: 12346, expectedRevision: observed.state.revision,
+        reconciled: true, isAlive: () => false }),
+    ]);
+    const interruptionSaved = interrupted.status === 'fulfilled' && interrupted.value !== null;
+    const resumeSaved = resumed.status === 'fulfilled';
+    assert.notEqual(interruptionSaved, resumeSaved);
+    const record = (await readState(dir)).projects[project];
+    if (interruptionSaved) {
+      assert.equal(record.ownerId, 'first');
+      assert.equal(record.status, 'needs_reconcile');
+      assert.equal(record.stopIntent, 'cancelled');
+      assert.equal(record.drained, false);
+    } else {
+      assert.equal(record.ownerId, 'next');
+      assert.equal(record.status, 'running');
+      assert.equal(record.stopIntent, undefined);
+      assert.equal(record.interruptionSignal, undefined);
+    }
+  }
+});
+
+test('a launcher signal never rewrites an in-progress or finished stop', async t => {
+  for (const targetStatus of ['paused', 'cancelled', 'completed']) {
+    const dir = await directory(t);
+    const project = await directory(t);
+    const base = { directory: dir, project, taskId: 'P-1', policyRevision: 'r', ownerId: 'first', pid: 12345 };
+    const journal = join(dir, 'operation.jsonl');
+    await claimProject(base);
+    await transitionProject({ ...base, status: 'running', operationJournal: journal });
+    const stopping = await beginStopProject({ ...base, targetStatus });
+    const input = { directory: dir, project, journal, exitedPids: [12345], signal: 'SIGTERM', isAlive: () => false };
+    assert.equal(await markInterruptedRecovery(input), null);
+    assert.deepEqual((await readState(dir)).projects[project], stopping.result);
+    const stopped = await finishStopProject({ ...base, targetStatus, stopRevision: stopping.result.stopRevision });
+    assert.equal(await markInterruptedRecovery(input), null);
+    assert.deepEqual((await readState(dir)).projects[project], stopped.result);
+  }
+});
+
 test('malformed persisted state fails closed rather than losing project ownership', async t => {
   for (const invalid of [
     { schemaVersion: 1, revision: 1, projects: [] },
@@ -271,8 +535,7 @@ test('work assessment survives waiting, drain and explicit recovery without weak
   assert.equal(waiting.result.workAssessment.risk, 'high');
   await assert.rejects(transitionProject({ ...base, status: 'running', workAssessment: { risk: 'low' } }), /Work type/u);
   assert.equal((await readState(dir)).revision, waiting.state.revision);
-  await beginStopProject({ ...base, targetStatus: 'paused' });
-  const paused = await finishStopProject({ ...base, targetStatus: 'paused' });
+  const paused = await stopProject(base, 'paused');
   const recovered = await resumeProject({ ...base, expectedRevision: paused.state.revision });
   assert.equal(recovered.result.workAssessment.risk, 'high');
   assert.equal(recovered.result.stage, 'implement');

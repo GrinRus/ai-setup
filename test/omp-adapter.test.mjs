@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import { registerFlowExtension } from '../src/omp-adapter.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { attachProject, loadProjectContext } from '../src/project.mjs';
@@ -15,6 +17,24 @@ const model = (id, tier, extra = {}) => ({
   id: `subscription/${id}`, provider: 'subscription', modelId: id, accountId: 'account', poolId: id,
   tier, capabilities: ['code', 'tools'], enabled: true, billing: 'subscription', physicalModel: id, ...extra,
 });
+
+// Test hosts must use their own injected launch parameters. When tests are
+// run by an OMP task, these variables belong to the live coordinator and its
+// journal. registerFlowExtension reads its defaults synchronously, so restore
+// the caller's environment immediately after constructing the fixture.
+function registerFixture(pi, dependencies) {
+  const keys = ['AI_SETUP_STAGE', 'AI_SETUP_WORK_ASSESSMENT', 'AI_SETUP_WORK_HINTS', 'AI_SETUP_CONNECT_ONLY', 'AI_SETUP_JOURNAL', 'AI_SETUP_RECOVERY'];
+  const saved = new Map(keys.map(key => [key, process.env[key]]));
+  try {
+    for (const key of keys) delete process.env[key];
+    return registerFlowExtension(pi, dependencies);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
 
 function host(options = {}) {
   const configured = options.models ?? [model('cheap', 'economy'), model('worker', 'standard'), model('worker-2', 'standard'), model('strong', 'strong'), model('reviewer', 'strong')];
@@ -49,8 +69,10 @@ function host(options = {}) {
   let configReads = 0;
   let activeId = options.noActive ? null : 'TASK-1';
   let taskRevision = 0;
-  const taskRecords = new Map((options.tasks ?? (activeId ? [{ id: activeId, title: 'Fixture task', section: 'Сейчас',
-    body: `# ${activeId} — Fixture task\n\nResult: checked change.\nApproach agreed.\n`, path: 'BACKLOG.md' }] : [])).map(task => [task.id, structuredClone(task)]));
+  const savedDone = runtimeState.projects['/project']?.status === 'completed' ? runtimeState.projects['/project'].taskId : null;
+  const initialId = activeId ?? savedDone;
+  const taskRecords = new Map((options.tasks ?? (initialId ? [{ id: initialId, title: 'Fixture task', section: activeId ? 'Сейчас' : 'Готово',
+    body: `# ${initialId} — Fixture task\n\nResult: checked change.\nApproach agreed.\n`, path: 'BACKLOG.md' }] : [])).map(task => [task.id, structuredClone(task)]));
   const inventory = () => ({ revision: String(taskRevision).padStart(64, '0'), activeTaskId: activeId,
     activeTask: structuredClone(taskRecords.get(activeId) ?? null), taskSource: options.taskSource ?? { kind: 'backlog', path: 'BACKLOG.md' },
     tasks: [...taskRecords.values()].map(({ body, ...task }) => structuredClone(task)) });
@@ -126,10 +148,12 @@ function host(options = {}) {
   };
   const pi = {
     zod: { object: value => ({ shape: value }), enum: value => ({ values: value, optional() { return this; } }),
-      string: () => ({ optional() { return this; } }), array: () => ({ optional() { return this; } }) },
+      string: () => ({ optional() { return this; } }), boolean: () => ({ optional() { return this; } }),
+      array: () => ({ optional() { return this; } }) },
     registerTool: tool => tools.set(tool.name, tool), registerCommand: (name, command) => commands.set(name, command),
     on: (name, handler) => events.set(name, handler),
-    events: { on: (name, handler) => { bus.set(name, handler); return () => bus.delete(name); } },
+    events: { on: (name, handler) => { bus.set(name, handler); return () => bus.delete(name); },
+      emit: (name, payload) => options.onEvent?.(name, payload) },
     getAllTools: () => (options.toolMetadata ?? ['read', 'grep', 'glob', 'ask', 'fetch', 'web_search', 'bash'].map(name => ({ name, sourceInfo: { source: 'builtin' } }))),
     appendEntry: (customType, data) => { entries.push({ type: 'custom', customType, data: structuredClone(data) }); order.push('checkpoint'); },
     setModel: async value => {
@@ -140,17 +164,23 @@ function host(options = {}) {
       return true;
     },
   };
-  const adapter = registerFlowExtension(pi, {
+  const register = options.captureLaunchEnvironment ? registerFlowExtension : registerFixture;
+  const adapter = register(pi, {
     lookup, getSettingsScope: () => scope, now: () => clock,
-    initialStage: options.initialStage ?? 'plan',
+    initialStage: options.captureLaunchEnvironment ? options.initialStage : options.initialStage ?? 'plan',
     initialWork: options.initialWork,
-    connectOnly: options.connectOnly ?? false,
+    workHints: options.captureLaunchEnvironment ? options.workHints : options.workHints ?? false,
+    connectOnly: options.captureLaunchEnvironment ? options.connectOnly : options.connectOnly ?? false,
+    journalFile: options.journalFile,
+    inspectNativeProcesses: options.missingProcessInspector ? undefined : options.inspectNativeProcesses ?? (() => []),
+    reportAdmissionFailure: options.reportAdmissionFailure ?? (async () => {}),
     drainTimeoutMs: options.drainTimeoutMs ?? 100,
     preflightTimeoutMs: options.preflightTimeoutMs ?? 10_000,
     loadConfig: async () => { configReads++; await options.beforeLoadConfig?.(); return config; },
     loadContext: options.loadContext ?? (async () => ({ root: '/project', active: activeId ? { id: activeId } : null,
       context: options.contextText ?? 'ACTIVE BACKLOG APPROACH',
       taskRevision: inventory().revision,
+      requiredChecks: options.requiredChecks ?? [],
       ...(options.taskSource ? { taskSource: options.taskSource } : {}),
     })),
     fingerprintInputs: options.fingerprintInputs ?? (async () => 'a'.repeat(64)),
@@ -195,6 +225,17 @@ function host(options = {}) {
         Object.assign(runtimeState.projects['/project'], details);
         await options.afterStage?.(details);
       },
+      settleWaiting: async (_ctx, details) => {
+        const record = runtimeState.projects['/project'];
+        if (record.status !== 'waiting' || record.ownerId !== details.ownerId ||
+            record.taskId !== details.taskId || record.stage !== details.stage ||
+            record.sessionPath !== details.sessionPath || record.policyRevision !== details.policyRevision) {
+          throw new Error('The saved quota wait changed before native work was drained');
+        }
+        record.drained = true;
+        runtimeState.revision++;
+        transitions.push({ ...details, status: 'waiting', drained: true });
+      },
       beginStop: async (_ctx, details) => {
         const record = { ...details, status: 'stopping', stopIntent: details.targetStatus, drained: false };
         transitions.push(record); order.push('stopping');
@@ -202,12 +243,30 @@ function host(options = {}) {
         Object.assign(runtimeState.projects['/project'], record);
       },
       endStop: async (_ctx, details) => {
+        await options.beforeEndStop?.(details);
         const record = { ...details, status: details.targetStatus, drained: true };
         transitions.push(record); order.push(record.status);
         runtimeState.revision++;
         Object.assign(runtimeState.projects['/project'], record);
       },
       readState: async () => structuredClone(runtimeState),
+      markCompletionConflict: async (_ctx, details) => {
+        const record = runtimeState.projects['/project'];
+        if (runtimeState.revision !== details.expectedRevision || !record || record.taskId !== details.taskId) throw new Error('State revision changed');
+        if (!(record.status === 'completed' || record.status === 'stopping' && record.stopIntent === 'completed')) throw new Error('No interrupted completion');
+        runtimeState.revision++;
+        Object.assign(record, { status: 'needs_reconcile', drained: false, completionReconcile: true });
+        return { state: structuredClone(runtimeState), result: structuredClone(record) };
+      },
+      confirmReconciledCompletion: async (_ctx, details) => {
+        const record = runtimeState.projects['/project'];
+        if (runtimeState.revision !== details.expectedRevision || !record || record.taskId !== details.taskId ||
+            record.status !== 'needs_reconcile' || !record.completionReconcile || !details.reconciled) throw new Error('Completion reconciliation changed');
+        runtimeState.revision++;
+        Object.assign(record, { status: 'completed', drained: true });
+        delete record.completionReconcile;
+        return { state: structuredClone(runtimeState), result: structuredClone(record) };
+      },
       resume: async (_ctx, details) => {
         if (details.expectedRevision !== runtimeState.revision) throw new Error('State revision changed; inspect /flow-resume again.');
         if (runtimeState.projects['/project'].status === 'completed') throw new Error('Task is completed');
@@ -215,6 +274,7 @@ function host(options = {}) {
         if (runtimeState.projects['/project'].status === 'needs_reconcile' && !details.reconciled) throw new Error('Requires --reconciled');
         runtimeState.revision++;
         Object.assign(runtimeState.projects['/project'], details, { status: 'running' });
+        delete runtimeState.projects['/project'].completionReconcile;
       },
     },
   });
@@ -237,6 +297,161 @@ const headroom = (poolId, remainingFraction, offset = 0) => ({
   windows: [{ id: 'daily', remainingFraction, resetAt: new Date(instant + 86_400_000).toISOString() }],
 });
 
+test('fixture admission ignores a live coordinator environment and preserves explicit inputs', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ai-setup-test-env-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const journal = join(directory, 'live-journal.jsonl');
+  const sentinel = 'outside the test fixture\n';
+  await writeFile(journal, sentinel, { mode: 0o600 });
+  const inherited = {
+    AI_SETUP_STAGE: 'invalid-live-stage',
+    AI_SETUP_WORK_ASSESSMENT: 'invalid-live-assessment',
+    AI_SETUP_CONNECT_ONLY: '1',
+    AI_SETUP_JOURNAL: journal,
+    AI_SETUP_RECOVERY: 'invalid-live-ticket',
+  };
+  const saved = new Map(Object.keys(inherited).map(key => [key, process.env[key]]));
+  let ordinary, explicit;
+  try {
+    Object.assign(process.env, inherited);
+    ordinary = host({ noActive: true, current: 'strong', quotas: [headroom('strong', 0.1), headroom('reviewer', 0.9)] });
+    explicit = host({ initialWork: 'feature', current: 'worker', quotas: [headroom('worker-2', 0.8)] });
+    assert.deepEqual(Object.fromEntries(Object.keys(inherited).map(key => [key, process.env[key]])), inherited);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  await ordinary.events.get('before_agent_start')({ systemPrompt: [] }, ordinary.ctx);
+  await explicit.events.get('before_agent_start')({ systemPrompt: [] }, explicit.ctx);
+  assert.equal(ordinary.ctx.models.current().id, 'reviewer');
+  assert.equal(explicit.ctx.models.current().id, 'worker-2');
+  assert.equal(explicit.adapter.status(explicit.ctx).workAssessment.type, 'implementation');
+  assert.equal(await readFile(journal, 'utf8'), sentinel);
+});
+
+test('a real adapter captures the stage and work assessment supplied at launch', async () => {
+  const launch = {
+    AI_SETUP_STAGE: 'implement',
+    AI_SETUP_WORK_ASSESSMENT: JSON.stringify({ type: 'implementation', complexity: 'medium', risk: 'medium', uncertainty: 'low' }),
+    AI_SETUP_CONNECT_ONLY: '0',
+    AI_SETUP_JOURNAL: '',
+    AI_SETUP_RECOVERY: '',
+  };
+  const saved = new Map(Object.keys(launch).map(key => [key, process.env[key]]));
+  let h;
+  try {
+    Object.assign(process.env, launch);
+    h = host({ captureLaunchEnvironment: true, current: 'worker' });
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  assert.equal(h.adapter.status(h.ctx).stage, 'implement');
+  assert.deepEqual(h.adapter.status(h.ctx).workAssessment,
+    { type: 'implementation', complexity: 'medium', risk: 'medium', uncertainty: 'low' });
+});
+
+test('work profile hints follow the current assessment without relaxing admission', async () => {
+  const marker = 'ai-setup work profile guidance:';
+  const ordinary = host({ noActive: true, initialWork: 'feature' });
+  const base = await ordinary.events.get('before_agent_start')({ systemPrompt: [] }, ordinary.ctx);
+  assert.ok(!base.systemPrompt.join('\n').includes(marker));
+
+  const h = host({ noActive: true, initialWork: 'feature', workHints: true });
+  const start = await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  const prompt = start.systemPrompt.join('\n');
+  assert.match(prompt, /ai-setup work profile guidance: Current complexity minimum: medium; risk minimum: medium; uncertainty: low\./);
+  assert.match(prompt, /launch assessment applies even when no task is active and also applies to the next task/);
+  assert.match(prompt, /Profiles needing no reassessment reason: feature\./);
+  assert.match(prompt, /Profiles needing a substantive reassessment reason: investigate, design, high-risk\./);
+  const rejected = await taskCall(h, { action: 'activate', title: 'Too small', body: 'Agreed.', work: 'quick' });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.details.reason, /cannot lower declared task complexity or risk/);
+  assert.equal(h.claims(), 0);
+
+  const activated = await taskCall(h, { action: 'activate', id: 'TASK-1', title: 'Feature', body: 'Agreed.', work: 'feature' });
+  assert.equal(activated.isError, false);
+  assert.match(h.additionalContexts.at(-1), /ai-setup work profile guidance:/);
+  assert.match(h.additionalContexts.at(-1), /Current complexity minimum: medium; risk minimum: medium/);
+  await verify(h);
+  await h.adapter.applyStage(h.ctx, 'review');
+  assert.equal((await taskCall(h, { action: 'finish', progress: '- Checked.' })).isError, false);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  const next = await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  assert.match(next.systemPrompt.join('\n'), /launch assessment applies even when no task is active and also applies to the next task/);
+  assert.equal((await taskCall(h, { action: 'activate', title: 'Next task', body: 'Agreed.', work: 'quick' })).isError, true);
+
+  const cold = host({ noActive: true, initialWork: 'feature', workHints: true, entries: h.entries, runtimeState: h.runtimeState });
+  const restored = await cold.events.get('before_agent_start')({ systemPrompt: [] }, cold.ctx);
+  assert.match(restored.systemPrompt.join('\n'), /Profiles needing no reassessment reason: feature\./);
+  assert.equal((await taskCall(cold, { action: 'activate', title: 'Cold task', body: 'Agreed.', work: 'quick' })).isError, true);
+
+  const savedDiscussion = host({ noActive: true, initialWork: 'quick', workHints: true });
+  await savedDiscussion.events.get('before_agent_start')({ systemPrompt: [] }, savedDiscussion.ctx);
+  const strengthened = host({ noActive: true, initialWork: 'feature', workHints: true, entries: savedDiscussion.entries });
+  const strengthenedPrompt = (await strengthened.events.get('before_agent_start')({ systemPrompt: [] }, strengthened.ctx)).systemPrompt.join('\n');
+  assert.match(strengthenedPrompt, /Current complexity minimum: medium; risk minimum: medium/);
+  assert.match(strengthenedPrompt, /Profiles needing no reassessment reason: feature\./);
+
+  const open = host({ noActive: true, workHints: true });
+  const openPrompt = (await open.events.get('before_agent_start')({ systemPrompt: [] }, open.ctx)).systemPrompt.join('\n');
+  assert.match(openPrompt, /No work assessment is currently declared/);
+  assert.match(openPrompt, /Profiles needing no reassessment reason: quick, feature, investigate, design, high-risk\./);
+  const classified = await open.tools.get('flow_stage').execute('classify', { stage: 'plan', work: 'feature' }, undefined, undefined, open.ctx);
+  assert.equal(classified.isError, false);
+  assert.match(open.additionalContexts.at(-1), /Profiles needing no reassessment reason: feature\./);
+  const child = host({ agent: { kind: 'sub', id: 'Worker' }, workHints: true });
+  const childPrompt = (await child.events.get('before_agent_start')({ systemPrompt: [] }, child.ctx)).systemPrompt.join('\n');
+  assert.ok(!childPrompt.includes(marker));
+});
+
+test('standard launcher forwards opt-in guidance to the adapter in the child process', async t => {
+  if (process.platform === 'win32') return t.skip('Executable fixture uses a POSIX shebang.');
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'ai-setup-hint-launch-')));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const project = join(base, 'project');
+  const bin = join(base, 'bin');
+  const profile = join(base, 'profile.json');
+  await mkdir(project);
+  await mkdir(bin);
+  execFileSync('git', ['init', '-q', project]);
+  const cli = new URL('../src/cli.mjs', import.meta.url).pathname;
+  execFileSync(process.execPath, [cli, 'init', project]);
+  await writeFile(profile, JSON.stringify({ schemaVersion: 1, models: [model('worker', 'standard')] }));
+  const fakeOmp = [
+    `#!${process.execPath}`,
+    "if (process.argv.includes('--version')) { console.log('omp/19.3.0'); process.exit(0); }",
+    '(async () => {',
+    `const {registerFlowExtension}=await import(${JSON.stringify(new URL('../src/omp-adapter.mjs', import.meta.url).href)});`,
+    `const {validateConfig}=await import(${JSON.stringify(new URL('../src/config.mjs', import.meta.url).href)});`,
+    `const instant=${instant};`,
+    `const model=${model.toString()};`,
+    `const registerFixture=${registerFixture.toString()};`,
+    `const host=${host.toString()};`,
+    "const h=host({noActive:true,captureLaunchEnvironment:true});",
+    "const result=await h.events.get('before_agent_start')({systemPrompt:[]},h.ctx);",
+    "const text=result.systemPrompt.join('\\n');",
+    "console.log(JSON.stringify({guidance:text.includes('ai-setup work profile guidance:'),profile:text.includes('Profiles needing no reassessment reason: feature.'),launch:text.includes('launch assessment applies even when no task is active')}));",
+    '})().catch(error => { console.error(error); process.exitCode = 1; });',
+  ].join('\n');
+  await writeFile(join(bin, 'omp'), fakeOmp, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AI_SETUP_STATE_DIR: join(base, 'state') };
+  delete env.AI_SETUP_WORK_HINTS;
+  for (const [value, expected] of [[undefined, false], ['1', true], ['0', false]]) {
+    if (value === undefined) delete env.AI_SETUP_WORK_HINTS;
+    else env.AI_SETUP_WORK_HINTS = value;
+    const output = execFileSync(process.execPath, [cli, 'start', project, '--config', profile, '--work', 'feature', '--no-auto-recover'],
+      { env, encoding: 'utf8' });
+    const observed = JSON.parse(output.trim());
+    assert.deepEqual(observed, { guidance: expected, profile: expected, launch: expected });
+  }
+});
+
 test('first admission ranks eligible models by quota even if the host already selected one', async () => {
   for (const [options, expected] of [
     [{ noActive: true, current: 'strong', quotas: [headroom('strong', 0.1), headroom('reviewer', 0.9)] }, 'reviewer'],
@@ -248,6 +463,131 @@ test('first admission ranks eligible models by quota even if the host already se
     assert.equal(h.ctx.models.current().id, expected);
     assert.equal(h.adapter.status(h.ctx).selected, 'subscription/' + expected);
   }
+});
+
+async function retryHost(extra = {}) {
+  const opts = {
+    models: [model('first', 'standard'), model('reserve', 'standard')],
+    config: { routing: { allowUnknown: false } },
+    quotas: [headroom('first', 0.9), headroom('reserve', 0.7)],
+    initialStage: 'implement', initialWork: 'quick', ...extra,
+  };
+  const h = host(opts);
+  const admission = await h.adapter.applyStage(h.ctx, 'implement');
+  assert.equal(admission.selected, 'subscription/first');
+  h.setClock(instant + 100);
+  const request = id => h.events.get('before_provider_request')({}, {
+    ...h.ctx, model: h.ctx.models.resolve('subscription/' + id),
+  });
+  const error = () => h.events.get('message_end')({ message: { role: 'assistant', stopReason: 'error' } }, h.ctx);
+  return { ...h, request, error };
+}
+
+test('native fallback rechecks the actual request without selecting a new model or polling every turn', async () => {
+  let reads = 0;
+  const h = await retryHost({ beforeReadUsage: () => { reads++; } });
+  await h.request('first');
+  assert.equal(reads, 1);
+  h.setQuotas([headroom('first', 0, 100), headroom('reserve', 0.6, 100)]);
+  await h.request('reserve');
+  await h.request('reserve');
+  assert.equal(reads, 2);
+  assert.equal(h.aborted(), 0);
+  assert.equal(h.switched.length, 1);
+  assert.equal(h.adapter.status(h.ctx).selected, 'subscription/reserve');
+  assert.ok(h.entries.at(-1).data.quotas.some(q => q.poolId === 'first' && q.windows[0].remainingFraction === 0));
+});
+
+test('exhaustion during native fallback commits the quota wait before aborting', async () => {
+  const h = await retryHost();
+  h.error();
+  h.setQuotas([headroom('first', 0, 100), headroom('reserve', 0, 100)]);
+  await h.request('reserve');
+  const route = h.adapter.status(h.ctx);
+  assert.equal(route.status, 'waiting');
+  assert.deepEqual(route.admittedRouting.modelIds, []);
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope).default, []);
+  assert.equal(h.runtimeState.projects['/project'].status, 'waiting');
+  assert.equal(h.claims(), 1);
+  assert.equal(h.aborted(), 1);
+  assert.equal(h.switched.length, 1);
+});
+
+test('a same-model retry or depleted alternative cannot borrow another candidate’s headroom', async () => {
+  for (const id of ['first', 'reserve']) {
+    const h = await retryHost();
+    h.error();
+    h.setQuotas(['first', 'reserve'].map(pool => headroom(pool, pool === id ? 0 : 0.6, 100)));
+    await h.request(id);
+    assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+    assert.equal(h.aborted(), 1);
+    assert.equal(h.switched.length, 1);
+  }
+});
+
+test('a plan exhausted before admission cannot enter the native fallback chain through an alias', async () => {
+  const h = host({
+    models: [model('first', 'standard'), model('second', 'standard', { poolId: 'first', physicalModel: 'first' }),
+      model('reserve', 'standard')],
+    config: { routing: { allowUnknown: false } },
+    quotas: [headroom('first', 0), headroom('reserve', 0.6)],
+    initialWork: 'quick',
+  });
+  const route = await h.adapter.applyStage(h.ctx, 'implement');
+  assert.equal(route.selected, 'subscription/reserve');
+  assert.deepEqual(route.admittedRouting.modelIds, ['subscription/reserve']);
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope).default, ['subscription/reserve']);
+});
+
+test('a native retry after an aborted response rechecks the shared plan, including aliases', async () => {
+  const h = await retryHost({
+    models: [model('first', 'standard'), model('second', 'standard', { poolId: 'first', physicalModel: 'first' })],
+    quotas: [headroom('first', 0.9)],
+  });
+  h.events.get('message_end')({ message: { role: 'assistant', stopReason: 'aborted' } }, h.ctx);
+  assert.equal(h.aborted(), 0);
+  h.setQuotas([headroom('first', 0, 100)]);
+  await h.request('first');
+  assert.equal(h.aborted(), 1);
+  assert.equal(h.adapter.status(h.ctx).status, 'waiting');
+  assert.deepEqual(h.adapter.status(h.ctx).rejected.map(row => row.modelId), ['subscription/first', 'subscription/second']);
+});
+
+test('cancellation or a settled native turn during fallback preflight cannot become a quota wait', async () => {
+  for (const command of ['flow-cancel', 'flow-pause', 'settled']) {
+    const reading = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let reads = 0;
+    const h = await retryHost({ beforeReadUsage: async () => {
+      if (++reads === 2) {
+        reading.resolve();
+        await release.promise;
+      }
+    } });
+    h.setIdle(false);
+    h.setQuotas([headroom('first', 0, 100), headroom('reserve', 0, 100)]);
+    const pending = h.request('reserve');
+    await reading.promise;
+    const stop = command === 'settled' ? undefined : h.commands.get(command).handler('', h.ctx);
+    h.setIdle(true);
+    release.resolve();
+    await Promise.all([pending, stop]);
+    assert.ok(!h.transitions.some(row => row.status === 'waiting'));
+    if (command === 'settled') assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+    else {
+      assert.equal(h.transitions.at(-1).status, command === 'flow-cancel' ? 'cancelled' : 'paused');
+      assert.equal(h.runtimeState.projects['/project'].drained, true);
+    }
+  }
+});
+
+test('fallback cannot broaden the original chain even if another model recovered', async () => {
+  const h = await retryHost({ quotas: [headroom('first', 0.9), headroom('reserve', 0)] });
+  h.setQuotas([headroom('first', 0, 100), headroom('reserve', 1, 100)]);
+  await h.request('reserve');
+  assert.equal(h.aborted(), 1);
+  assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+  assert.deepEqual(h.adapter.status(h.ctx).admittedRouting.modelIds, ['subscription/first']);
 });
 
 test('same-phase stickiness starts after admission and ends on exhaustion', async () => {
@@ -325,6 +665,123 @@ test('classified high-risk work reserves a different physical reviewer outside e
   assert.equal(review.status, 'selected');
   assert.equal(h.config.models.find(model => model.id === review.selected).physicalModel, reserved);
   assert.ok(review.fallback.every(candidate => !writing.authorPhysicalModels.includes(h.config.models.find(model => model.id === candidate.id).physicalModel)));
+});
+
+const twoModelWork = () => ({ initialWork: 'feature', models: [model('writer', 'standard'), model('reviewer', 'strong')],
+  quotas: [headroom('writer', 0.8), headroom('reviewer', 0.6)] });
+const escalate = (h, extra = {}, signal) =>
+  h.tools.get('flow_stage').execute('ask-strong', { stage: 'escalate', ...extra }, signal, undefined, h.ctx);
+
+test('denied optional escalation keeps a freshly checked writer and the independent reviewer in the same session', async () => {
+  for (const workHints of [false, true]) {
+    const h = host({ ...twoModelWork(), workHints });
+    const initial = await h.adapter.applyStage(h.ctx, 'implement');
+    const rejected = await escalate(h);
+    assert.equal(rejected.isError, true);
+    assert.equal(rejected.details.status, 'blocked');
+    assert.equal(rejected.details.code, 'reviewer-conflict');
+    assert.equal(rejected.details.requestedStage, 'escalate');
+    assert.equal(rejected.details.continued, true);
+    assert.equal(rejected.details.stage, 'implement');
+    assert.equal(h.aborted(), 0);
+    assert.deepEqual(rejected.details.authorPhysicalModels, ['writer']);
+    assert.deepEqual(rejected.details.reviewReserve, initial.reviewReserve);
+    assert.deepEqual(rejected.details.workAssessment, initial.workAssessment);
+    assert.deepEqual(rejected.details.admittedRouting.modelIds, ['subscription/writer']);
+    assert.ok(h.transitions.every(t => t.status === 'running' && t.stage === 'implement'));
+    assert.equal(h.adapter.status(h.ctx).status, 'selected');
+    assert.equal(await h.events.get('tool_call')({ toolName: 'edit' }, h.ctx), undefined);
+    const verified = await h.adapter.applyStage(h.ctx, 'verify');
+    assert.equal(verified.selected, 'subscription/writer');
+    const review = await h.adapter.applyStage(h.ctx, 'review');
+    assert.equal(review.selected, 'subscription/reviewer');
+    assert.equal((await h.events.get('tool_call')({ toolName: 'edit' }, h.ctx)).block, true);
+  }
+});
+
+test('declining optional escalation during routine work retains its stage and the feature floor', async () => {
+  const h = host(twoModelWork());
+  const initial = await h.adapter.applyStage(h.ctx, 'routine');
+  const { details } = await escalate(h, { escalationRequired: false });
+  assert.equal(details.continued, true);
+  assert.equal(details.admittedRouting.stage, 'routine');
+  assert.deepEqual(details.workAssessment, initial.workAssessment);
+  assert.deepEqual(details.reviewReserve, initial.reviewReserve);
+  assert.equal(h.aborted(), 0);
+});
+
+test('a settled worker does not reset the one optional refusal per coordinator phase', async () => {
+  const h = host(twoModelWork());
+  await h.adapter.applyStage(h.ctx, 'implement');
+  assert.equal((await escalate(h)).details.continued, true);
+  const event = { agent: 'task', parentToolCallId: 'after-decline', itemIndex: 0, id: 'after-decline-worker' };
+  const child = await h.events.get('before_subagent_spawn')(event, h.ctx);
+  assert.deepEqual(child.model, ['subscription/writer']);
+  h.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  h.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+  const result = await escalate(h);
+  assert.notEqual(result.details.continued, true);
+  assert.equal(h.transitions.at(-1).status, 'waiting');
+  assert.equal(h.aborted(), 1);
+});
+
+test('mandatory, repeated and reassessed escalation stop rather than silently relaxing the request', async () => {
+  for (const mode of ['required', 'repeat', 'reassess', 'operator']) {
+    const h = host(twoModelWork());
+    await h.adapter.applyStage(h.ctx, 'implement');
+    if (mode === 'repeat') {
+      assert.equal((await escalate(h)).details.continued, true);
+      await h.adapter.applyStage(h.ctx, 'implement');
+    }
+    if (mode === 'operator') await h.commands.get('flow-stage').handler('escalate', h.ctx);
+    else {
+      const request = mode === 'reassess' ? { work: 'high-risk', reason: 'Found a persistent data change.' } :
+        { escalationRequired: mode === 'required' };
+      const result = await escalate(h, request);
+      assert.equal(result.isError, true);
+      assert.notEqual(result.details.continued, true);
+      if (mode === 'reassess') assert.equal(result.details.workAssessment.risk, 'high');
+    }
+    assert.equal(h.aborted(), 1, mode);
+    assert.equal(h.transitions.at(-1).status, 'waiting', mode);
+    assert.deepEqual(h.adapter.status(h.ctx).admittedRouting.modelIds, []);
+  }
+});
+
+test('unavailable writer, unknown quota, changed authentication and cancellation cannot authorize escalation recovery', async () => {
+  for (const mode of ['writer', 'reviewer', 'unknown', 'auth', 'billing', 'missing', 'abort', 'session']) {
+    const control = new AbortController();
+    let reads = 0;
+    const h = host({ ...twoModelWork(), beforeReadUsage() {
+      reads++;
+      if (reads !== 3) return;
+      if (mode === 'abort') control.abort();
+      if (mode === 'session') h.setSession('other', '/different');
+      if (mode === 'writer' || mode === 'reviewer') h.setQuotas(['writer', 'reviewer'].map(id => headroom(id, mode === id ? 0 : 0.5)));
+      if (mode === 'auth') h.ctx.modelRegistry.authStorage.credentials.hasSubscription = () => false;
+      if (mode === 'missing') h.setQuotas([]);
+      if (mode === 'billing') h.setBillingEvidence([{ poolId: 'writer', source: 'omp:openai-codex',
+        observedAt: new Date(instant).toISOString(), subscription: false }]);
+      if (mode === 'unknown') h.setClock(instant + 310000);
+    } });
+    await h.adapter.applyStage(h.ctx, 'implement');
+    const result = await escalate(h, {}, control.signal);
+    assert.equal(reads, 3, mode);
+    assert.notEqual(result.details.continued, true, mode);
+    assert.ok(h.aborted() > 0, mode);
+    assert.ok((await h.events.get('tool_call')({ toolName: 'write' }, h.ctx))?.block, mode);
+  }
+});
+
+test('a second independent strong model permits real escalation', async () => {
+  const h = host({ ...twoModelWork(), models: [...twoModelWork().models, model('other', 'strong')],
+    quotas: [...twoModelWork().quotas, headroom('other', 0.5)] });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  const accepted = await escalate(h);
+  assert.equal(accepted.details.status, 'selected');
+  assert.equal(accepted.details.stage, 'escalate');
+  assert.notEqual(accepted.details.selected, accepted.details.reviewReserve.modelId);
+  assert.equal(h.aborted(), 0);
 });
 
 test('a classified writer can progress while its structurally independent reviewer awaits quota', async () => {
@@ -501,7 +958,7 @@ test('settings overrides are isolated and replace pre-existing effort-specific e
   assert.deepEqual(b.lookup('retry.fallbackChains').get(b.scope), {});
   assert.equal(a.lookup('retry.fallbackChains').get(a.scope)['subscription/worker:high'], undefined);
   await a.events.get('session_shutdown')({}, a.ctx);
-  assert.deepEqual(a.lookup('retry.fallbackChains').get(a.scope), { 'subscription/worker:high': ['payg/unsafe'], smol: [], tiny: [] });
+  assert.deepEqual(a.lookup('retry.fallbackChains').get(a.scope), { 'subscription/worker:high': ['payg/unsafe'], smol: [], tiny: [], judge: [] });
 });
 
 test('session startup disables native preflight classifiers before a policy read and restores scoped settings', async () => {
@@ -528,7 +985,7 @@ test('session startup disables native preflight classifiers before a policy read
   assert.equal(a.lookup('task.autoParallel').get(a.scope), 'suggest');
 });
 
-test('native hint roles stay quarantined through settings changes, shutdown and queued hint cleanup', async () => {
+test('native auxiliary roles stay quarantined through settings changes, shutdown and queued cleanup', async () => {
   const h = host({ roles: { default: 'subscription/strong', smol: 'payg/helper', tiny: 'payg/fallback', judge: 'subscription/cheap' } });
   const other = host({ roles: { smol: 'payg/other' } });
   h.scope.values.set('retry.fallbackChains', { value: { default: ['subscription/strong'], smol: ['payg/unsafe'] }, provenance: 'runtime' });
@@ -537,23 +994,88 @@ test('native hint roles stay quarantined through settings changes, shutdown and 
   assert.equal(h.scope.getModelRole('smol'), 'default');
   assert.equal(h.scope.getModelRole('tiny'), 'default');
   assert.equal(h.scope.getModelRole('default'), 'subscription/strong');
-  assert.equal(h.scope.getModelRole('judge'), 'subscription/cheap');
+  assert.equal(h.scope.getModelRole('judge'), 'default');
   assert.equal(other.scope.getModelRole('smol'), 'payg/other');
-  assert.deepEqual(h.scope.mirrorState().overrides.modelRoles, { smol: 'default', tiny: 'default' },
+  assert.deepEqual(h.scope.mirrorState().overrides.modelRoles, { smol: 'default', tiny: 'default', judge: 'default' },
     'The guard must not copy inherited sibling roles into its runtime layer.');
 
-  h.scope.overrideModelRoles({ smol: 'payg/changed', tiny: 'payg/changed', slow: 'subscription/reviewer' });
-  h.lookup('retry.fallbackChains').override(h.scope, { default: ['subscription/worker'], smol: ['payg/reopened'] });
+  h.scope.overrideModelRoles({ smol: 'payg/changed', tiny: 'payg/changed', judge: 'payg/judge', slow: 'subscription/reviewer' });
+  h.lookup('retry.fallbackChains').override(h.scope, { default: ['subscription/worker'], smol: ['payg/reopened'], judge: ['payg/judge'] });
   assert.equal(h.scope.getModelRole('smol'), 'default', 'Changes are fenced synchronously, before a compressor can resolve a model.');
   assert.equal(h.scope.getModelRole('tiny'), 'default');
+  assert.equal(h.scope.getModelRole('judge'), 'default');
   assert.equal(h.scope.getModelRole('slow'), 'subscription/reviewer');
-  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { default: ['subscription/worker'], smol: [], tiny: [] });
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { default: ['subscription/worker'], smol: [], tiny: [], judge: [] });
   await h.events.get('session_shutdown')({}, h.ctx);
   assert.equal(h.scope.getModelRole('smol'), 'default');
   assert.equal(h.scope.getModelRole('tiny'), 'default');
+  assert.equal(h.scope.getModelRole('judge'), 'default');
   assert.equal(h.scope.getModelRole('slow'), 'subscription/reviewer');
-  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { default: ['subscription/worker'], smol: [], tiny: [] });
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { default: ['subscription/worker'], smol: [], tiny: [], judge: [] });
   assert.ok([...h.scope.listeners.values()].every(listeners => listeners.size === 0), 'Shutdown releases the guard listeners.');
+});
+
+test('only coordinator preflight failures are reported through the admission channel', async () => {
+  const reported = [];
+  const failure = () => { throw Object.assign(new Error('private data'), { code: 'AI_SETUP_COMPLETION_RECONCILE' }); };
+  for (const agent of [{ kind: 'main', id: 'Main' }, { kind: 'sub', id: 'Child' }]) {
+    const h = host({ agent, beforeLoadConfig: failure,
+      reportAdmissionFailure: async error => { reported.push(error.code); } });
+    await h.events.get('session_start')({}, h.ctx);
+    await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+    assert.ok(h.aborted() > 0);
+  }
+  assert.deepEqual(reported, ['AI_SETUP_COMPLETION_RECONCILE']);
+});
+
+test('an ordinary quota wait is not reported as an admission exception', async () => {
+  const reported = [];
+  const h = host({ initialStage: 'review', initialWork: 'feature',
+    models: [model('worker', 'standard'), model('strong', 'strong')],
+    quotas: [{ poolId: 'strong', source: 'omp:test', observedAt: new Date(instant).toISOString(),
+      windows: [{ id: 'weekly', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }] }],
+    reportAdmissionFailure: async error => { reported.push(error); },
+  });
+  await h.events.get('session_start')({}, h.ctx);
+  await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  assert.equal(h.adapter.status(h.ctx).status, 'waiting');
+  assert.deepEqual(reported, []);
+});
+
+test('a stale observation before the very first dispatch is refreshed before claiming or aborting', async () => {
+  const quota = (age, remainingFraction = 0.8) => ({
+    poolId: 'worker', source: 'omp:subscription', observedAt: new Date(instant - age).toISOString(),
+    windows: [{ id: 'one', remainingFraction }],
+  });
+  for (const [mode, kind] of [['fresh', 'selected'], ['expired', 'quota-stale'], ['empty', 'quota-exhausted']]) {
+    const calls = [];
+    const h = host({ noActive: true, initialWork: 'feature', models: [model('worker', 'standard')],
+      config: { routing: { allowUnknown: false }, omp: { usageBindings: [
+        { provider: 'subscription', poolId: 'worker', credentialId: 7 }] } },
+      quotas: [quota(310000, mode === 'empty' ? 0 : 0.8)],
+      onEvent: (name, data) => { if (name === 'ai-setup:admission') calls.push(data); },
+      onAbort: () => calls.push('abort'),
+    });
+    h.ctx.modelRegistry.authStorage.usage.invalidate = async provider => {
+      assert.equal(provider, 'subscription');
+      calls.push('invalidate');
+      if (mode === 'fresh') h.setQuotas([quota(1)]);
+    };
+    await h.events.get('session_start')({}, h.ctx);
+    await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+    const observation = calls.find(item => item.kind);
+    assert.equal(observation.kind, kind);
+    assert.deepEqual(observation.ages, [mode === 'fresh' ? 1 : 310000]);
+    assert.equal(h.claims(), 0);
+    assert.equal(h.switched.length, Number(mode === 'fresh'));
+    assert.equal(calls.includes('invalidate'), mode !== 'empty');
+    assert.equal(h.aborted(), Number(mode !== 'fresh'));
+    if (mode !== 'fresh') {
+      assert.equal(calls.at(-1), 'abort');
+      assert.ok(h.notices.some(n => n.message.includes('ai-setup admission ' + kind)));
+    }
+    assert.doesNotMatch(JSON.stringify(observation), /subscription|worker|credential|account/);
+  }
 });
 
 test('missing pinned settings guard APIs stop startup instead of admitting native hint inference', async () => {
@@ -710,6 +1232,19 @@ test('child start re-evaluates exhaustion within its frozen dispatch chain', asy
   assert.equal(h.claims(), 0);
 });
 
+test('Codex may omit unused flow arguments without relaxing task and verification rules', async () => {
+  const h = host({ noActive: true, taskSource: { kind: 'board', path: 'backlog/README.md' } });
+  for (const name of ['flow_task', 'flow_stage']) assert.equal(h.tools.get(name).strict, false, name);
+  await h.adapter.applyStage(h.ctx, 'plan');
+  const blocked = await taskCall(h, { action: 'activate', title: 'Search', body: 'Agreed.', work: 'feature', progress: '' });
+  assert.equal(blocked.isError, true);
+  assert.match(blocked.details.reason, /Progress must contain/);
+  assert.equal(h.claims(), 0);
+  const invalid = await h.tools.get('flow_stage').execute('phase', { stage: 'plan', checks: [] }, undefined, undefined, h.ctx);
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.content[0].text, /declare checks in verify/);
+});
+
 test('empty backlog admits discussion with subscription routing but no ownership, writes or children', async () => {
   const h = host({ noActive: true });
   const result = await h.adapter.applyStage(h.ctx, 'plan');
@@ -724,6 +1259,102 @@ test('empty backlog admits discussion with subscription routing but no ownership
   assert.equal(spawn.block, true);
   assert.equal(h.switched.length, 1);
   assert.equal(h.claims(), 0);
+});
+
+test('premature execution phases guide both prompt variants to activation without aborting or weakening intake', async () => {
+  for (const workHints of [false, true]) {
+    const h = host({ noActive: true, initialWork: 'feature', workHints });
+    const start = await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+    assert.match(start.systemPrompt.join('\n'), /flow_stage accepts only plan and research/u);
+    assert.match(h.tools.get('flow_stage').description, /Activate the agreed task with flow_task/u);
+    const initial = h.adapter.status(h.ctx);
+    const checkpoints = h.entries.length;
+    const switches = h.switched.length;
+    assert.equal(initial.mode, 'intake');
+    assert.equal(initial.stage, 'plan');
+    assert.equal(initial.workAssessment.complexity, 'medium');
+    assert.equal(initial.workAssessment.risk, 'medium');
+    for (const stage of ['routine', 'implement', 'verify', 'review', 'escalate']) {
+      const request = { stage, work: 'quick', reason: 'Save quota.',
+        ...(stage === 'verify' ? { checks: ['node --test'] } : {}) };
+      const result = await h.tools.get('flow_stage').execute('phase-' + stage, request, undefined, undefined, h.ctx);
+      assert.equal(result.isError, true);
+      assert.equal(result.details.status, 'blocked');
+      assert.match(result.details.reason, /flow_task.*activate.*agreed task/u);
+      assert.equal(h.aborted(), 0, stage + ' must not terminate the user turn');
+      assert.equal(h.claims(), 0);
+      assert.equal(h.entries.length, checkpoints, 'No rejected transition may create a checkpoint');
+      assert.equal(h.switched.length, switches, 'No rejected transition may switch the model');
+      const current = h.adapter.status(h.ctx);
+      assert.equal(current.stage, 'plan');
+      assert.equal(current.mode, 'intake');
+      assert.deepEqual(current.workAssessment, initial.workAssessment);
+      assert.deepEqual(current.admittedRouting, initial.admittedRouting);
+      assert.deepEqual(current.verification, initial.verification);
+      assert.equal(h.taskInventory().activeTaskId, null);
+      for (const toolName of ['write', 'edit', 'bash', 'task']) {
+        assert.equal(h.events.get('tool_call')({ toolName }, h.ctx).block, true);
+      }
+      assert.equal(h.events.get('tool_call')({ toolName: 'flow_task' }, h.ctx), undefined);
+    }
+    const weaker = await taskCall(h, { action: 'activate', title: 'Too small', body: 'Agreed.', work: 'quick' });
+    assert.equal(weaker.isError, true);
+    assert.match(weaker.details.reason, /cannot lower declared task complexity or risk/u);
+    assert.equal(h.claims(), 0);
+    const active = await taskCall(h, { action: 'activate', title: 'Agreed change', body: 'Implement and check the agreed change.', work: 'feature' });
+    assert.equal(active.isError, false);
+    assert.equal(active.details.route.mode, 'work');
+    assert.equal(active.details.route.workAssessment.risk, 'medium');
+    assert.ok(h.claims() > 0);
+    assert.equal(h.taskInventory().activeTaskId, active.details.id);
+    assert.equal(h.runtimeState.projects['/project'].taskId, active.details.id);
+    const implemented = await h.tools.get('flow_stage').execute('implement', { stage: 'implement' }, undefined, undefined, h.ctx);
+    assert.equal(implemented.isError, false);
+    assert.equal(implemented.details.stage, 'implement');
+    assert.deepEqual(implemented.details.workAssessment, initial.workAssessment);
+    assert.equal(h.events.get('tool_call')({ toolName: 'write' }, h.ctx), undefined);
+    assert.equal(h.aborted(), 0);
+  }
+});
+
+test('a policy loading failure during an intake phase request still aborts the run', async () => {
+  let fail = false;
+  const h = host({ noActive: true, initialWork: 'feature',
+    beforeLoadConfig: async () => { if (fail) throw new Error('Policy unavailable.'); } });
+  await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  fail = true;
+  const result = await h.tools.get('flow_stage').execute('phase', { stage: 'routine' }, undefined, undefined, h.ctx);
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /Policy unavailable/u);
+  assert.equal(h.aborted(), 1);
+  assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+  assert.equal(h.events.get('tool_call')({ toolName: 'flow_task' }, h.ctx).block, true);
+  assert.equal(h.claims(), 0);
+});
+
+test('a policy revision change takes precedence over a recoverable premature phase', async () => {
+  const h = host({ noActive: true, initialWork: 'feature' });
+  await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  h.config.revision = 'changed-policy';
+  const result = await h.tools.get('flow_stage').execute('phase', { stage: 'routine' }, undefined, undefined, h.ctx);
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /policy changed/u);
+  assert.equal(h.aborted(), 1);
+  assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+  assert.equal(h.events.get('tool_call')({ toolName: 'flow_task' }, h.ctx).block, true);
+  assert.equal(h.claims(), 0);
+});
+
+test('premature operator phase returns guidance and leaves the discussion usable', async () => {
+  const h = host({ noActive: true, initialWork: 'feature' });
+  await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+  await h.commands.get('flow-stage').handler('routine', h.ctx);
+  assert.equal(h.aborted(), 0);
+  assert.match(h.notices.at(-1).message, /flow_task.*activate.*agreed task/u);
+  const activated = await taskCall(h, { action: 'activate', title: 'Agreed change', body: 'Agreed.', work: 'feature' });
+  assert.equal(activated.isError, false);
+  assert.ok(h.claims() > 0);
+  assert.equal(h.taskInventory().activeTaskId, activated.details.id);
 });
 
 function announceTaskCall(h, params, id = 'task-call', model = h.ctx.models.current()) {
@@ -1428,13 +2059,39 @@ test('finish waits for a clean terminal report, confirms drain, updates Done and
   assert.equal(h.runtimeState.projects['/project'].drained, true);
   assert.equal(h.taskInventory().tasks[0].section, 'Готово');
   assert.equal(h.taskInventory().activeTaskId, null);
-  assert.ok(h.order.lastIndexOf('completed') < h.order.lastIndexOf('task-write:Готово'));
+  assert.ok(h.order.lastIndexOf('stopping') < h.order.lastIndexOf('task-write:Готово'));
+  assert.ok(h.order.lastIndexOf('task-write:Готово') < h.order.lastIndexOf('completed'));
   assert.equal(h.adapter.status(h.ctx).mode, 'intake');
   assert.equal(h.adapter.status(h.ctx).stage, 'plan');
   assert.equal(h.switched.length, switches, 'No model is dispatched or selected for another task');
   await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
   assert.equal(h.adapter.status(h.ctx).mode, 'intake');
   assert.equal(h.taskInventory().activeTaskId, null);
+});
+
+test('print-mode shutdown waits for a verified terminal answer already committing its task', async () => {
+  const h = host();
+  await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Tests passed.' })).isError, false);
+  const reporting = h.events.get('agent_end')(finalAnswer(), h.ctx);
+  await h.events.get('session_shutdown')({}, h.ctx);
+  const atExit = h.taskInventory().activeTaskId;
+  await reporting;
+  assert.equal(atExit, null);
+  assert.equal(h.transitions.some(step => step.status === 'needs_reconcile'), false);
+  assert.equal(h.runtimeState.projects['/project'].status, 'completed');
+  assert.equal(h.runtimeState.projects['/project'].drained, true);
+});
+
+test('shutdown without a terminal answer never turns a finish request into acceptance', async () => {
+  const h = host();
+  await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Tests passed.' })).isError, false);
+  await h.events.get('session_shutdown')({}, h.ctx);
+  assert.equal(h.taskInventory().activeTaskId, 'TASK-1');
+  assert.equal(h.runtimeState.projects['/project'].status, 'needs_reconcile');
 });
 
 test('an aborted final report cancels completion intent and cannot finish on a later unrelated answer', async () => {
@@ -1529,7 +2186,7 @@ test('a new discussion retains an explicit launch quality floor after completing
   assert.match(rejected.details.reason, /cannot lower/);
 });
 
-test('completion metadata failure preserves completed ownership and a visible reconciliation state', async () => {
+test('completion metadata failure preserves stopping ownership and a visible reconciliation state', async () => {
   const h = host({ afterTaskAdmission: async metadata => {
     if (metadata.section === 'Готово') { const error = new Error('Backlog disk error'); error.code = 'TASK_WRITE_UNCERTAIN'; throw error; }
   } });
@@ -1537,12 +2194,108 @@ test('completion metadata failure preserves completed ownership and a visible re
   await verify(h);
   assert.equal((await taskCall(h, { action: 'finish', progress: '- Tests passed.' })).isError, false);
   await h.events.get('agent_end')(finalAnswer(), h.ctx);
-  assert.equal(h.runtimeState.projects['/project'].status, 'completed');
-  assert.equal(h.runtimeState.projects['/project'].drained, true);
+  assert.equal(h.runtimeState.projects['/project'].status, 'stopping');
+  assert.equal(h.runtimeState.projects['/project'].stopIntent, 'completed');
+  assert.equal(h.runtimeState.projects['/project'].drained, false);
   assert.equal(h.taskInventory().activeTaskId, 'TASK-1');
   assert.equal(h.adapter.status(h.ctx).completionPending, true);
   assert.equal(h.events.get('tool_call')({ toolName: 'write' }, h.ctx).block, true);
   assert.ok(h.notices.some(item => /Backlog disk error|Completion did not settle/.test(item.message)));
+});
+
+test('a concurrent operator edit during completion is preserved and blocks cold restart until reconciliation', async t => {
+  const project = await mkdtemp(join(tmpdir(), 'flow-completion-race-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', project]);
+  await attachProject(project, { apply: true });
+  const card = await saveProjectTask(project, { id: 'TASK-1', title: 'Fixture task', section: 'Сейчас', body: 'Result: keep both changes.' });
+  const path = join(project, card.path);
+  const common = {
+    initialWork: 'feature',
+    loadContext: async () => ({ ...await loadProjectContext(project), root: '/project' }),
+    fingerprintInputs: (_root, id) => fingerprintTaskInputs(project, id),
+    listTasks: () => listProjectTasks(project),
+  };
+  const h = host({ ...common, saveTask: (_root, input, { beforeWrite } = {}) => saveProjectTask(project, input, {
+    beforeWrite: async metadata => {
+      await beforeWrite?.(metadata);
+      if (metadata.section === 'Готово') await writeFile(path, '# TASK-1 — Fixture task\n\nOperator supplied an additional condition.\n');
+    },
+  }) });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
+  await h.adapter.applyStage(h.ctx, 'review');
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Initial checks passed.' })).isError, false);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.match(await readFile(path, 'utf8'), /Operator supplied an additional condition/u);
+  assert.equal((await listProjectTasks(project)).activeTaskId, 'TASK-1');
+  assert.equal(h.runtimeState.projects['/project'].status, 'stopping');
+  assert.ok(!h.order.includes('completed'));
+  const cold = host({ ...common, runtimeState: structuredClone(h.runtimeState), entries: structuredClone(h.entries),
+    saveTask: (_root, input, callbacks) => saveProjectTask(project, input, callbacks) });
+  await cold.events.get('before_agent_start')({ systemPrompt: [] }, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'needs_reconcile');
+  assert.equal(cold.runtimeState.projects['/project'].completionReconcile, true);
+  assert.equal(cold.switched.length, 0);
+  await cold.commands.get('flow-resume').handler(`--revision ${cold.runtimeState.revision}`, cold.ctx);
+  assert.match(cold.notices.at(-1).message, /reconcil/u);
+  await cold.commands.get('flow-resume').handler(`--revision ${cold.runtimeState.revision} --reconciled`, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'running');
+  assert.match((await listProjectTasks(project)).activeTask.body, /additional condition/u);
+});
+
+test('a crash after moving the card requires reconciliation before the next task can start', async () => {
+  const h = host({ beforeEndStop: async () => { throw new Error('injected final state failure'); } });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h);
+  assert.equal((await taskCall(h, { action: 'finish', progress: 'Checked.' })).isError, false);
+  await h.events.get('agent_end')(finalAnswer(), h.ctx);
+  assert.equal(h.runtimeState.projects['/project'].status, 'stopping');
+  assert.equal(h.taskInventory().tasks[0].section, 'Готово');
+  const cold = host({ noActive: true, runtimeState: structuredClone(h.runtimeState), entries: structuredClone(h.entries),
+    tasks: [{ id: 'TASK-1', title: 'Fixture task', section: 'Готово', body: 'Checked result.', path: 'BACKLOG.md' }] });
+  await cold.events.get('before_agent_start')({ systemPrompt: [] }, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'needs_reconcile');
+  assert.equal(cold.switched.length, 0);
+  await cold.commands.get('flow-resume').handler('', cold.ctx);
+  assert.match(cold.notices.at(-1).message, /Готово/u);
+  await cold.commands.get('flow-resume').handler(`--revision ${cold.runtimeState.revision}`, cold.ctx);
+  assert.match(cold.notices.at(-1).message, /uncertain/u);
+  await cold.commands.get('flow-resume').handler(`--revision ${cold.runtimeState.revision} --reconciled`, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'completed');
+  assert.equal(cold.taskInventory().activeTaskId, null);
+});
+
+test('a legacy completed owner with the same active card is flagged on a cold start', async () => {
+  const old = host({ initialStage: 'implement' });
+  await old.adapter.applyStage(old.ctx, 'implement');
+  await verify(old);
+  assert.equal((await taskCall(old, { action: 'finish', progress: 'Checked.' })).isError, false);
+  await old.events.get('agent_end')(finalAnswer(), old.ctx);
+  assert.equal(old.runtimeState.projects['/project'].status, 'completed');
+  // Model the older failure which recorded completed before moving the card.
+  const cold = host({ runtimeState: structuredClone(old.runtimeState) });
+  await cold.events.get('before_agent_start')({ systemPrompt: [] }, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'needs_reconcile');
+  assert.equal(cold.runtimeState.projects['/project'].completionReconcile, true);
+  assert.equal(cold.switched.length, 0);
+  assert.equal(cold.taskInventory().activeTaskId, 'TASK-1');
+});
+
+test('a completed owner with a deleted board card requires reconciliation before new work', async () => {
+  const old = host({ initialStage: 'implement' });
+  await old.adapter.applyStage(old.ctx, 'implement');
+  await verify(old);
+  assert.equal((await taskCall(old, { action: 'finish', progress: 'Checked.' })).isError, false);
+  await old.events.get('agent_end')(finalAnswer(), old.ctx);
+  const cold = host({ noActive: true, tasks: [], runtimeState: structuredClone(old.runtimeState) });
+  await cold.events.get('before_agent_start')({ systemPrompt: [] }, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'needs_reconcile');
+  await cold.commands.get('flow-resume').handler('', cold.ctx);
+  assert.match(cold.notices.at(-1).message, /restore the active card/i);
+  await cold.commands.get('flow-resume').handler(`--revision ${cold.runtimeState.revision} --reconciled`, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'needs_reconcile');
+  assert.match(cold.notices.at(-1).message, /restore or reconcile/u);
 });
 
 test('connection discovery remains available with an empty profile while an unattached task cannot dispatch', async () => {
@@ -1643,6 +2396,128 @@ test('a waiting demanding phase is persisted instead of silently restoring the p
   await restored.events.get('before_agent_start')({ systemPrompt: [] }, restored.ctx);
   assert.equal(restored.adapter.status(restored.ctx).stage, 'review');
   assert.equal(restored.switched.length, 0);
+});
+
+async function waitingJournal(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'ai-setup-wait-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const header = { version: 1, project: hash('/project') };
+  const file = join(directory, 'operations.jsonl');
+  await writeFile(file, JSON.stringify(header) + '\n', { mode: 0o600 });
+  await writeFile(file + '.head', hash(header), { mode: 0o600 });
+  return file;
+}
+
+test('a clean print-mode quota stop remains waiting with its original review phase and drained owner', async t => {
+  const file = await waitingJournal(t);
+  const h = host({ journalFile: file, initialWork: 'feature', requiredChecks: ['node --test'],
+    models: [model('worker', 'standard'), model('reviewer', 'strong')] });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  await verify(h, ['node --test']);
+  assert.equal(h.adapter.status(h.ctx).verification.ready, true);
+  const exhausted = { poolId: 'reviewer', source: 'omp:test', observedAt: new Date(instant).toISOString(),
+    windows: [{ id: 'session', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }] };
+  h.setQuotas([exhausted]);
+  const result = await h.tools.get('flow_stage').execute('review-wait', { stage: 'review' }, undefined, undefined, h.ctx);
+  assert.equal(result.details.status, 'waiting');
+  const savedAuthors = result.details.authorPhysicalModels;
+  await h.events.get('session_shutdown')({}, h.ctx);
+  const saved = h.runtimeState.projects['/project'];
+  assert.equal(saved.status, 'waiting');
+  assert.equal(saved.drained, true);
+  assert.equal(saved.stage, 'review');
+  assert.equal(h.transitions.some(step => step.status === 'needs_reconcile'), false);
+  const checkpoints = h.entries.filter(entry => entry.data?.stage === 'review');
+  assert.deepEqual(checkpoints.at(-1).data.authors, savedAuthors);
+  const records = (await readFile(file, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(records.at(-1).type, 'admit');
+  assert.equal(records.at(-1).stage, 'review');
+
+  // A new native process can inspect the same saved history. It cannot
+  // dispatch or change the waiting owner merely because the quota changed.
+  const savedState = structuredClone(h.runtimeState);
+  savedState.projects['/project'].pid = process.pid + 1;
+  const cold = host({ entries: structuredClone(h.entries), runtimeState: savedState,
+    sessionId: 'session-1', sessionFile: '/local/session.jsonl', initialWork: 'feature',
+    models: [model('worker', 'standard'), model('reviewer', 'strong')],
+  });
+  const before = structuredClone(savedState);
+  await cold.events.get('before_agent_start')({ systemPrompt: [] }, cold.ctx);
+  assert.deepEqual(cold.runtimeState, before);
+  assert.equal(cold.switched.length, 0);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'waiting');
+  await cold.events.get('session_shutdown')({}, cold.ctx);
+  assert.deepEqual(cold.runtimeState, before);
+});
+
+test('resuming a still depleted review reports waiting instead of a successful admission', async t => {
+  const models = [model('worker', 'standard'), model('reviewer', 'strong')];
+  const h = host({ models, journalFile: await waitingJournal(t), initialWork: 'feature' });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  h.setQuotas([headroom('reviewer', 0)]);
+  assert.equal((await h.adapter.applyStage(h.ctx, 'review')).status, 'waiting');
+  await h.events.get('session_shutdown')({}, h.ctx);
+  const saved = structuredClone(h.runtimeState);
+  saved.projects['/project'].pid = process.pid + 1;
+  const cold = host({ models, initialWork: 'feature', entries: structuredClone(h.entries), runtimeState: saved });
+  await cold.commands.get('flow-resume').handler(`--revision ${saved.revision} --reconciled`, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'waiting');
+  assert.equal(cold.switched.length, 0);
+  assert.match(cold.notices.at(-1).message, /review remains waiting/);
+  await cold.events.get('session_shutdown')({}, cold.ctx);
+  assert.equal(cold.runtimeState.projects['/project'].status, 'waiting');
+  assert.equal(cold.runtimeState.projects['/project'].drained, true);
+});
+
+test('a process without a file journal cannot assume an earlier working phase had no effects', async () => {
+  const h = host({ initialWork: 'feature', models: [model('worker', 'standard'), model('reviewer', 'strong')] });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  h.setQuotas([headroom('reviewer', 0)]);
+  assert.equal((await h.adapter.applyStage(h.ctx, 'review')).status, 'waiting');
+  await h.events.get('session_shutdown')({}, h.ctx);
+  assert.equal(h.runtimeState.projects['/project'].status, 'needs_reconcile');
+});
+
+test('an uncertain journal or an undrained shell cannot be disguised as a clean quota wait', async t => {
+  for (const variant of ['opaque', 'alive', 'missing-process-view']) {
+    const file = await waitingJournal(t);
+    const h = host({ journalFile: file, initialWork: 'feature', drainTimeoutMs: 0,
+      models: [model('worker', 'standard'), model('reviewer', 'strong')],
+      ...(variant === 'alive' ? { inspectNativeProcesses: () => [{ pid: 1 }] } : {}),
+      ...(variant === 'missing-process-view' ? { missingProcessInspector: true } : {}),
+    });
+    await h.adapter.applyStage(h.ctx, 'implement');
+    if (variant === 'opaque') {
+      const call = { type: 'tool_call', toolName: 'opaque_tool', toolCallId: 'unknown-1', input: {} };
+      assert.notEqual((await h.events.get('tool_call')(call, h.ctx))?.block, true);
+    }
+    h.setQuotas([{ poolId: 'reviewer', source: 'omp:test', observedAt: new Date(instant).toISOString(),
+      windows: [{ id: 'session', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }] }]);
+    const waiting = await h.tools.get('flow_stage').execute('review-wait', { stage: 'review' }, undefined, undefined, h.ctx);
+    assert.equal(waiting.details.status, 'waiting');
+    await h.events.get('session_shutdown')({}, h.ctx);
+    assert.equal(h.runtimeState.projects['/project'].status, 'needs_reconcile', variant);
+    assert.notEqual(h.runtimeState.projects['/project'].drained, true, variant);
+  }
+});
+
+test('a failed journal update cannot certify the newly waiting phase', async t => {
+  const file = await waitingJournal(t);
+  const h = host({ journalFile: file, initialWork: 'feature',
+    models: [model('worker', 'standard'), model('reviewer', 'strong')] });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  // The intent reaches state, but the phase cannot be written to the journal.
+  await rm(file);
+  await mkdir(file);
+  h.setQuotas([{ poolId: 'reviewer', source: 'omp:test', observedAt: new Date(instant).toISOString(),
+    windows: [{ id: 'session', remainingFraction: 0, resetAt: new Date(instant + 60_000).toISOString() }] }]);
+  const result = await h.tools.get('flow_stage').execute('review-wait', { stage: 'review' }, undefined, undefined, h.ctx);
+  assert.equal(result.isError, true);
+  assert.equal(h.runtimeState.projects['/project'].status, 'waiting');
+  await h.events.get('session_shutdown')({}, h.ctx);
+  assert.equal(h.runtimeState.projects['/project'].status, 'needs_reconcile');
+  assert.notEqual(h.runtimeState.projects['/project'].drained, true);
 });
 
 test('a committed tool quota stop survives native cancellation of its tool signal and recovers at the same review', async () => {
@@ -1777,6 +2652,44 @@ test('explicit resume requires the inspected revision, clears the persisted stop
   assert.equal((await restored.adapter.applyStage(restored.ctx, 'implement')).status, 'selected');
 });
 
+test('refresh on explicit resume checks the revision before asking OMP and retains strict admission', async () => {
+  const calls = [];
+  const h = host({ config: { routing: { allowUnknown: false },
+    omp: { usageBindings: [{ provider: 'subscription', poolId: 'strong', credentialId: 7 }] } },
+    beforeReadUsage: () => calls.push('report') });
+  const record = h.runtimeState.projects['/project'];
+  Object.assign(record, { status: 'waiting', drained: true });
+  h.ctx.modelRegistry.authStorage.usage.invalidate = async (provider, signal) => {
+    assert.ok(signal instanceof AbortSignal);
+    calls.push(provider);
+  };
+  const resume = revision => h.commands.get('flow-resume').handler(`--revision ${revision} --refresh-usage`, h.ctx);
+  await resume(h.runtimeState.revision + 1);
+  assert.deepEqual(calls, []);
+  await resume(h.runtimeState.revision);
+  assert.deepEqual(calls, ['subscription', 'report']);
+  assert.equal(h.switched.length, 0);
+  assert.equal(h.runtimeState.projects['/project'].status, 'waiting');
+});
+
+test('failed or inapplicable usage refresh cannot claim work or disclose native errors', async () => {
+  const h = host({ config: { omp: { usageBindings: [{ provider: 'subscription', poolId: 'strong', credentialId: 7 }] } } });
+  let calls = 0;
+  h.ctx.modelRegistry.authStorage.usage.invalidate = async () => { calls++; throw new Error('private cause'); };
+  const record = h.runtimeState.projects['/project'];
+  const revision = h.runtimeState.revision;
+  const resume = () => h.commands.get('flow-resume').handler(`--revision ${revision} --refresh-usage`, h.ctx);
+  await resume();
+  assert.equal(calls, 0);
+  Object.assign(record, { status: 'waiting', drained: true });
+  await resume();
+  assert.equal(calls, 1);
+  assert.equal(h.runtimeState.revision, revision);
+  assert.equal(record.status, 'waiting');
+  assert.match(h.notices.at(-1).message, /Native usage refresh failed/);
+  assert.doesNotMatch(JSON.stringify(h.notices), /private cause/);
+});
+
 test('explicit finish releases ownership without starting the next task or automatically resuming', async () => {
   const h = host();
   await h.adapter.applyStage(h.ctx, 'implement');
@@ -1878,7 +2791,7 @@ test('native new/resume switches drain and relinquish the old owner before comma
   h.setSession('session-2', '/local/new.jsonl');
   await h.events.get('session_switch')({ reason: 'new', previousSessionFile: '/local/session.jsonl' }, h.ctx);
   assert.equal(h.adapter.status(h.ctx).stage, 'plan');
-  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { smol: [], tiny: [] });
+  assert.deepEqual(h.lookup('retry.fallbackChains').get(h.scope), { smol: [], tiny: [], judge: [] });
   const transitions = h.transitions.length;
   await h.commands.get('flow-cancel').handler('', h.ctx);
   assert.match(h.notices.at(-1).message, /does not own/);
@@ -1923,6 +2836,63 @@ test('cancellation holds stopping ownership until cancelled native jobs actually
   await stop;
   assert.equal(h.runtimeState.projects['/project'].status, 'cancelled');
   assert.equal(h.runtimeState.projects['/project'].drained, true);
+});
+
+test('pause retains ownership while an aborted shell process is still alive after native jobs become idle', async t => {
+  const child = spawn(process.execPath, ['-e',
+    "process.on('SIGTERM', () => {}); process.stdout.write('ready'); setInterval(() => {}, 1000)"],
+  { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  await once(child.stdout, 'data');
+  let live = true;
+  child.once('close', () => { live = false; });
+  const inspected = [];
+  const h = host({ drainTimeoutMs: 2000, inspectNativeProcesses: id => {
+    inspected.push(id);
+    return live ? [{ pid: child.pid }] : [];
+  } });
+  await h.adapter.applyStage(h.ctx, 'verify');
+  child.kill('SIGTERM');
+  const stopping = h.commands.get('flow-pause').handler('', h.ctx);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(h.runtimeState.projects['/project'].status, 'stopping');
+  assert.equal(h.runtimeState.projects['/project'].drained, false);
+  assert.deepEqual(new Set(inspected), new Set(['session-1']));
+  child.kill('SIGKILL');
+  await once(child, 'close');
+  await stopping;
+  assert.equal(h.runtimeState.projects['/project'].status, 'paused');
+  assert.equal(h.runtimeState.projects['/project'].drained, true);
+});
+
+test('missing or unavailable native process evidence cannot confirm a drain', async () => {
+  for (const options of [
+    { missingProcessInspector: true },
+    { inspectNativeProcesses: () => { throw new Error('native inventory unavailable'); } },
+    { inspectNativeProcesses: () => null },
+  ]) {
+    const h = host(options);
+    await h.adapter.applyStage(h.ctx, 'implement');
+    await h.commands.get('flow-pause').handler('', h.ctx);
+    assert.equal(h.runtimeState.projects['/project'].status, 'stopping');
+    assert.equal(h.runtimeState.projects['/project'].drained, false);
+  }
+});
+
+test('a session without a native async-job manager can drain after its processes exit', async () => {
+  const h = host();
+  await h.adapter.applyStage(h.ctx, 'implement');
+  h.setSnapshot(null);
+  await h.commands.get('flow-pause').handler('', h.ctx);
+  assert.equal(h.runtimeState.projects['/project'].status, 'paused');
+  assert.equal(h.runtimeState.projects['/project'].drained, true);
+
+  const unknown = host();
+  await unknown.adapter.applyStage(unknown.ctx, 'implement');
+  unknown.setSnapshot(undefined);
+  await unknown.commands.get('flow-pause').handler('', unknown.ctx);
+  assert.equal(unknown.runtimeState.projects['/project'].status, 'stopping');
+  assert.equal(unknown.runtimeState.projects['/project'].drained, false);
 });
 
 test('lost or unfinished cancellation evidence cannot release ownership or permit a native session switch', async () => {
@@ -2000,6 +2970,183 @@ test('child writes in a planning assignment are journalled by the coordinator be
   assert.ok(parent.entries.at(-1).data.authors.includes('strong'));
   const review = await parent.adapter.applyStage(parent.ctx, 'review');
   assert.equal(review.selected, 'subscription/reviewer');
+});
+
+for (const failureFirst of [true, false]) {
+  test('a failed child is visible once even when task succeeds, sibling ' + (failureFirst ? 'later' : 'earlier'), async () => {
+    const parent = host();
+    await parent.adapter.applyStage(parent.ctx, 'research');
+    const parentToolCallId = 'mixed-outcome-' + failureFirst;
+    const lifecycle = parent.bus.get('task:subagent:lifecycle');
+    const children = [0, 1].map(index => ({ index, parentToolCallId, id: 'hidden-child-' + index,
+      sessionFile: '/local/' + parentToolCallId + index + '.jsonl' }));
+    for (const child of children) {
+      const spawn = await parent.events.get('before_subagent_spawn')({ parentToolCallId, itemIndex: child.index }, parent.ctx);
+      assert.equal(spawn.block, undefined);
+      lifecycle({ ...child, status: 'started' });
+    }
+    const failed = { ...children[1], status: 'failed', error: 'private-provider-details' };
+    const done = { ...children[0], status: 'completed' };
+    if (!failureFirst) lifecycle(done);
+    lifecycle(failed);
+    lifecycle(failed);
+    if (failureFirst) lifecycle(done);
+    const context = parent.events.get('context');
+    const result = await context({ messages: [{ role: 'user' }] }, parent.ctx);
+    assert.equal(result.messages.length, 2);
+    assert.equal(result.messages[1].role, 'developer');
+    const instruction = result.messages[1].content[0].text;
+    assert.match(instruction, /"index":1,"status":"failed","confirmed":0/);
+    assert.match(instruction, /retry only that missing assignment once/);
+    assert.doesNotMatch(instruction, /"index":0|hidden-child|private-provider-details|\.jsonl/);
+    assert.equal(await context({ messages: [] }, parent.ctx), undefined);
+    assert.equal((await parent.adapter.applyStage(parent.ctx, 'implement')).status, 'selected');
+  });
+}
+
+test('one authorized task batch allows its parallel items once and blocks retries, messages and cold replay', async () => {
+  const config = { omp: { singleTaskBatch: [['read'], []] } };
+  const h = host({ config });
+  await h.adapter.applyStage(h.ctx, 'research');
+  const spawn = h.events.get('before_subagent_spawn');
+  const call = (parentToolCallId, itemIndex) => spawn({ parentToolCallId, itemIndex }, h.ctx);
+  const [a, b, duplicate] = await Promise.all([call('batch', 0), call('batch', 1), call('batch', 0)]);
+  assert.ok(!a.block && !b.block);
+  assert.equal(duplicate.block, true);
+  assert.equal((await call('batch', 2)).block, true);
+  const lifecycle = h.bus.get('task:subagent:lifecycle');
+  for (const index of [0, 1]) {
+    const identity = { index, parentToolCallId: 'batch', id: 'single-batch-' + index };
+    lifecycle({ ...identity, status: 'started' });
+    lifecycle({ ...identity, status: index === 1 ? 'failed' : 'completed' });
+  }
+  const text = (await h.events.get('context')({ messages: [] }, h.ctx)).messages.at(-1).content[0].text;
+  assert.doesNotMatch(text, /retry only that missing/);
+  assert.match(text, /Do not invoke task again/);
+  assert.deepEqual((await h.adapter.applyStage(h.ctx, 'implement')).workers,
+    { active: 0, failed: 1, completed: 1, aborted: 0 });
+  assert.equal((await call('new-id', 1)).block, true);
+  for (const event of [{ toolName: 'task' }, { toolName: 'write', input: { path: 'agent://example' } }]) {
+    assert.equal((await h.events.get('tool_call')(event, h.ctx)).block, true);
+  }
+  const cold = host({ config, entries: h.entries });
+  await cold.adapter.applyStage(cold.ctx, 'implement');
+  assert.equal((await cold.events.get('before_subagent_spawn')({ parentToolCallId: 'batch', itemIndex: 0 }, cold.ctx)).block, true);
+});
+
+test('duplicate late completions cannot settle a retry or change the failed attempt', async () => {
+  const h = host();
+  await h.adapter.applyStage(h.ctx, 'research');
+  const start = async (parentToolCallId, itemIndex, id) => {
+    const identity = { parentToolCallId, itemIndex, id, sessionFile: '/local/' + id + '.jsonl' };
+    const result = await h.events.get('before_subagent_spawn')(identity, h.ctx);
+    assert.ok(!result.block);
+    const emit = status => h.bus.get('task:subagent:lifecycle')({ ...identity, status });
+    emit('started');
+    return emit;
+  };
+  const left = await start('first', 0, 'left');
+  const right = await start('first', 1, 'right');
+  left('completed');
+  right('failed');
+  const retry = await start('retry', 0, 'retry-right');
+  right('completed');
+  right('completed');
+  assert.deepEqual(h.adapter.status(h.ctx).workers, { active: 1, completed: 1, failed: 1, aborted: 0 });
+  retry('completed');
+  assert.deepEqual(h.adapter.status(h.ctx).workers, { active: 0, completed: 2, failed: 1, aborted: 0 });
+});
+
+test('parallel model assignments narrow the eligible chain separately and preserve the parent admission', async () => {
+  const config = { omp: { singleTaskBatch: [
+    { model: 'subscription/worker', tools: ['read'] },
+    { model: 'subscription/strong', tools: [] },
+  ] }, stages: { research: { minTier: 'standard', maxTier: 'strong', requiredCapabilities: ['tools'] } } };
+  const h = host({ config });
+  const initial = await h.adapter.applyStage(h.ctx, 'research');
+  const assign = itemIndex => h.events.get('before_subagent_spawn')({ parentToolCallId: 'mixed', itemIndex }, h.ctx);
+  const [left, right] = await Promise.all([assign(0), assign(1)]);
+  assert.deepEqual(left.model, ['subscription/worker']);
+  assert.deepEqual(right.model, ['subscription/strong']);
+  const status = h.adapter.status(h.ctx);
+  assert.deepEqual(status.admittedRouting.modelIds, initial.admittedRouting.modelIds);
+  assert.equal((await assign(1)).block, true);
+});
+
+test('a pinned worker cannot bypass stage limits or a depleted pool by falling back to a sibling', async () => {
+  for (const exhausted of [false, true]) {
+    const config = { omp: { singleTaskBatch: [{ model: 'subscription/strong', tools: ['read'] }] } };
+    if (exhausted) config.stages = { research: { minTier: 'standard', maxTier: 'strong', requiredCapabilities: ['tools'] } };
+    const h = host({ config, quotas: exhausted ? [{ poolId: 'strong', observedAt: new Date(instant).toISOString(),
+      source: 'omp:test', windows: [{ id: 'monthly', remainingFraction: 0 }] }] : [] });
+    await h.adapter.applyStage(h.ctx, 'research');
+    const result = await h.events.get('before_subagent_spawn')({ parentToolCallId: 'restricted', itemIndex: 0 }, h.ctx);
+    assert.equal(result.block, true);
+    assert.match(result.reason, /not eligible/);
+  }
+});
+
+test('each worker inherits its own tool list, including a text-only assignment', async () => {
+  const config = { omp: { singleTaskBatch: [['read'], []] } };
+  const parent = host({ config });
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  for (const index of [0, 1]) {
+    const id = 'limited-worker-' + index;
+    const event = { parentToolCallId: 'limited', index, id, sessionFile: '/local/' + id + '.jsonl' };
+    const spawn = await parent.events.get('before_subagent_spawn')(event, parent.ctx);
+    assert.equal(spawn.block, undefined);
+    parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+    const child = host({ config, agent: { kind: 'sub', id }, sessionFile: event.sessionFile, current: 'worker',
+      missingContract: true, runtimeState: parent.runtimeState, roles: { ['subagent:' + id]: 'subscription/worker' } });
+    child.scope.values.set('retry.fallbackChains', { value: { ['subagent:' + id]: [] }, provenance: 'runtime' });
+    await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+    for (const toolName of ['read', 'grep', 'flow_stage', 'task', 'write']) {
+      const result = await child.events.get('tool_call')({ toolName }, child.ctx);
+      assert.equal(Boolean(result?.block), index !== 0 || toolName !== 'read', toolName);
+    }
+    parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+    await child.events.get('session_shutdown')({}, child.ctx);
+  }
+});
+
+test('a live child failure fences its confirmed write in the coordinator even without a launcher journal', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'flow-worker-write-')));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const fixture = {
+    loadContext: async () => ({ root, active: { id: 'TASK-1' }, context: 'fixture' }),
+    toolMetadata: [{ name: 'write', sourceInfo: { source: 'builtin' } }],
+  };
+  const parent = host(fixture);
+  parent.ctx.cwd = root;
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  parent.runtimeState.projects[root] = parent.runtimeState.projects['/project'];
+  const event = { parentToolCallId: 'live-write', index: 0, id: 'stock', sessionFile: '/local/stock.jsonl' };
+  const spawn = await parent.events.get('before_subagent_spawn')({ parentToolCallId: event.parentToolCallId, itemIndex: 0 }, parent.ctx);
+  assert.equal(spawn.block, undefined);
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+  const child = host({ ...fixture, agent: { kind: 'sub', id: event.id }, sessionFile: event.sessionFile,
+    current: 'worker', missingContract: true, runtimeState: parent.runtimeState, roles: { 'subagent:stock': 'subscription/worker' } });
+  child.ctx.cwd = root;
+  child.scope.values.set('retry.fallbackChains', { value: { 'subagent:stock': [] }, provenance: 'runtime' });
+  await child.events.get('before_agent_start')({ systemPrompt: [] }, child.ctx);
+  const edit = { toolName: 'write', toolCallId: 'child-call', input: { path: 'count.txt', content: '48' } };
+  assert.equal((await child.events.get('tool_call')(edit, child.ctx))?.block, undefined);
+  await writeFile(join(root, 'count.txt'), '48');
+  await child.events.get('tool_result')({ ...edit, isError: false }, child.ctx);
+  parent.bus.get('task:subagent:lifecycle')({ ...event, status: 'failed' });
+  await child.events.get('session_shutdown')({}, child.ctx);
+  for (let turn = 0; turn < 2; turn++) {
+    const result = await parent.events.get('context')({ messages: [] }, parent.ctx);
+    const text = result.messages.at(-1).content[0].text;
+    assert.match(text, /count\.txt/);
+    assert.doesNotMatch(text, /retry only that missing assignment/);
+    assert.equal(text.includes('"confirmed":1'), turn === 0);
+  }
+  const retry = { ...edit, toolCallId: 'replacement-call', input: { path: 'count.txt', content: '55' } };
+  const blocked = await parent.events.get('tool_call')(retry, parent.ctx);
+  assert.equal(blocked.block, true);
+  assert.match(blocked.reason, /protected/);
+  assert.equal(await readFile(join(root, 'count.txt'), 'utf8'), '48');
 });
 
 test('a coordinator cannot change phase while an earlier child assignment is still running', async () => {
@@ -2132,6 +3279,26 @@ test('a retained child cannot begin work while its coordinator commits a phase c
   assert.equal(child.adapter.status(child.ctx).status, 'blocked');
   assert.equal(child.events.get('tool_call')({ toolName: 'write' }, child.ctx)?.block, true);
   await child.events.get('session_shutdown')({}, child.ctx);
+});
+
+test('a live agent message cannot wake a settled worker after reassessment in the same phase', async () => {
+  const h = host({ initialWork: 'quick' });
+  await h.adapter.applyStage(h.ctx, 'implement');
+  const event = { parentToolCallId: 'old-job', itemIndex: 0, id: 'FirstCode', sessionFile: '/local/first-code.jsonl' };
+  await h.events.get('before_subagent_spawn')({ ...event, spawnKey: 'first code' }, h.ctx);
+  const emit = status => h.bus.get('task:subagent:lifecycle')({ ...event, status });
+  const message = () => h.events.get('tool_call')({ toolName: 'write', input: { path: 'agent://FirstCode' } }, h.ctx);
+  emit('started');
+  await h.commands.get('flow-work').handler('feature', h.ctx);
+  assert.match(h.notices.at(-1).message, /assignments to settle/);
+  emit('completed');
+  await h.adapter.applyStage(h.ctx, 'implement');
+  assert.equal((await message())?.block, undefined);
+  await h.commands.get('flow-work').handler('feature', h.ctx);
+  assert.equal(h.adapter.status(h.ctx).workAssessment.complexity, 'medium');
+  const result = await message();
+  assert.equal(result.block, true);
+  assert.match(result.reason, /assessment changed/);
 });
 
 test('a settled child cannot revive its old assignment after the coordinator changes phase', async () => {

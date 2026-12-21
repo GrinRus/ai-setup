@@ -303,6 +303,15 @@ test('an existing task card is preserved during attachment and concurrent attach
   assert.equal((await loadProjectContext(root)).active.id, 'EXIST-1');
 });
 
+test('parallel attaches publish one complete board and descriptor with no leftover files', async t => {
+  const root = await temporary(t);
+  const attempts = await Promise.all(Array.from({ length: 10 }, () => attachProject(root, { apply: true })));
+  assert.deepEqual(attempts.flatMap(result => result.created).sort(), ['.ai-setup/project.json', 'backlog/README.md']);
+  assert.deepEqual(await readdir(path.join(root, '.ai-setup')), ['project.json']);
+  assert.deepEqual(await readdir(path.join(root, 'backlog')), ['README.md']);
+  assert.equal((await loadProjectContext(root)).taskSource.path, 'backlog/README.md');
+});
+
 test('attach rejects an escaping integration directory before writing files, including in preview', async t => {
   const root = await temporary(t);
   const outside = await temporary(t);

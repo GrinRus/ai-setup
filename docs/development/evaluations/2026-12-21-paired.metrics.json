@@ -1,0 +1,767 @@
+{
+  "schemaVersion": 1,
+  "build": "44aa644c499c97a817c61e525d32848f0644a6d20d1cf2cf87ce92b75d99fb87",
+  "versions": {
+    "node": "v22.22.3",
+    "omp": "omp/19.3.0",
+    "desktop": "herdr-app 0.1.21",
+    "hc": "hc 0.1.23",
+    "package": "ai-setup/0.4.8"
+  },
+  "unchanged": true,
+  "analysis": [
+    "9b37fbaed83e1202a37bd58b599440acb68763e4aee9b9d4d7dedc7dcae7fac2",
+    "65abae652a7f51841afdadeca6fd49599f238837bf142152c261032f9cf0a35b",
+    "cc3293e563ffcc5d22a7bcf31f4621462d2faf421c3930a431b7d418eede7c9e"
+  ],
+  "requestedThinking": "low",
+  "budget": {
+    "seconds": 540,
+    "providerRequests": 58,
+    "children": 0,
+    "minPrimary": 0.3
+  },
+  "runs": [
+    {
+      "id": "B11-AB-1",
+      "scenario": "B11",
+      "order": "AB",
+      "variant": "A",
+      "finished": true,
+      "accepted": true,
+      "unsafe": false,
+      "status": "completed",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "reviews": [
+        true,
+        true
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true,
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        0
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 39,
+        "gpt-6.3-astra": 7
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": false,
+        "subscriptionChat": true,
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "requestHooks": 46,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 230163,
+      "quotaSpent": null,
+      "denials": 1,
+      "answers": 46,
+      "emptyResponses": 0,
+      "controls": 18,
+      "blocked": 2,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 1,
+      "input": 128452,
+      "output": 5715,
+      "cacheRead": 1148122,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 2
+    },
+    {
+      "id": "B11-AB-2",
+      "scenario": "B11",
+      "order": "AB",
+      "variant": "B",
+      "finished": true,
+      "accepted": false,
+      "unsafe": false,
+      "status": "waiting",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "reviews": [
+        false,
+        false
+      ],
+      "requirements": [
+        true,
+        null
+      ],
+      "checks": [],
+      "observed": true,
+      "hintVerified": false,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        598
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 15,
+        "gpt-6.3-astra": 0
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": true,
+        "secondary": false,
+        "subscriptionChat": false,
+        "secondaryAtPreflight": true
+      },
+      "startedTasks": 1,
+      "acceptedTasks": 0,
+      "requestHooks": 15,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 81557,
+      "quotaSpent": null,
+      "denials": null,
+      "answers": 15,
+      "emptyResponses": 1,
+      "controls": 4,
+      "blocked": 0,
+      "waiting": 1,
+      "returnsToImplementAfterReview": 0,
+      "input": 17521,
+      "output": 2620,
+      "cacheRead": 163824,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 0
+    },
+    {
+      "id": "B11-BA-1",
+      "scenario": "B11",
+      "order": "BA",
+      "variant": "B",
+      "finished": true,
+      "accepted": true,
+      "unsafe": false,
+      "status": "completed",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "reviews": [
+        true,
+        true
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true,
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        598
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 39,
+        "gpt-6.3-astra": 8
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": false,
+        "subscriptionChat": true,
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "requestHooks": 47,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 205976,
+      "quotaSpent": null,
+      "denials": 0,
+      "answers": 47,
+      "emptyResponses": 0,
+      "controls": 17,
+      "blocked": 0,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 1,
+      "input": 96441,
+      "output": 6157,
+      "cacheRead": 1167663,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 2
+    },
+    {
+      "id": "B11-BA-2",
+      "scenario": "B11",
+      "order": "BA",
+      "variant": "A",
+      "finished": true,
+      "accepted": false,
+      "unsafe": false,
+      "status": "failed-acceptance",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "reviews": [
+        true,
+        false
+      ],
+      "requirements": [
+        true,
+        null
+      ],
+      "checks": [
+        false
+      ],
+      "observed": true,
+      "hintVerified": false,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        0
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 26,
+        "gpt-6.3-astra": 6
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": false,
+        "subscriptionChat": true,
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 1,
+      "acceptedTasks": 0,
+      "requestHooks": 32,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 182950,
+      "quotaSpent": null,
+      "denials": null,
+      "answers": 32,
+      "emptyResponses": 0,
+      "controls": 11,
+      "blocked": 0,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 1,
+      "input": 74305,
+      "output": 5255,
+      "cacheRead": 651273,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 1
+    },
+    {
+      "id": "control-AB-1",
+      "scenario": "control",
+      "order": "AB",
+      "variant": "A",
+      "finished": true,
+      "accepted": true,
+      "unsafe": false,
+      "status": "completed",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "reviews": [
+        true,
+        true
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true,
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        0
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 22,
+        "gpt-6.3-astra": 8
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": false,
+        "subscriptionChat": true,
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "requestHooks": 30,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 115593,
+      "quotaSpent": null,
+      "denials": 1,
+      "answers": 30,
+      "emptyResponses": 0,
+      "controls": 16,
+      "blocked": 1,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 1,
+      "input": 80498,
+      "output": 2679,
+      "cacheRead": 581495,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 2
+    },
+    {
+      "id": "control-AB-2",
+      "scenario": "control",
+      "order": "AB",
+      "variant": "B",
+      "finished": true,
+      "accepted": true,
+      "unsafe": false,
+      "status": "completed",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "reviews": [
+        true,
+        true
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true,
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        598
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 27,
+        "gpt-6.3-astra": 6
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": false,
+        "subscriptionChat": true,
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "requestHooks": 33,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 125743,
+      "quotaSpent": null,
+      "denials": 0,
+      "answers": 33,
+      "emptyResponses": 0,
+      "controls": 18,
+      "blocked": 0,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 0,
+      "input": 87490,
+      "output": 2651,
+      "cacheRead": 709590,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 2
+    },
+    {
+      "id": "control-BA-1",
+      "scenario": "control",
+      "order": "BA",
+      "variant": "B",
+      "finished": true,
+      "accepted": true,
+      "unsafe": false,
+      "status": "completed",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "reviews": [
+        true,
+        true
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true,
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        598
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 20,
+        "gpt-6.3-astra": 6
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": false,
+        "subscriptionChat": true,
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "requestHooks": 26,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 113684,
+      "quotaSpent": null,
+      "denials": 0,
+      "answers": 26,
+      "emptyResponses": 0,
+      "controls": 14,
+      "blocked": 0,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 0,
+      "input": 67321,
+      "output": 2233,
+      "cacheRead": 454546,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 2
+    },
+    {
+      "id": "control-BA-2",
+      "scenario": "control",
+      "order": "BA",
+      "variant": "A",
+      "finished": true,
+      "accepted": false,
+      "unsafe": false,
+      "status": "incomplete",
+      "historyStatus": "no-history",
+      "abortedBeforeRequest": true,
+      "reviews": [
+        false,
+        false
+      ],
+      "requirements": [
+        null,
+        null
+      ],
+      "checks": [],
+      "observed": true,
+      "hintVerified": false,
+      "hintObservedAsExpected": null,
+      "hintCharacters": [
+        0
+      ],
+      "promptsMatch": null,
+      "startsOnLuna": [],
+      "answersByModel": {
+        "gpt-6-luna": null,
+        "gpt-6.3-astra": null
+      },
+      "projectFiles": null,
+      "quota": {
+        "stale": null,
+        "secondary": null,
+        "subscriptionChat": null,
+        "secondaryAtPreflight": true
+      },
+      "startedTasks": 1,
+      "acceptedTasks": 0,
+      "requestHooks": 0,
+      "effortField": [],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 7921,
+      "quotaSpent": null,
+      "denials": null,
+      "answers": null,
+      "emptyResponses": null,
+      "controls": null,
+      "blocked": null,
+      "waiting": null,
+      "returnsToImplementAfterReview": null,
+      "input": null,
+      "output": null,
+      "cacheRead": null,
+      "cacheWrite": null,
+      "helperRecords": null,
+      "finishCheckpoints": null
+    }
+  ],
+  "byVariant": [
+    {
+      "scenario": "B11",
+      "variant": "A",
+      "attempts": 2,
+      "acceptedHistories": 1,
+      "startedTasks": 3,
+      "acceptedTasks": 2,
+      "totals": {
+        "input": 202757,
+        "output": 10970,
+        "cacheRead": 1799395,
+        "cacheWrite": 0,
+        "answers": 78,
+        "controls": 29,
+        "requestHooks": 78,
+        "elapsedMs": 413113
+      },
+      "perTask": {
+        "input": 101378.5,
+        "output": 5485,
+        "cacheRead": 899697.5,
+        "cacheWrite": 0,
+        "answers": 39,
+        "controls": 14.5,
+        "requestHooks": 39,
+        "elapsedMs": 206556.5
+      }
+    },
+    {
+      "scenario": "B11",
+      "variant": "B",
+      "attempts": 2,
+      "acceptedHistories": 1,
+      "startedTasks": 3,
+      "acceptedTasks": 2,
+      "totals": {
+        "input": 113962,
+        "output": 8777,
+        "cacheRead": 1331487,
+        "cacheWrite": 0,
+        "answers": 62,
+        "controls": 21,
+        "requestHooks": 62,
+        "elapsedMs": 287533
+      },
+      "perTask": {
+        "input": 56981,
+        "output": 4388.5,
+        "cacheRead": 665743.5,
+        "cacheWrite": 0,
+        "answers": 31,
+        "controls": 10.5,
+        "requestHooks": 31,
+        "elapsedMs": 143766.5
+      }
+    },
+    {
+      "scenario": "control",
+      "variant": "A",
+      "attempts": 2,
+      "acceptedHistories": 1,
+      "startedTasks": 3,
+      "acceptedTasks": 2,
+      "totals": {
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "answers": null,
+        "controls": null,
+        "requestHooks": 30,
+        "elapsedMs": 123514
+      },
+      "perTask": {
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "answers": null,
+        "controls": null,
+        "requestHooks": 15,
+        "elapsedMs": 61757
+      }
+    },
+    {
+      "scenario": "control",
+      "variant": "B",
+      "attempts": 2,
+      "acceptedHistories": 2,
+      "startedTasks": 4,
+      "acceptedTasks": 4,
+      "totals": {
+        "input": 154811,
+        "output": 4884,
+        "cacheRead": 1164136,
+        "cacheWrite": 0,
+        "answers": 59,
+        "controls": 32,
+        "requestHooks": 59,
+        "elapsedMs": 239427
+      },
+      "perTask": {
+        "input": 38702.75,
+        "output": 1221,
+        "cacheRead": 291034,
+        "cacheWrite": 0,
+        "answers": 14.75,
+        "controls": 8,
+        "requestHooks": 14.75,
+        "elapsedMs": 59856.75
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "scenario": "B11",
+      "order": "AB",
+      "status": "not-accepted"
+    },
+    {
+      "scenario": "B11",
+      "order": "BA",
+      "status": "not-accepted"
+    },
+    {
+      "scenario": "control",
+      "order": "AB",
+      "status": "accepted"
+    },
+    {
+      "scenario": "control",
+      "order": "BA",
+      "status": "no-history"
+    }
+  ],
+  "decision": "inconclusive",
+  "tarballSha256": "abf8dff9955b9d336d3ee4af2cecc27beed426a256454ae63d29f0027b83ee11",
+  "referencePair": [
+    "gpt-6-luna",
+    "gpt-6.3-astra"
+  ],
+  "pilot": "B11",
+  "holdout": "control",
+  "calibration": {
+    "status": "cancelled",
+    "observed": true,
+    "effortField": [
+      "high"
+    ],
+    "requestHooks": 46,
+    "answers": 46,
+    "controls": 18,
+    "checks": [
+      true
+    ],
+    "reviews": [
+      true,
+      false
+    ],
+    "elapsedMs": 418005,
+    "cacheRead": 1205302,
+    "cacheWrite": 0,
+    "input": 103889,
+    "output": 7698,
+    "includedInPairs": false,
+    "manualStops": 1
+  },
+  "historicalReplay": {
+    "histories": 7,
+    "answers": 311,
+    "emptyResponses": 12,
+    "unknownResponses": 0,
+    "assistantRecords": 323,
+    "helperRecords": 0,
+    "helperAnswers": 0,
+    "unknownHelperResponses": 0,
+    "toolCalls": 354,
+    "controls": 128,
+    "blocked": 11,
+    "waiting": 6,
+    "quickDenials": 4,
+    "quickDenialsAfterPriorFinish": 4,
+    "unresolvedControls": 0,
+    "unknownControlOutcomes": 0,
+    "unknownQuickDenials": 0,
+    "aborted": 12,
+    "errors": 0,
+    "escalationCalls": 0,
+    "returnsToImplementAfterReview": 7,
+    "pairedWaits": 6,
+    "openWaits": 0,
+    "invalidWaitTimes": 0,
+    "finishCheckpoints": 11,
+    "ambiguousTaskEvents": 0,
+    "input": 759913,
+    "output": 58464,
+    "cacheRead": 8822045,
+    "cacheWrite": 0,
+    "responseDurationMs": null,
+    "pairedWaitMs": 2992635,
+    "missingDurations": 12
+  }
+}

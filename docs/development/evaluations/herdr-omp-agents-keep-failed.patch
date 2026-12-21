@@ -1,0 +1,11 @@
+--- a/observer.js
++++ b/observer.js
+@@ -81,7 +81,7 @@
+   }
+   const arrived = history.seen.size > 0 && snapshot.children.some(child => !history.seen.has(child.id));
+   for (const child of snapshot.children) {
+-    if (child.status !== "completed" && child.status !== "failed") history.hidden.delete(child.id);
++    if (child.status !== "completed") history.hidden.delete(child.id);
+     else if (arrived && history.seen.has(child.id)) history.hidden.add(child.id);
+   }
+   for (const child of snapshot.children) history.seen.add(child.id);

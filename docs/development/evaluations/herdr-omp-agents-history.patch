@@ -1,0 +1,48 @@
+--- a/observer.js
++++ b/observer.js
+@@ -71,6 +71,10 @@
+   return JSON.stringify([entry.state, s && [s.sessionId, s.rootAgentId, s.children, s.todos]]);
+ }
+
++// A failed attempt remains visible with its own error marker. Only the
++// coordinator knows whether it needs input or can recover on its own.
++export const ompStatus = child => child.status === "running" ? "working" : "idle";
++
+ // Presentation history belongs to one publisher/session; wire data stays intact.
+ function visibleSnapshot(entry, snapshot) {
+   if (!snapshot) return null;
+@@ -79,9 +83,12 @@
+     history = { sessionId: snapshot.sessionId, rootAgentId: snapshot.rootAgentId, seen: new Set(), hidden: new Set() };
+     entry.childHistory = history;
+   }
++  // Keep the entire published tree when any attempt failed, including
++  // successful siblings that the coordinator must not repeat.
++  const hasFailure = snapshot.children.some(child => child.status === "failed");
+   const arrived = history.seen.size > 0 && snapshot.children.some(child => !history.seen.has(child.id));
+   for (const child of snapshot.children) {
+-    if (child.status !== "completed" && child.status !== "failed") history.hidden.delete(child.id);
++    if (hasFailure || child.status !== "completed") history.hidden.delete(child.id);
+     else if (arrived && history.seen.has(child.id)) history.hidden.add(child.id);
+   }
+   for (const child of snapshot.children) history.seen.add(child.id);
+--- a/main.js
++++ b/main.js
+@@ -7,7 +7,7 @@
+ import { View, div, image, svg } from "gpui-kit";
+ import { v_flex, h_flex } from "gpui-base";
+ import { agents, terminals, readTextFile, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+-import { ObserverReader, POLL_MS, observerTree } from "./observer.js";
++import { ObserverReader, POLL_MS, observerTree, ompStatus } from "./observer.js";
+
+ function find(node, id) {
+   if (node?.id === id) return node;
+@@ -80,9 +80,6 @@
+   return s === "error" ? "blocked" : s === "done" ? "idle" : s;
+ };
+ const ompRoot = (a, terminal) => Boolean(terminal?.labels?.["omp.observer"]) || a.app === "omp" || a.report?.app === "omp" || a.program?.key === "omp";
+-// Completed OMP work is retained, but never promotes its working parent to Done.
+-const ompStatus = (child) => child.status === "running" ? "working" : child.status === "failed" ? "blocked" : "idle";
+-
+ const SORTS = [
+   { id: "priority", label: "Priority", icon: "clock" },
+   { id: "grouped", label: "Grouped by space", icon: "layers" },

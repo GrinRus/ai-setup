@@ -6,6 +6,9 @@ const retry = 'Call flow_stage with stage "verify" and checks (exact project com
 // intentionally limited to plain Git inspections, not a shell parser.
 const inspection = command => /^git[ \t]+(?:diff|status|show|log)(?:[ \t]+[\w./:=+-]+)*$/u.test(command.trim());
 const inspectionHint = 'Verification for implementation work needs a project check beyond Git inspection. Choose a relevant test, build or validation command from the project rules.';
+// A Git diff depends on its comparison base, including the index. Keep this
+// narrow rather than imposing Git metadata on unrelated project checks.
+const checksGitDiff = command => typeof command === 'string' && /(?:^|[\s;&|()])git[ \t]+diff(?=$|[\s;&|()])/u.test(command);
 
 export function validateChecks(checks) {
   if (!Array.isArray(checks) || !checks.length || checks.some(command => typeof command !== 'string' || !command.trim())) {
@@ -25,6 +28,7 @@ function passed({ details, isError }) {
 export class Verification {
   #checks = new Map();
   #declared = new Map();
+  #observed = new Map();
   #implementation = false;
   #review;
   #snapshot;
@@ -60,6 +64,7 @@ export class Verification {
   reset(commands = [], implementation = false) {
     this.#implementation = implementation;
     this.#declared = new Map(commands.map(command => [commandDigest(command), command]));
+    this.#observed = new Map();
     this.#checks = new Map([...this.#declared.keys()].map(key => [key, {}]));
     if (commands.length) this.#includeRequirements();
     this.#review = undefined;
@@ -89,6 +94,13 @@ export class Verification {
     this.#review = undefined;
   }
 
+  #snapshotCurrent(signal) {
+    const gitIndex = [...this.#checks.keys()].some(key => [
+      this.#declared.get(key), this.#requirements.label(key), this.#observed.get(key),
+    ].some(checksGitDiff));
+    return this.#snapshot(signal, { gitIndex });
+  }
+
   matches(event) {
     return event.toolName === 'bash' && typeof event.input?.command === 'string'
       && this.#checks.has(commandDigest(event.input.command));
@@ -100,10 +112,11 @@ export class Verification {
     // on denial, cancellation, or late delivery of an older result.
     const check = {};
     this.#checks.set(key, check);
+    this.#observed.set(key, event.input.command);
     const { input, toolCallId } = event;
     if (!builtin || !toolCallId || event.parentToolCallId || input.async || input.name || input.notify
       || !['verify', 'review'].includes(admission?.stage)) return;
-    const [before, missing] = await Promise.all([this.#snapshot(signal), missingScript(this.#root, input.command)]);
+    const [before, missing] = await Promise.all([this.#snapshotCurrent(signal), missingScript(this.#root, input.command)]);
     signal?.throwIfAborted();
     if (this.#checks.get(key) === check) Object.assign(check, { toolCallId, admission, before, missing });
   }
@@ -121,7 +134,7 @@ export class Verification {
     }
     // An early review may find additional regressions, but cannot establish a pass.
     if (admission.stage === 'review' && !this.#review) return;
-    const after = await this.#snapshot(signal);
+    const after = await this.#snapshotCurrent(signal);
     signal?.throwIfAborted();
     if (this.#checks.get(key) !== pending) return;
     if (after !== before || this.#review && this.#review !== after) {
@@ -138,7 +151,7 @@ export class Verification {
     this.#review = undefined;
     const digest = this.#commonDigest();
     if (!digest) return; // Early review can still provide findings.
-    const current = await this.#snapshot(signal);
+    const current = await this.#snapshotCurrent(signal);
     signal?.throwIfAborted();
     if (current === digest && this.#commonDigest() === digest) this.#review = digest;
     else this.#invalidate();
@@ -157,7 +170,7 @@ export class Verification {
       throw new Error(`Missing, incomplete or stale verification. ${missing.length ? 'Run ' + JSON.stringify(missing) + '. ' : ''}${retry}`);
     }
     if (requireReview && this.#review !== digest) throw new Error(`Review needs current verification. ${retry}`);
-    if (expected && digest !== expected || await this.#snapshot(signal) !== digest) {
+    if (expected && digest !== expected || await this.#snapshotCurrent(signal) !== digest) {
       this.#invalidate();
       throw new Error(`Project inputs or acceptance criteria changed after verification. ${retry}`);
     }

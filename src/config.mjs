@@ -73,6 +73,18 @@ export function validateConfig(input) {
   config.omp = { fallbackOn: 'any', trustedExtensions: [], ...config.omp };
   if (!['any', 'usage-limit', 'except-usage-limit'].includes(config.omp.fallbackOn)) throw new Error('Invalid native fallbackOn policy');
   if (config.omp.waitForUsageReset !== undefined && typeof config.omp.waitForUsageReset !== 'boolean') throw new Error('waitForUsageReset must be a boolean');
+  // An optional one-shot delegation contract, indexed like the native task
+  // batch. An empty tool list means a text-only answer for that item.
+  // An optional model can only narrow the phase's eligible candidates.
+  const batch = config.omp.singleTaskBatch;
+  if (batch !== undefined && (!Array.isArray(batch) || !batch.length || batch.some(item => {
+    if (isObject(item) && (!ids.has(item.model) || Object.keys(item).some(key => !['model', 'tools'].includes(key)))) return true;
+    const tools = isObject(item) ? item.tools : item;
+    return !Array.isArray(tools) || tools.some(name => typeof name !== 'string' || !/^[a-z][a-z0-9_-]*$/u.test(name) ||
+      ['task', 'flow_stage', 'flow_task'].includes(name));
+  }))) {
+    throw new Error('singleTaskBatch requires a tool list or { model, tools } with a configured model id for each worker, without delegation or flow controls');
+  }
   if (!Array.isArray(config.omp.trustedExtensions) || config.omp.trustedExtensions.some(value =>
     typeof value !== 'string' || !value.trim() || !isAbsolute(value))) throw new Error('trustedExtensions must contain absolute file paths');
   if (config.omp.usageBindings !== undefined) {

@@ -1,18 +1,25 @@
 #!/usr/bin/env node
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { createHash } from 'node:crypto';
 import { initProject, loadProjectContext, attachProject } from './project.mjs';
 import { runCheck, verifyEvidence } from './evidence.mjs';
 import { buildRequest, DEFAULT_STAGES, loadConfig } from './config.mjs';
 import { buildStageRequest, buildWorkRequest, deriveWorkPlan, normalizeWorkAssessment, WORK_PRESETS } from './work-planning.mjs';
 import { NATIVE_HINT_QUARANTINE } from './omp-adapter.mjs';
 import { selectModel } from './routing.mjs';
-import { readState, recoveryCandidates } from './state.mjs';
+import { markInterruptedRecovery, readState, recoveryCandidates } from './state.mjs';
 import { findExecutable, inspectInstallation, resolveProfilePath, runtimeInstallAction, setupProfile } from './installation.mjs';
+import { createJournal, inspectCrash, maxRestarts } from './operation-journal.mjs';
+import { confirmOmpDrain } from './omp-drain.mjs';
+import { restartArgs } from './restart-args.mjs';
+import { isHeadlessPrint, needsResumePrintInput } from './print-resume.mjs';
+import { admissionDiagnostic } from './admission-status.mjs';
 
 const exec = promisify(execFile);
 const extension = fileURLToPath(new URL('../extensions/omp/index.ts', import.meta.url));
@@ -34,7 +41,7 @@ const schemas = {
   check: { positionals: 1, flags: { task: 'value', timeout: 'value' }, passthrough: true },
   verify: { positionals: 1, flags: { evidence: 'value', task: 'value' } },
   state: { positionals: 0, flags: { directory: 'value' } },
-  start: { positionals: 1, flags: { config: 'value', stage: 'value', work: 'value', assessment: 'value', 'dry-run': 'boolean' }, passthrough: true },
+  start: { positionals: 1, flags: { config: 'value', stage: 'value', work: 'value', assessment: 'value', 'dry-run': 'boolean', 'no-auto-recover': 'boolean' }, passthrough: true },
 };
 
 const help = `ai-setup — local subscription workflow
@@ -54,7 +61,7 @@ Usage:
   ai-setup check [project] [--task ID] [--timeout milliseconds] -- <executable> [args...]
   ai-setup verify [project] --evidence report.json [--task ID]
   ai-setup state [--directory path]
-  ai-setup start [project] [--config profile.json] [--stage plan] [--work preset | --assessment work.json] [--dry-run] [-- <omp args...>]
+  ai-setup start [project] [--config profile.json] [--stage plan] [--work preset | --assessment work.json] [--dry-run] [--no-auto-recover] [-- <omp args...>]
 
 Project defaults to the current directory. Profile order: --config, AI_SETUP_CONFIG,
 then XDG_CONFIG_HOME/ai-setup/profile.json or ~/.config/ai-setup/profile.json.
@@ -72,7 +79,9 @@ plan and route are offline previews; quota files contain a JSON array of normali
 check executes an explicitly supplied command without a shell. verify checks saved evidence freshness.
 start checks the pinned OMP version and requires this policy extension to load successfully.
 Additional observer extensions belong in omp.trustedExtensions in the local profile. start does not install or authenticate.
-state is inspection only: crash recovery dispatch and automatic restart are not implemented yet.
+start can restart its own crashed OMP up to ${maxRestarts} times after checking the session and journal before each attempt.
+Use --no-auto-recover to disable that restart. Unsupported or uncertain work requires inspection.
+state is inspection only; it does not dispatch work or restart other processes.
 Use --help with any command for this help. Offline setup commands do not request provider data.
 check runs the executable you supply; its own behavior and external calls remain your choice.
 `;
@@ -255,7 +264,34 @@ async function trustedExtensionArguments(config, extraArguments) {
   return paths.flatMap(file => ['--trusted-extension', file]);
 }
 
-async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false, assessment } = {}) {
+// OMP configuration and trusted extensions influence behavior before the
+// restored session begins. An already-authorized crash recovery must not
+// silently apply changed launch inputs.
+async function snapshotLaunchFiles(root, profile, extensionArguments, extraArguments, ompPath) {
+  const files = [profile, ompPath];
+  for (let index = 1; index < extensionArguments.length; index += 2) files.push(extensionArguments[index]);
+  for (let index = 0; index < extraArguments.length && extraArguments[index] !== '--'; index++) {
+    const option = extraArguments[index];
+    if (option === '--config') files.push(extraArguments[++index]);
+    else if (option.startsWith('--config=')) files.push(option.slice('--config='.length));
+  }
+  const snapshots = [];
+  for (const file of new Set(files.map(item => path.resolve(root, item)))) {
+    const target = await realpath(file);
+    const before = await stat(target, { bigint: true });
+    if (!before.isFile()) throw new Error('Unsupported launch input');
+    const digest = createHash('sha256');
+    for await (const chunk of createReadStream(target)) digest.update(chunk);
+    const after = await stat(target, { bigint: true });
+    const identity = meta => [meta.dev, meta.ino, meta.size, meta.mtimeNs, meta.ctimeNs].map(String).join(':');
+    if (identity(before) !== identity(after) || target !== await realpath(file)) throw new Error('Launch input changed');
+    snapshots.push([file, target, identity(before), digest.digest('hex')]);
+  }
+  return JSON.stringify(snapshots);
+}
+
+async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false, assessment, autoRecover = true, initialInput } = {}) {
+  const headlessPrint = !connectOnly && isHeadlessPrint(extraArguments, process.stdin.isTTY === true);
   const ompPath = await findExecutable('omp');
   if (!ompPath) throw new Error('omp is not installed or is not on PATH. Install the pinned executor before live start.');
   const { omp: pinned } = JSON.parse(await readFile(upstreamFile, 'utf8'));
@@ -276,40 +312,128 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
   const overlay = path.join(temporary, 'helper-guard.json');
   try {
     await writeFile(overlay, `${JSON.stringify(NATIVE_HINT_QUARANTINE)}\n`, { flag: 'wx', mode: 0o600 });
-    const delimiter = extraArguments.indexOf('--');
-    const options = delimiter < 0 ? extraArguments : extraArguments.slice(0, delimiter);
-    const messages = delimiter < 0 ? [] : extraArguments.slice(delimiter);
-    return await new Promise((resolve, reject) => {
-      // Native title generation selects a helper model outside phase routing.
-      // OMP's pinned parser recognizes this boundary even as the next token of
-      // an incomplete value-taking flag. Without it, a dangling user option could
-      // consume our --config as its value before the extension has loaded.
-      const child = spawn(ompPath, [...extensionArguments, ...diagnosticArguments, '--no-title', ...options,
+    let recoverable = autoRecover && !connectOnly;
+    let inputs, journal;
+    if (recoverable) {
+      try {
+        restartArgs(extraArguments, path.join(temporary, 'resume-validation.jsonl'));
+        inputs = await snapshotLaunchFiles(root, profile, extensionArguments, extraArguments, ompPath);
+        journal = await createJournal(root);
+      }
+      catch {
+        recoverable = false;
+        process.stderr.write('ai-setup: Automatic recovery unavailable for these launch options or local storage. Continuing without restart.\n');
+      }
+    }
+    // Do not trust recovery metadata inherited from another launcher.
+    const childEnv = { ...process.env };
+    delete childEnv.AI_SETUP_JOURNAL;
+    delete childEnv.AI_SETUP_RECOVERY;
+    Object.assign(childEnv, { AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0',
+      AI_SETUP_WORK_ASSESSMENT: assessment ? JSON.stringify(assessment) : '', PI_SMOL_MODEL: 'default' });
+    if (journal) childEnv.AI_SETUP_JOURNAL = journal;
+    // Explicit single-shot mode without a controlling stdin only. Interactive
+    // sessions must keep their terminal and normal foreground signal delivery.
+    const isolated = Boolean(journal && !process.stdin.isTTY && process.platform !== 'win32' &&
+      isHeadlessPrint(extraArguments, true));
+    let child;
+    let interrupted;
+    const exitedPids = new Set();
+    const signalChild = signal => {
+      if (child && child.exitCode === null && child.signalCode === null) child.kill(signal);
+    };
+    const onInterrupt = () => { interrupted ??= 'SIGINT'; if (!process.stdin.isTTY) signalChild('SIGINT'); };
+    const onTerminate = () => { interrupted ??= 'SIGTERM'; signalChild('SIGTERM'); };
+    const onHangup = () => { interrupted ??= 'SIGHUP'; signalChild('SIGHUP'); };
+    process.on('SIGINT', onInterrupt);
+    process.on('SIGTERM', onTerminate);
+    process.on('SIGHUP', onHangup);
+    const cleanup = () => {
+      process.off('SIGINT', onInterrupt);
+      process.off('SIGTERM', onTerminate);
+      process.off('SIGHUP', onHangup);
+    };
+    const run = (argumentsForRun, recovery) => new Promise((resolve, reject) => {
+      const delimiter = argumentsForRun.indexOf('--');
+      const options = delimiter < 0 ? argumentsForRun : argumentsForRun.slice(0, delimiter);
+      const messages = delimiter < 0 ? [] : argumentsForRun.slice(delimiter);
+      // The boundary keeps a dangling forwarded option from consuming our
+      // mandatory helper guard. Retain the same guard for the resumed process.
+      const forwardInput = initialInput !== undefined && !recovery;
+      let blockedAdmission;
+      child = spawn(ompPath, [...extensionArguments, ...diagnosticArguments, '--no-title', ...options,
         '--omp-profile-boundary', '--config', overlay, '--smol', 'default', ...messages], {
-        cwd: root, stdio: 'inherit', shell: false,
-        env: { ...process.env, AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0',
-          AI_SETUP_WORK_ASSESSMENT: assessment ? JSON.stringify(assessment) : '', PI_SMOL_MODEL: 'default' },
+        cwd: root, stdio: [initialInput === undefined ? 'inherit' : forwardInput ? 'pipe' : 'ignore', 'inherit', 'inherit', 'ipc'], shell: false,
+        env: { ...childEnv, AI_SETUP_RECOVERY: recovery ?? '' }, detached: isolated,
       });
-      // With a terminal the child receives the foreground group's Ctrl-C too.
-      // A pipe/RPC launcher instead receives targeted signals from its caller;
-      // those must reach OMP so it can drain tools and persist its session.
-      const onInterrupt = () => { if (!process.stdin.isTTY) child.kill('SIGINT'); };
-      const onTerminate = () => child.kill('SIGTERM');
-      const onHangup = () => child.kill('SIGHUP');
-      process.on('SIGINT', onInterrupt);
-      process.on('SIGTERM', onTerminate);
-      process.on('SIGHUP', onHangup);
-      const cleanup = () => {
-        process.off('SIGINT', onInterrupt);
-        process.off('SIGTERM', onTerminate);
-        process.off('SIGHUP', onHangup);
-      };
-      child.once('error', error => { cleanup(); reject(error); });
+      child.on('message', message => { blockedAdmission ??= admissionDiagnostic(message); });
+      if (forwardInput) {
+        // The native process can close stdin early on its own validation error.
+        child.stdin.on('error', () => {});
+        child.stdin.end(initialInput);
+      }
+      const pid = child.pid;
+      child.once('error', reject);
       child.once('close', (code, signal) => {
-        cleanup();
-        resolve(code ?? ({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[signal] ?? 1));
+        if (Number.isSafeInteger(pid) && pid > 0) exitedPids.add(pid);
+        child = undefined;
+        resolve({ code, signal, pid, blockedAdmission });
       });
     });
+    const status = outcome => outcome.code ?? (Number.isInteger(os.constants.signals[outcome.signal])
+      ? 128 + os.constants.signals[outcome.signal] : 1);
+    try {
+      let outcome = await run(extraArguments);
+      let crashRevision;
+      for (let attempt = 1; recoverable && !interrupted &&
+          ['SIGKILL', 'SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGILL'].includes(outcome.signal); attempt++) {
+        if (attempt > maxRestarts) {
+          process.stderr.write('ai-setup: Automatic restart limit reached. Inspect the saved session and effects before continuing.\n');
+          break;
+        }
+        const { pid } = outcome;
+        let recovered, nextArguments;
+        try {
+          recovered = await inspectCrash({ root, journal, pid });
+          if (inputs !== await snapshotLaunchFiles(root, profile, extensionArguments, extraArguments, ompPath)) {
+            throw new Error('Launch inputs changed');
+          }
+          const checkedVersion = await exec(ompPath, ['--version'], { cwd: root, timeout: 5000, maxBuffer: 4096 });
+          if (checkedVersion.stdout.trim() !== `omp/${pinned.packageVersion}`) throw new Error('OMP version changed');
+          // Rebuild from the original flags. Never accumulate recovery prompts.
+          nextArguments = restartArgs(extraArguments, recovered.sessionPath);
+        } catch {
+          process.stderr.write('ai-setup: Automatic recovery stopped. Inspect the saved session and effects before continuing.\n');
+          break;
+        }
+        // Give already pending signal events a turn before starting another
+        // native process. The recovery claim still checks the saved revision.
+        await new Promise(resolve => setImmediate(resolve));
+        if (interrupted) {
+          if (isolated) crashRevision = recovered.revision;
+          break;
+        }
+        process.stderr.write(`ai-setup: Restarting the interrupted OMP session after checking its operation journal (${attempt}/${maxRestarts}).\n`);
+        outcome = await run(nextArguments, JSON.stringify({ pid, revision: recovered.revision, evidence: recovered.evidence }));
+      }
+      if (interrupted && journal && exitedPids.size) {
+        try {
+          const pids = [...exitedPids];
+          const recorded = await markInterruptedRecovery({ project: root, journal, exitedPids: pids, signal: interrupted,
+            crashRevision, confirmDrain: ownerId => confirmOmpDrain({ ompPath, version: pinned.packageVersion, pids, journal, ownerId }) });
+          if (recorded?.result.drained) process.stderr.write('ai-setup: Cancellation confirmed. Reconcile interrupted file effects before explicit resume.\n');
+          else if (recorded) process.stderr.write('ai-setup: Interruption recorded. Inspect the saved session and owned work before continuing.\n');
+          else process.stderr.write('ai-setup: Interruption observed. The saved task state was not changed; inspect it before continuing.\n');
+        } catch {
+          process.stderr.write('ai-setup: Could not record interruption. Inspect the saved session and owned work before continuing.\n');
+        }
+      }
+      if (!interrupted && headlessPrint && outcome.code === 0 && outcome.blockedAdmission) {
+        process.stderr.write(`ai-setup: ${outcome.blockedAdmission}\n`);
+        return 2;
+      }
+      return interrupted && outcome.code !== 0 ? 128 + os.constants.signals[interrupted] : status(outcome);
+    } finally { cleanup(); }
   } finally { await rm(temporary, { recursive: true, force: true }); }
 }
 
@@ -411,7 +535,7 @@ async function main(argv) {
   }
   if (command === 'state') {
     const state = await readState(flags.directory ? path.resolve(flags.directory) : undefined);
-    print({ dispatcher: 'not_implemented', note: 'Inspection only; reconcile session history and effects before explicit recovery.', state, recoveryCandidates: recoveryCandidates(state) });
+    print({ dispatcher: 'not_implemented', note: 'Inspection only; the start launcher may recover its own crashed process when its journal permits it.', state, recoveryCandidates: recoveryCandidates(state) });
     return 0;
   }
   if (command === 'start') {
@@ -439,7 +563,25 @@ async function main(argv) {
         note: 'No process or provider call was started. Live quota, authentication and OMP integration are still to be checked.' });
       return 0;
     }
-    return launchOmp(context.root, profile, stage, extensionArguments, passthrough, { assessment });
+    let initialInput;
+    if (needsResumePrintInput(passthrough)) {
+      const chunks = [];
+      if (!process.stdin.isTTY) for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+      initialInput = Buffer.concat(chunks);
+      if (!initialInput.toString('utf8').trim()) {
+        let saved, lostOwner = false;
+        try {
+          const state = await readState();
+          saved = state.projects[context.root];
+          lostOwner = recoveryCandidates(state).some(candidate => candidate.project === context.root);
+        } catch { /* Report unavailable state below. */ }
+        const status = saved ? `Task ${saved.taskId} is recorded as ${saved.status}${saved.stage ? ` at ${saved.stage}` : ''}.`
+          : 'Saved project state is unavailable.';
+        const owner = lostOwner ? ' The saved owner process is absent; inspect its effects before resuming.' : '';
+        throw new Error(`The resumed print session has no continuation message. ${status}${owner} Inspect ai-setup state, then provide a message or use an interactive session.`);
+      }
+    }
+    return launchOmp(context.root, profile, stage, extensionArguments, passthrough, { assessment, autoRecover: !flags['no-auto-recover'], initialInput });
   }
   throw new Error(`Command not implemented: ${command}.`);
 }

@@ -5,10 +5,10 @@ import { pathToFileURL } from 'node:url';
 let networkAttempts = 0;
 globalThis.fetch = async () => { networkAttempts++; throw new Error('Network forbidden in native usage smoke'); };
 
-const { openaiCodexUsageProvider } = await import('@oh-my-pi/pi-ai/usage/openai-codex');
+const { openaiCodexUsageProvider, parseCodexRateLimitHeaders } = await import('@oh-my-pi/pi-ai/usage/openai-codex');
 const root = process.env.AI_SETUP_REPO_ROOT;
 assert.ok(root, 'AI_SETUP_REPO_ROOT must identify the repository under test');
-const { normalizeUsageReports } = await import(pathToFileURL(join(root, 'src', 'usage.mjs')).href);
+const { normalizeUsageReports, readAdmissionUsage } = await import(pathToFileURL(join(root, 'src', 'usage.mjs')).href);
 const { selectModel } = await import(pathToFileURL(join(root, 'src', 'routing.mjs')).href);
 
 // Fictional catalog/account identities test the pinned parser contract only.
@@ -62,6 +62,40 @@ for (const scenario of scenarios) {
   if (!exhausted) {
     assert.equal(decision.candidates[0]?.quotaStatus, 'known');
     assert.equal(decision.candidates[0]?.remainingFraction, 0.8);
+    // Keep the native report shape, inject only its observation time and
+    // the local cache boundary. No usage endpoint or real auth store.
+    let invalidations = 0;
+    const usage = {
+      reports: async () => [invalidations ? report : { ...report, fetchedAt: now - 310000 }],
+      invalidate: async (target: string) => { assert.equal(target, provider); invalidations++; },
+    };
+    const routing = { maxQuotaAgeMs: 300000, allowUnknown: false };
+    const refreshed = await readAdmissionUsage({ modelRegistry: { authStorage: { usage } } }, {
+      config: { models: options.models, omp: { usageBindings: options.bindings }, routing }, catalog: options.models,
+      signal: new AbortController().signal, now: () => now, history: [],
+    });
+    assert.equal(invalidations, 1);
+    assert.equal(refreshed.quotas.length, 2);
+    assert.equal(selectModel({ models: [model], quotas: refreshed.quotas, now, policy: routing }).status, 'selected');
+
+    // OMP can learn a second window from a response, then return a full
+    // usage report without that row. Its old timestamp must still expire.
+    const header = parseCodexRateLimitHeaders({ 'x-codex-secondary-used-percent': '85' }, now - 299000);
+    assert.ok(header);
+    const prior = normalizeUsageReports([{ ...report, limits: [...report.limits, ...header.limits],
+      fetchedAt: header.fetchedAt }], options);
+    const partial = { ...report, fetchedAt: now - 1 };
+    const service = { reports: async ({ provider: scoped }: { provider?: string }) => [scoped ? { ...report, fetchedAt: now } : partial],
+      invalidate: async (target: string) => assert.equal(target, provider) };
+    const rechecked = await readAdmissionUsage({ modelRegistry: { authStorage: { usage: service } } }, {
+      config: { models: options.models, omp: { usageBindings: options.bindings }, routing }, catalog: options.models,
+      signal: new AbortController().signal, now: () => now, history: prior.quotas,
+    });
+    const retained = rechecked.quotas.at(-1).windows.find((w: { id: string }) => w.id === 'openai-codex:secondary');
+    assert.equal(retained.observedAt, prior.quotas[0].observedAt);
+    const select = (time: number) => selectModel({ models: [model], quotas: [...prior.quotas, ...rechecked.quotas], now: time, policy: routing });
+    assert.ok(Math.abs(select(now).candidates[0].remainingFraction - 0.15) < 1e-8);
+    assert.equal(select(now + 1001).status, 'waiting');
   }
   const output = JSON.stringify(normalized);
   assert.ok(!output.includes(rawMarker) && !output.includes(credential), 'Raw responses and credentials must not escape normalization');
@@ -77,4 +111,4 @@ for (const scenario of scenarios) {
 }
 
 assert.equal(networkAttempts, 0);
-console.log(JSON.stringify({ nativeUsage: 'passed', scenarios, fixtureRequests, networkAttempts }));
+console.log(JSON.stringify({ nativeUsage: 'passed', scenarios, staleRefresh: 'passed', secondaryExpiry: 'passed', fixtureRequests, networkAttempts }));

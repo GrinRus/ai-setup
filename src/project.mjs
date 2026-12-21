@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { link, lstat, mkdir, open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const BACKLOG_SECTIONS = ['Сейчас', 'Далее', 'Идеи', 'Готово'];
@@ -168,6 +168,28 @@ export async function initProject(root) {
   return { created, preserved };
 }
 
+// An exclusive write to the final name exposes an empty file until the first
+// write completes. Publish the entire board or descriptor without replacing a
+// concurrent winner, just like create-only task publication.
+async function publishAttachment(root, name, content) {
+  const target = path.join(root, name);
+  const temporary = path.join(path.dirname(target), `.ai-setup-attach-${randomUUID()}.tmp`);
+  const handle = await open(temporary, 'wx', 0o644);
+  try {
+    try {
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally { await handle.close(); }
+    await assertCreationPath(root, name);
+    try { await link(temporary, target); }
+    catch (error) {
+      if (error.code === 'EEXIST') return false;
+      throw error;
+    }
+    return true;
+  } finally { await unlink(temporary); }
+}
+
 /** Inspect first; create only missing integration files when apply is explicitly true. */
 export async function attachProject(root, { apply = false, requiredChecks } = {}) {
   const existing = await resolveProjectSources(root);
@@ -223,13 +245,8 @@ export async function attachProject(root, { apply = false, requiredChecks } = {}
       }
       await projectLocation(projectRoot, name, { optional: true });
       const content = name === PROJECT_DESCRIPTOR ? `${JSON.stringify(binding, null, 2)}\n` : emptyTaskBoard();
-      try {
-        await writeFile(path.join(projectRoot, name), content, { flag: 'wx', mode: 0o644 });
-        created.push(name);
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-        preserved.push(name);
-      }
+      if (await publishAttachment(projectRoot, name, content)) created.push(name);
+      else preserved.push(name);
     }
     const actual = await resolveProjectSources(projectRoot);
     if (JSON.stringify(actual.binding) !== JSON.stringify(binding)) fail('Project configuration changed during attachment; it was preserved. Inspect before continuing.', 'PROJECT_CHANGED');

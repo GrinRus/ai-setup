@@ -24,6 +24,16 @@ test('a chunk view uses its byteOffset and byteLength and empty chunks are harml
   const view = new Uint8Array(backing.buffer, backing.byteOffset + 10, 8);
   assert.deepEqual(await collect(readRecords([new Uint8Array(), view, new Uint8Array()])), [{ line: 1, value: { v: 7 } }]);
 });
+test('a source may reuse its chunk buffer while a record spans chunks', async () => {
+  const backing = Buffer.alloc(32);
+  async function* source() {
+    for (const part of ['{"name":"', 'reuse"}\n']) {
+      const length = backing.write(part);
+      yield backing.subarray(0, length);
+    }
+  }
+  assert.deepEqual(await collect(readRecords(source())), [{ line: 1, value: { name: 'reuse' } }]);
+});
 test('throw mode diagnoses malformed JSON and UTF-8 at the physical line', async () => {
   for (const broken of [bytes('{oops}'), Uint8Array.of(0xc3, 0x28)]) {
     await assert.rejects(collect(readRecords([bytes('\n1\n'), broken, bytes('\n2')])), error => error.code === 'INVALID_RECORD' && error.line === 3);

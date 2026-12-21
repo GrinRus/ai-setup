@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -56,7 +56,7 @@ async function ensureDirectory(root, relative) {
   }
 }
 
-async function writeAtomic(root, relative, content, { createOnly = false } = {}) {
+async function writeAtomic(root, relative, content, { createOnly = false, expectedText } = {}) {
   const directory = path.posix.dirname(relative);
   if (directory !== '.') await ensureDirectory(root, directory);
   const target = await safeLocation(root, relative);
@@ -69,6 +69,9 @@ async function writeAtomic(root, relative, content, { createOnly = false } = {})
     await handle.close();
     const latest = await safeLocation(root, relative);
     if (createOnly && latest !== null) fail(`Task file appeared during its write: ${relative}.`, 'TASK_FILE_EXISTS');
+    if (expectedText !== undefined && (latest === null || await readFile(latest, 'utf8') !== expectedText)) {
+      fail(`Planning file changed during task publication: ${relative}.`, 'TASK_REVISION_CHANGED');
+    }
     if (createOnly) {
       try { await link(path.join(root, temporary), path.join(root, relative)); }
       catch (error) {
@@ -325,9 +328,19 @@ export async function saveProjectTask(root, input, { beforeWrite } = {}) {
     }
     // Detect edits by an operator who does not participate in our advisory lock.
     if ((await loadTaskContext(projectRoot)).taskRevision !== loaded.taskRevision) fail('Planning files changed during task admission; reconcile the admitted task.', 'TASK_REVISION_CHANGED');
+    const expectedFiles = new Map(loaded.planningFiles.map(file => [file.path, file.text]));
     for (const write of writes) {
       writesStarted = true;
-      await writeAtomic(projectRoot, write.path, write.content, write);
+      await writeAtomic(projectRoot, write.path, write.content, { ...write, expectedText: expectedFiles.get(write.path) });
+    }
+    // A non-cooperating editor may modify an earlier card while a later
+    // planning file is being published. Do not report a settled task update
+    // if any of the published files no longer contains what was committed.
+    for (const write of writes) {
+      const location = await safeLocation(projectRoot, write.path, { missing: false });
+      if (await readFile(location, 'utf8') !== write.content) {
+        fail(`Planning file changed during task publication: ${write.path}.`, 'TASK_REVISION_CHANGED');
+      }
     }
     const result = summarize(await loadTaskContext(projectRoot));
     return { id, section, path: taskPath, ...result };

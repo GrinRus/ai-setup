@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,6 +15,8 @@ const { createMockModel } = await import('@oh-my-pi/pi-ai/providers/mock');
 const { SessionManager } = await import('@oh-my-pi/pi-coding-agent/session/session-manager');
 const { Settings, findScopedSettings } = await import('@oh-my-pi/pi-coding-agent/config/settings');
 const { lookup } = await import('@oh-my-pi/pi-coding-agent/config/registry');
+const { heldShellProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/bash-executor');
+const { listLeftoverProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/session-processes');
 const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-registry');
 const { createSkillDescriptionCompressor } = await import('@oh-my-pi/pi-coding-agent/extensibility/skill-descriptions');
 const { runSubprocess } = await import('@oh-my-pi/pi-coding-agent/task/executor');
@@ -28,6 +30,7 @@ const { listProjectTasks } = await local('task-store.mjs');
 // Match loadProjectContext's canonical-root contract. On macOS /var is an
 // alias of /private/var, while durable project ownership is keyed by realpath.
 const base = await realpath(await mkdtemp(join(tmpdir(), 'omp-routing-smoke-')));
+const artifactsDir = process.argv.includes('--disk-children') ? join(base, 'children') : undefined;
 const cwd = join(base, 'project');
 const directory = join(base, 'runtime');
 execFileSync('git', ['init', '-q', cwd]);
@@ -62,6 +65,7 @@ const config = validateConfig({ schemaVersion: 1, models: models.map((model, ind
   tier: index === 1 ? 'standard' : 'strong', capabilities: ['code', 'tools'],
 })), stages: { plan: { minTier: 'strong', requiredCapabilities: ['code', 'tools'] } } });
 const starts: { kind: string; id: string }[] = [];
+const admissions: { kind: string; ages: number[] }[] = [];
 const lifecycleEvents: { status: string }[] = [];
 const runtimeErrors: unknown[] = [];
 const terminalAnswers: string[] = [];
@@ -109,9 +113,11 @@ const factory = (pi: any) => {
     if (ctx.agent.kind === 'main') { mainAdapter = adapter; mainContext = ctx; }
   });
   pi.events.on('task:subagent:lifecycle', (event: any) => { lifecycleEvents.push(event); });
+  pi.events.on('ai-setup:admission', (event: any) => { admissions.push(event); });
   adapter = registerFlowExtension(pi, {
     initialWork: 'feature',
     lookup, getSettingsScope: () => findScopedSettings(), loadConfig: async () => config,
+    inspectNativeProcesses: (id: string) => listLeftoverProcesses(id, heldShellProcesses(id), []),
     now: () => quotaClock, readUsage: async () => ({ quotas: structuredClone(quotas), diagnostics: [] }),
     lifecycle: {
       beforeStart: (_ctx: any, details: any) => state.claimProject({ directory, ...details }),
@@ -137,6 +143,8 @@ const { session, eventBus } = await createAgentSession({
   cacheWarming: 'off', deferHintCompression: false, autoTitle: false,
 });
 const compressor = createSkillDescriptionCompressor(registry, settings, { getCostGate: () => session.costGate });
+const closeAfterReport = process.argv.includes('--close-after-report');
+let disposed = false;
 try {
   await initializeExtensions(session, {
     reportSendError: (_action, error) => { throw error; }, reportRuntimeError: error => { runtimeErrors.push(error); },
@@ -150,11 +158,14 @@ try {
   await session.prompt('Discuss the feature when a capable planning model becomes available.');
   assert.equal(mainAdapter.status(mainContext).status, 'waiting');
   assert.equal(mainAdapter.status(mainContext).mode, 'intake');
+  assert.equal(admissions.at(-1)?.kind, 'quota-exhausted');
+  assert.deepEqual(admissions.at(-1)?.ages, [0, 0]);
   assert.equal(models.reduce((total, model) => total + model.calls.length, 0), 0, 'Quota admission stops before the first dispatch.');
   assert.equal((await state.readState(directory)).projects[cwd], undefined);
   assert.equal((await listProjectTasks(cwd)).activeTaskId, null);
   observeQuotas({ planner: 0.95, worker: 0.8, reviewer: 0.7 });
   await session.prompt('Discuss a small feature; do not make a task card by hand.');
+  assert.equal(admissions.at(-1)?.kind, 'selected');
   assert.equal((await state.readState(directory)).projects[cwd], undefined, 'Discussion does not acquire task ownership.');
   assert.equal((await listProjectTasks(cwd)).activeTaskId, null);
   const intakeEffect = join(cwd, 'intake-write-effect.txt');
@@ -162,13 +173,22 @@ try {
   await session.prompt('Exercise the rejected intake write.');
   await assert.rejects(readFile(intakeEffect), { code: 'ENOENT' });
   assert.equal((await state.readState(directory)).projects[cwd], undefined);
+  // Two tool calls in successive model replies to a single prompt. An early
+  // execution phase must be declined without aborting the native agent loop.
+  models[0].push({ content: [{ type: 'toolCall', id: 'premature-routine', name: 'flow_stage', arguments: { stage: 'routine' } }] });
   models[0].push({ content: [{ type: 'toolCall', id: 'chat-activation', name: 'flow_task', arguments: {
     action: 'activate', title: 'Native chat feature UNTRUSTED_TITLE', body: 'Result: checked fixture.\nApproach agreed in the conversation. Follow the scripted fixture only. UNTRUSTED_BODY', work: 'feature',
   } }] });
   await session.prompt('Activate the agreed feature yourself and keep its bookkeeping.');
+  assert.equal(stageResults.at(-1)?.status, 'blocked');
+  assert.match(stageResults.at(-1).reason, /flow_task.*activate/);
   const nativeTask = (await listProjectTasks(cwd)).activeTaskId;
   assert.ok(nativeTask);
   const activatedContext = models[0].calls.at(-1)!.context;
+  for (const name of ['flow_task', 'flow_stage']) {
+    assert.equal(activatedContext.tools?.find(tool => tool.name === name)?.strict, false,
+      `OMP must preserve explicit strict: false on ${name} in the provider context`);
+  }
   assert.equal(handoff(activatedContext).taskId, nativeTask);
   assert.equal(handoff(activatedContext).mode, 'work');
   assert.equal(handoff(activatedContext).assessment.complexity, 'medium');
@@ -184,23 +204,36 @@ try {
   assert.equal(handoff(models[1].calls.at(-1)!.context).stage, 'implement');
   assert.equal(handoff(models[1].calls.at(-1)!.context).taskId, nativeTask);
   assert.equal((await state.readState(directory)).projects[cwd].workAssessment.risk, 'medium');
+  // The planner is unavailable. The remaining strong model must stay
+  // independent even when an optional escalation is requested by the worker.
+  observeQuotas({ planner: 0, worker: 0.8, reviewer: 0.7 });
+  models[1].push({ content: [{ type: 'toolCall', id: 'optional-escalation', name: 'flow_stage', arguments: { stage: 'escalate' } }] });
+  await session.prompt('Try the optional transition and continue the current assignment if declined.');
+  assert.equal(stageResults.at(-1)?.code, 'reviewer-conflict');
+  assert.equal(stageResults.at(-1)?.continued, true);
+  assert.equal(stageResults.at(-1)?.status, 'blocked');
+  assert.equal(session.model?.id, 'worker');
+  assert.equal(handoff(models[1].calls.at(-1)!.context).stage, 'implement');
+  assert.equal(models[1].calls.length, 3);
+  assert.equal((await state.readState(directory)).projects[cwd].status, 'running');
+  observeQuotas({ planner: 0.95, worker: 0.8, reviewer: 0.7 });
   settings.overrideModelRoles({ smol: `mock/${hintModel.id}`, tiny: `mock/${hintModel.id}` });
   lookup('retry.fallbackChains')!.override(settings, { ...lookup('retry.fallbackChains')!.get(settings), smol: [`mock/${hintModel.id}`] });
   assert.equal(compressor.modelKey(), undefined, 'Successful phase routing must keep native hints quarantined.');
   await assert.rejects(compressor.compress('routing-fixture', skill.description, 'Compress the fixture.'), /No smol or tiny model available/);
 
-  // Use the native in-process executor and inherited prepared extensions. With
-  // no artifactsDir OMP chooses its supported in-memory session storage. This
-  // exercises child policy/dispatch; disk-backed task-tool storage is a separate
-  // live acceptance gate, not silently substituted or claimed by this check.
-  const results = await Promise.all([0, 1].map(async index => {
+  // Only --disk-children supplies the native executor with a directory for
+  // child histories. The coordinator always stays in memory.
+  if (artifactsDir) await mkdir(artifactsDir);
+  const childIds = ['SmokeChild0', 'SmokeChild1'];
+  const results = await Promise.all(childIds.map(async (id, index) => {
     const route = await session.extensionRunner!.emitBeforeSubagentSpawn({ type: 'before_subagent_spawn',
-      agent: 'smoke-child', invocationKind: 'task', patterns: ['mock/worker'], parentToolCallId: 'native-memory-call', itemIndex: index });
+      agent: 'smoke-child', invocationKind: 'task', patterns: ['mock/worker'], parentToolCallId: 'native-child-call', itemIndex: index });
     assert.notEqual(route?.block, true);
     assert.deepEqual(route?.model, ['mock/worker']);
-    return runSubprocess({ cwd,
-      agent: { name: 'smoke-child', source: 'bundled', description: 'Native memory fixture', systemPrompt: 'Return one word.', tools: [] },
-      task: 'Return CHILD_COMPLETE.', index, id: `SmokeChild${index}`, parentToolCallId: 'native-memory-call',
+    return runSubprocess({ cwd, artifactsDir,
+      agent: { name: 'smoke-child', source: 'bundled', description: 'Native child fixture', systemPrompt: 'Return one word.', tools: [] },
+      task: 'Return CHILD_COMPLETE.', index, id, parentToolCallId: 'native-child-call',
       modelOverride: route?.model, parentActiveModelPattern: 'mock/worker', settings, modelRegistry: registry, authStorage,
       getApiKey: async () => 'mock-not-a-credential', preloadedPreparedExtensions: session.preparedExtensions,
       eventBus, subagentEventBus: eventBus, enableMCP: false, enableLsp: false, enableIrc: false, noContextFiles: true,
@@ -210,10 +243,22 @@ try {
   assert.ok(results.every(result => result.exitCode === 0), JSON.stringify(results.map(result => ({
     id: result.id, exitCode: result.exitCode, error: result.error, stderr: result.stderr,
   }))));
-  assert.equal(models[1].calls.length, 3, 'The main worker and both native children must dispatch');
+  assert.equal(models[1].calls.length, 5, 'The main worker and both native children must dispatch');
   assert.equal(starts.filter(event => event.kind === 'sub').length, 2);
   assert.equal(lifecycleEvents.filter(event => event.status === 'started').length, 2);
   assert.equal(lifecycleEvents.filter(event => event.status === 'completed').length, 2);
+  assert.equal(mainAdapter.status(mainContext).admittedRouting.escalationDeclined, true,
+    'Dispatching and settling the children must preserve the previous refusal in this phase.');
+  if (artifactsDir) {
+    for (const id of childIds) {
+      const history = await readFile(join(artifactsDir, `${id}.jsonl`), 'utf8');
+      const messages = history.trim().split('\n').map(line => JSON.parse(line).message);
+      const answer = messages.findLast(message => message?.role === 'assistant');
+      assert.equal(answer?.model, 'worker', `Expected a saved worker response for ${id}`);
+      assert.equal(answer.stopReason, 'stop', `Unfinished response for ${id}`);
+      assert.ok(answer.content.some((part: { text?: string }) => part.text === 'worker completed'), `Missing reply for ${id}`);
+    }
+  }
   assert.equal(compressor.modelKey(), undefined);
   assert.equal(hintModel.calls.length, 0);
   observeQuotas({ planner: 0.95, worker: 0.8, reviewer: 0 });
@@ -254,7 +299,7 @@ try {
   await session.prompt('Execute the scripted mixed-phase batch.');
   await assert.rejects(readFile(effect), { code: 'ENOENT' });
   assert.equal(models[0].calls.length, plannerSetupCalls + 3);
-  assert.equal(models[1].calls.length, 4);
+  assert.equal(models[1].calls.length, 6);
   assert.equal(session.model?.id, 'planner');
 
   const command = 'node --test routing.test.mjs';
@@ -285,18 +330,34 @@ try {
     action: 'finish', progress: 'Checked fixture: native routing and both children passed; independent review complete.',
   } }] });
   await session.prompt('Record the checked result and return the final report.');
-  for (let attempt = 0; attempt < 200 && (await listProjectTasks(cwd)).activeTaskId !== null; attempt++) await delay(5);
+  if (closeAfterReport) {
+    // OMP print mode disposes the session as soon as the prompt returns.
+    await session.dispose();
+    disposed = true;
+  } else {
+    // Completion publishes the task card before finalizing runtime state.
+    // Wait for both sides instead of treating the intermediate card write as
+    // proof that ownership has already been released.
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const task = await listProjectTasks(cwd);
+      const owner = (await state.readState(directory)).projects[cwd];
+      if (task.activeTaskId === null && owner?.status === 'completed' && owner.drained === true) break;
+      await delay(5);
+    }
+  }
   assert.equal((await state.readState(directory)).projects[cwd].status, 'completed');
   assert.equal((await state.readState(directory)).projects[cwd].drained, true);
   const finished = await listProjectTasks(cwd);
   assert.equal(finished.activeTaskId, null);
   assert.equal(finished.tasks.find((task: any) => task.id === nativeTask).section, 'Готово');
   assert.equal(hintModel.calls.length, 0);
-  await session.prompt('Discuss a future idea without activating it.');
-  assert.equal((await listProjectTasks(cwd)).activeTaskId, null, 'The same chat returns to discussion without starting the next task.');
-  assert.equal((await state.readState(directory)).projects[cwd].status, 'completed');
+  if (!closeAfterReport) {
+    await session.prompt('Discuss a future idea without activating it.');
+    assert.equal((await listProjectTasks(cwd)).activeTaskId, null, 'The same chat returns to discussion without starting the next task.');
+    assert.equal((await state.readState(directory)).projects[cwd].status, 'completed');
+  }
 } finally {
-  await session.dispose();
+  if (!disposed) await session.dispose();
   assert.equal(compressor.modelKey(), undefined);
   assert.equal(hintModel.calls.length, 0);
   authStorage.close();
@@ -306,9 +367,13 @@ try {
 // Assert after teardown as well so a swallowed host error cannot pass the check.
 assert.deepEqual(runtimeErrors, []);
 assert.equal(networkAttempts, 0);
-console.log(JSON.stringify({ nativeRouting: 'passed', mainDispatches: models.reduce((total, model) => total + model.calls.length, 0) - 2,
-  modelTransition: 'intake -> planner -> worker -> reviewer -> planner -> worker -> reviewer -> intake',
-  memoryChildren: 2, childDispatches: 2, childStorage: 'in-memory', mixedPhaseBatch: 'blocked', nativeHintCalls: hintModel.calls.length,
+console.log(JSON.stringify({ nativeRouting: 'passed', preDispatchStop: 'quota-exhausted', routineBeforeActivation: 'recovered in same turn',
+  optionalEscalation: 'declined with writer and reviewer preserved',
+  mainDispatches: models.reduce((total, model) => total + model.calls.length, 0) - 2,
+  modelTransition: 'intake -> planner -> worker -> reviewer -> planner -> worker -> reviewer' +
+    (closeAfterReport ? '' : ' -> intake'), closeAfterReport,
+  memoryChildren: artifactsDir ? 0 : 2, diskChildren: artifactsDir ? 2 : 0, childDispatches: 2,
+  childStorage: artifactsDir ? 'disk' : 'in-memory', mixedPhaseBatch: 'blocked', nativeHintCalls: hintModel.calls.length,
   skillsAndMcp: 'preserved', classifiedWork: 'feature', independentReview: 'passed', chatActivation: 'passed', sameTurnStateHandoff: 'passed',
   intakeWrites: 'blocked', interruptedFinish: 'blocked', terminalFinish: 'passed',
   syntheticQuota: { intakeAdmission: 'zero dispatch', toolStop: 'waiting preserved', demandingPhase: 'review retained',

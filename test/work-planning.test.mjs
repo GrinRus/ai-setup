@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateConfig, buildRequest } from '../src/config.mjs';
 import { selectModel } from '../src/routing.mjs';
-import { normalizeWorkAssessment, deriveWorkPlan, buildWorkRequest, mergeDiscussionAssessment,
+import { assessWorkChange, allowedWorkPresets, normalizeWorkAssessment, deriveWorkPlan, buildWorkRequest, mergeDiscussionAssessment,
   reserveIndependentReviewer, WORK_LEVELS, WORK_PRESETS, WORK_TYPES } from '../src/work-planning.mjs';
 
 const config = extra => validateConfig({ schemaVersion: 1, models: [], ...extra });
@@ -28,6 +28,43 @@ test('work presets are explicit assessments; missing or misspelled risk never me
     simple({ minContextTokens: 0 }), simple({ minContextTokens: 3.5 })]) {
     assert.throws(() => normalizeWorkAssessment(input));
   }
+});
+
+test('preset guidance and the actual reassessment rule agree for every level and retain explicit requirements', () => {
+  const assessments = [undefined, ...WORK_TYPES.flatMap(type => WORK_LEVELS.flatMap(complexity =>
+    WORK_LEVELS.flatMap(risk => WORK_LEVELS.map(uncertainty =>
+      normalizeWorkAssessment({ type, complexity, risk, uncertainty, requiredCapabilities: ['vision'], minContextTokens: 64000 })))))];
+  for (const current of assessments) {
+    const snapshot = structuredClone(current);
+    const { unchanged, requiresReason } = allowedWorkPresets(current);
+    assert.equal(new Set([...unchanged, ...requiresReason]).size, unchanged.length + requiresReason.length);
+    for (const preset of Object.keys(WORK_PRESETS)) {
+      let accepted, acceptedWithoutReason;
+      try { accepted = assessWorkChange(current, { work: preset, reason: 'Evidence supports the assignment.' }).assessment; }
+      catch { /* The same restriction must make the preset absent from the hint. */ }
+      try { assessWorkChange(current, { work: preset }); acceptedWithoutReason = true; }
+      catch { acceptedWithoutReason = false; }
+      assert.equal(unchanged.includes(preset), acceptedWithoutReason, `${JSON.stringify(current)} / ${preset}`);
+      assert.equal(unchanged.includes(preset) || requiresReason.includes(preset), Boolean(accepted),
+        `${JSON.stringify(current)} / ${preset}`);
+      if (accepted && current) {
+        assert.deepEqual(accepted.requiredCapabilities, ['vision']);
+        assert.equal(accepted.minContextTokens, 64000);
+        assert.ok(WORK_LEVELS.indexOf(accepted.complexity) >= WORK_LEVELS.indexOf(current.complexity));
+        assert.ok(WORK_LEVELS.indexOf(accepted.risk) >= WORK_LEVELS.indexOf(current.risk));
+      }
+    }
+    assert.deepEqual(current, snapshot);
+  }
+  const feature = normalizeWorkAssessment('feature');
+  assert.deepEqual(allowedWorkPresets(feature), {
+    unchanged: ['feature'], requiresReason: ['investigate', 'design', 'high-risk'],
+  });
+  assert.throws(() => assessWorkChange(feature, { work: 'quick', reason: 'Save quota.' }), /cannot lower/);
+  assert.throws(() => assessWorkChange(feature, { work: 'design' }), /evidence/);
+  assert.equal(assessWorkChange(feature, { work: 'quick', operator: true }).assessment.risk, 'low');
+  const uncertain = { ...feature, uncertainty: 'high' };
+  assert.equal(assessWorkChange(uncertain, { work: 'feature', reason: 'The cause is now known.' }).assessment.uncertainty, 'low');
 });
 
 test('cold discussion merge preserves every stage floor and review across all pairs of work types and levels', () => {

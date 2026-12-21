@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { fingerprintProject, fingerprintTaskInputs } from '../src/evidence.mjs';
 import { Verification, validateChecks } from '../src/verification.mjs';
 
+const exec = promisify(execFile);
 const stage = { stage: 'verify' };
 const event = (id = 'a', command = 'node --test') => ({
   toolName: 'bash', toolCallId: id, input: { command }, isError: false, details: { wallTimeMs: 5 },
@@ -257,4 +261,99 @@ test('a Git inspection can complement a pinned check, a compound command, or ver
   await assert.rejects(checks.confirm(false), /npm test/);
   await attempt(checks, 'npm test');
   assert.equal((await checks.confirm(false)).checks.length, 2);
+});
+
+test('a recovered requirement with an unknown label binds the index as soon as its Git diff runs', async () => {
+  const checks = new Verification(async (_signal, { gitIndex } = {}) => gitIndex ? 'with-index' : 'without-index');
+  checks.pin(['git diff --cached --check']);
+  const saved = checks.requirements;
+  checks.restore(undefined, saved);
+  checks.reset(['node --test'], true);
+  await attempt(checks, 'node --test');
+  await attempt(checks, 'git diff --cached --check');
+  assert.equal(checks.status.ready, false);
+  await assert.rejects(checks.confirm(false), /incomplete/u);
+  await attempt(checks, 'node --test');
+  assert.equal((await checks.confirm(false)).checks.length, 2);
+});
+
+test('real working and staged diff checks block whitespace and expire when the index or HEAD changes', async t => {
+  const root = await realpath(await temporaryProject(t));
+  const git = (...args) => exec('git', ['-C', root, ...args]);
+  await git('init', '-q');
+  await writeFile(join(root, 'BACKLOG.md'), '# Backlog\n\n## Сейчас\n\n### DEV-01 — Feature\n\nГотово, когда: correct.\n\n## Далее\n\n## Идеи\n\n## Готово\n');
+  await writeFile(join(root, 'code.mjs'), 'export const value = 1;\n');
+  await git('add', '--all');
+  const checks = new Verification((signal, options) => fingerprintTaskInputs(root, 'DEV-01', signal, options));
+  const required = ['node --test', 'git diff --check', 'git diff --cached --check'];
+  checks.restore(root);
+  checks.pin(required);
+  checks.reset(required, true);
+
+  const runGit = async command => {
+    const call = event(crypto.randomUUID(), command);
+    await checks.begin(call, stage, true);
+    let result = call;
+    try { await git(...command.split(' ').slice(1)); }
+    catch (error) {
+      assert.equal(typeof error.code, 'number');
+      result = { ...call, isError: true, details: { wallTimeMs: 1, exitCode: error.code } };
+    }
+    await checks.settle(result, stage);
+    return !result.isError;
+  };
+  const allPass = async () => {
+    checks.reset(required, true);
+    await attempt(checks, required[0]);
+    assert.equal(await runGit(required[1]), true);
+    assert.equal(await runGit(required[2]), true);
+    await checks.enterReview();
+    return checks.confirm(true);
+  };
+
+  // There is no HEAD before the first commit. A final blank line in a tracked
+  // working file is a real diff-check failure and cannot be accepted.
+  await writeFile(join(root, 'code.mjs'), 'export const value = 2;\n\n');
+  await attempt(checks, required[0]);
+  assert.equal(await runGit(required[1]), false);
+  assert.equal(await runGit(required[2]), true);
+  await assert.rejects(checks.confirm(false), /git diff --check/u);
+  await writeFile(join(root, 'code.mjs'), 'export const value = 2;\n');
+  await allPass();
+
+  // Merely reading the Git status or either diff must preserve the evidence.
+  const before = await fingerprintTaskInputs(root, 'DEV-01', undefined, { gitIndex: true });
+  await git('status', '--porcelain');
+  await git('diff', '--check');
+  await git('diff', '--cached', '--check');
+  assert.equal(await fingerprintTaskInputs(root, 'DEV-01', undefined, { gitIndex: true }), before);
+  await checks.confirm(true);
+  await git('update-index', '--assume-unchanged', 'code.mjs');
+  assert.notEqual(await fingerprintTaskInputs(root, 'DEV-01', undefined, { gitIndex: true }), before);
+  await git('update-index', '--no-assume-unchanged', 'code.mjs');
+  assert.equal(await fingerprintTaskInputs(root, 'DEV-01', undefined, { gitIndex: true }), before);
+
+  // A separately staged bad version is not visible in unchanged working bytes.
+  const working = (await fingerprintProject(root)).digest;
+  const ordinary = await fingerprintTaskInputs(root, 'DEV-01');
+  await writeFile(join(root, 'code.mjs'), 'export const value = 2;\n\n');
+  await git('add', 'code.mjs');
+  await writeFile(join(root, 'code.mjs'), 'export const value = 2;\n');
+  assert.equal((await fingerprintProject(root)).digest, working);
+  assert.equal(await fingerprintTaskInputs(root, 'DEV-01'), ordinary);
+  await assert.rejects(checks.confirm(true), /changed after verification/u);
+  checks.reset(required, true);
+  await attempt(checks, required[0]);
+  assert.equal(await runGit(required[1]), true);
+  assert.equal(await runGit(required[2]), false);
+  await assert.rejects(checks.confirm(false), /git diff --cached --check/u);
+
+  await git('add', 'code.mjs');
+  await allPass();
+  // A first commit changes the baseline used by --cached without changing
+  // the working files or the staged blob identifiers.
+  await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture');
+  await assert.rejects(checks.confirm(true), /changed after verification/u);
+  await allPass();
 });

@@ -229,6 +229,21 @@ test('a missing previously observed cap does not become an apparently complete h
   assert.equal(result.candidates[0].remainingFraction, undefined);
 });
 
+test('a cached view can share a timestamp with a full subscription report but cannot clear a hard limit', () => {
+  const models = [model('a')];
+  const cached = quota('pool-a', [window('primary', 0.4), { id: 'meter:chat', exhausted: false }]);
+  const full = quota('pool-a', [...cached.windows, { id: 'subscription:chat', exhausted: false }]);
+  const strict = snapshots => route(models, snapshots, {}, { allowUnknown: false });
+  for (const snapshots of [[cached, full], [full, cached]]) {
+    assert.equal(strict(snapshots).candidates[0].quotaStatus, 'known');
+  }
+  const newer = { ...cached, observedAt: at(-MINUTE + 1) };
+  assert.equal(strict([full, newer]).status, 'waiting');
+  const exhausted = quota('pool-a', [...cached.windows, { id: 'subscription:chat', exhausted: true }]);
+  assert.equal(strict([full, cached, exhausted]).status, 'waiting');
+  assert.equal(strict([exhausted, newer]).status, 'waiting');
+});
+
 test('new fresh capacity clears undated exhaustion but preserves another dated hard cap', () => {
   const models = [model('a')];
   const undated = { id: '5h', remainingFraction: 0 };

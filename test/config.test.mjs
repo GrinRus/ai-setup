@@ -35,6 +35,19 @@ test('native runtime settings reject invalid shapes and fallback policies', () =
   assert.throws(() => validateConfig({ schemaVersion: 1, models: [], omp: 'global' }), /must be an object/);
   assert.throws(() => validateConfig({ schemaVersion: 1, models: [], omp: { fallbackOn: 'whatever' } }), /fallbackOn/);
   assert.throws(() => validateConfig({ schemaVersion: 1, models: [], omp: { waitForUsageReset: 'yes' } }), /boolean/);
+  const withBatch = singleTaskBatch => validateConfig({ schemaVersion: 1, models: [], omp: { singleTaskBatch } });
+  assert.deepEqual(withBatch([['read'], []]).omp.singleTaskBatch, [['read'], []]);
+  for (const invalid of [true, [], [null], ['read'], [['task']], [['flow_stage']], [['flow_task']], [['']]]) {
+    assert.throws(() => withBatch(invalid), /singleTaskBatch/);
+  }
+});
+
+test('a pinned task item needs a configured model and the usual explicit tool limits', () => {
+  const withItem = item => validateConfig({ schemaVersion: 1, models: [model], omp: { singleTaskBatch: [['read'], item] } });
+  const item = { model: model.id, tools: [] };
+  assert.deepEqual(withItem(item).omp.singleTaskBatch[1], item);
+  for (const invalid of [{ model: model.id }, { tools: [] }, { ...item, model: 'test/other' },
+    { ...item, tools: ['task'] }, { ...item, fallback: true }]) assert.throws(() => withItem(invalid), /singleTaskBatch/);
 });
 
 test('unsupported stages fail before CLI or host startup while the seven known stages remain configurable', () => {

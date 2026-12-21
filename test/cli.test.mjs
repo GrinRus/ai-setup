@@ -19,6 +19,14 @@ const model = {
 async function fixture(t) {
   const base = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ai-setup-cli-')));
   t.after(() => rm(base, { recursive: true, force: true }));
+  // Live launcher tests use an isolated runtime, never the developer's
+  // journals or ownership records.
+  const previousStateDir = process.env.AI_SETUP_STATE_DIR;
+  process.env.AI_SETUP_STATE_DIR = path.join(base, 'state');
+  t.after(() => {
+    if (previousStateDir === undefined) delete process.env.AI_SETUP_STATE_DIR;
+    else process.env.AI_SETUP_STATE_DIR = previousStateDir;
+  });
   const root = path.join(base, 'project');
   await mkdir(root);
   await exec('git', ['init', '-q', root]);
@@ -111,7 +119,8 @@ test('startup guard is the last config overlay and remains before forwarded mess
   const bin = path.join(base, 'bin');
   await mkdir(bin);
   const userConfig = path.join(base, 'user.json');
-  const bytes = JSON.stringify({ modelRoles: { smol: 'unsafe/model', tiny: 'unsafe/model' } });
+  const bytes = JSON.stringify({ modelRoles: { smol: 'unsafe/model', tiny: 'unsafe/model', judge: 'unsafe/model' },
+    retry: { fallbackChains: { judge: ['unsafe/fallback'] } } });
   await writeFile(userConfig, bytes);
   await writeFile(path.join(bin, 'omp'), `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('omp/19.3.0');process.exit(0);}console.log(JSON.stringify(process.argv.slice(2)));\n`, { mode: 0o755 });
   const result = await run(['start', root, '--config', profile, '--stage', 'implement', '--', '--config', userConfig, '--', '--preset', 'literal task text'], {
@@ -226,7 +235,8 @@ test('start blocks empty profiles and launches an existing executor with extensi
   assert.equal(invocation.connectOnly, '0');
   assert.equal(invocation.smol, 'default');
   assert.equal(JSON.parse(invocation.work).risk, 'medium');
-  assert.deepEqual(invocation.guard, { modelRoles: { smol: 'default', tiny: 'default' }, retry: { fallbackChains: { smol: [], tiny: [] } } });
+  assert.deepEqual(invocation.guard, { modelRoles: { smol: 'default', tiny: 'default', judge: 'default' },
+    retry: { fallbackChains: { smol: [], tiny: [], judge: [] } } });
   assert.equal(invocation.mode, 0o600);
   assert.equal(invocation.args[4], '--omp-profile-boundary');
   assert.equal(invocation.args[5], '--config');

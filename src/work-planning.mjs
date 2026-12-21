@@ -50,6 +50,54 @@ export function normalizeWorkAssessment(input) {
 }
 
 /**
+ * Assess a prospective coordinator change before state or routing is touched.
+ * The helper is also used to explain which presets satisfy the same rule.
+ * Capability and context requirements survive a preset reassessment.
+ */
+export function assessWorkChange(current, { work, reason, operator = false } = {}) {
+  if (work === undefined) return { assessment: current };
+  const next = normalizeWorkAssessment(work);
+  if (current) {
+    if (current.requiredCapabilities) next.requiredCapabilities = unique([
+      ...current.requiredCapabilities, ...(next.requiredCapabilities ?? []),
+    ]);
+    if (current.minContextTokens) next.minContextTokens = Math.max(current.minContextTokens, next.minContextTokens ?? 0);
+    const weaker = ['complexity', 'risk'].some(key => WORK_LEVELS.indexOf(next[key]) < WORK_LEVELS.indexOf(current[key]));
+    if (weaker && !operator) throw new Error('A model cannot lower declared task complexity or risk. Ask the operator to reassess with /flow-work, or keep the stronger floor.');
+    if (JSON.stringify(next) !== JSON.stringify(current) && !operator && !(typeof reason === 'string' && reason.trim())) {
+      throw new Error('Explain the evidence for a work reassessment in reason; uncertainty may decrease after investigation.');
+    }
+  }
+  if (reason !== undefined && (typeof reason !== 'string' || !reason.trim() || reason.length > 1000)) {
+    throw new Error('Work reassessment reason must be a non-empty string of at most 1000 characters.');
+  }
+  return { assessment: next, reason: reason ?? (operator ? 'Operator selected the work assessment.' : 'Coordinator classified the active task.') };
+}
+
+/**
+ * Profiles listed here satisfy the assessment change rule only. A phase,
+ * model, quota or explicit stage policy can still reject the selection.
+ */
+export function allowedWorkPresets(current) {
+  const unchanged = [];
+  const requiresReason = [];
+  for (const work of Object.keys(WORK_PRESETS)) {
+    try {
+      assessWorkChange(current, { work });
+      unchanged.push(work);
+    } catch {
+      try {
+        assessWorkChange(current, { work, reason: 'A new task or evidence justifies this assessment.' });
+        requiresReason.push(work);
+      } catch {
+        // A lower complexity/risk preset remains unavailable to the model.
+      }
+    }
+  }
+  return { unchanged, requiresReason };
+}
+
+/**
  * Every stage remains selectable; this is a requirements plan, not a task graph.
  * Its caller decides which stages the agreed task actually needs.
  */
@@ -251,7 +299,13 @@ export function reserveIndependentReviewer({
   const livePair = findPair(reviewers(reviewDecision));
   const pair = livePair ?? findPair(reviewers(reviewCapabilityDecision));
   if (!pair) {
-    return fail('No structurally independent writer/reviewer pair has known physical identities; configure another suitable subscription model or revise the explicit work plan.');
+    const denied = fail('No structurally independent writer/reviewer pair has known physical identities; configure another suitable subscription model or revise the explicit work plan.');
+    // A selected writer would consume the only independent reviewer. Missing
+    // provenance, capability, auth and quota failures are different outcomes.
+    if (writers.length === writeDecision.candidates.length && writers.length && reviewers(reviewDecision).length) {
+      denied.writeDecision.code = 'reviewer-conflict';
+    }
+    return denied;
   }
   const reserved = identity(pair.reviewer);
   const retained = [];

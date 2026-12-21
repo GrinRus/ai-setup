@@ -1,17 +1,46 @@
 import { mkdtemp, mkdir, copyFile, readFile, writeFile, rm, access } from 'node:fs/promises';
 import { spawn, execFile } from 'node:child_process';
+import { once } from 'node:events';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEvalBridge } from './eval/check-bridge.mjs';
+import { confirmOmpDrain } from '../src/omp-drain.mjs';
+
+async function checkInterruptedDrain(ompPath, version, temporary) {
+  const journal = join(temporary, 'probe.jsonl');
+  const ownerId = 'probe-' + process.pid;
+  const spawnProbe = env => spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+    env, stdio: ['pipe', 'ignore', 'ignore'], detached: true,
+  });
+  const leader = spawnProbe({});
+  const options = { ompPath, version, journal, ownerId, pids: [leader.pid] };
+  const close = async child => {
+    const exited = once(child, 'close');
+    child.stdin.end();
+    assert.deepEqual(await exited, [0, null]);
+  };
+  try {
+    assert.equal(await confirmOmpDrain({ ...options, timeoutMs: 500 }), false, 'Live process group missed');
+  } finally { await close(leader); }
+  for (const env of [{ AI_SETUP_JOURNAL: journal }, { OMP_BASH_SESSION: ownerId + '@' + leader.pid }]) {
+    const detached = spawnProbe(env);
+    try {
+      assert.equal(await confirmOmpDrain({ ...options, timeoutMs: 750 }), false, 'Detached job missed');
+    } finally { await close(detached); }
+  }
+  assert.equal(await confirmOmpDrain(options), true, 'Empty group or scanner visibility not confirmed');
+  process.stdout.write('Interrupted OMP drain checks passed.\n');
+}
 
 // Optional compatibility check. Dependencies are explicitly installed in a
 // separate runtime directory; this script never installs or authenticates.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const runtime = process.argv[2] && resolve(process.argv[2]);
-if (!runtime || process.argv.length !== 3) {
-  process.stderr.write('Usage: node scripts/check-omp-host.mjs /path/to/runtime-with-bun-and-omp\n');
+const diskChildren = process.argv[3] === '--disk-children';
+if (!runtime || process.argv.length !== (diskChildren ? 4 : 3)) {
+  process.stderr.write('Usage: node scripts/check-omp-host.mjs /path/to/runtime-with-bun-and-omp [--disk-children]\n');
   process.exitCode = 2;
 } else {
   let temporary;
@@ -28,20 +57,45 @@ if (!runtime || process.argv.length !== 3) {
     await copyFile(join(root, 'scripts', 'omp-host-smoke.ts'), join(temporary, 'smoke.ts'));
     await copyFile(join(root, 'scripts', 'omp-prompt-smoke.ts'), join(temporary, 'prompt-smoke.ts'));
     await copyFile(join(root, 'scripts', 'omp-routing-smoke.ts'), join(temporary, 'routing-smoke.ts'));
+    await copyFile(join(root, 'scripts', 'omp-limit-smoke.ts'), join(temporary, 'limit-smoke.ts'));
     await copyFile(join(root, 'scripts', 'eval', 'native-recovery-smoke.ts'), join(temporary, 'recovery-smoke.ts'));
     await copyFile(join(root, 'scripts', 'omp-usage-smoke.ts'), join(temporary, 'usage-smoke.ts'));
     const inherited = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR'];
     const env = Object.fromEntries(inherited.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     Object.assign(env, { PI_CODING_AGENT_DIR: agentDirectory, AI_SETUP_REPO_ROOT: root, NO_COLOR: '1', TERM: 'dumb' });
-    const run = (args, extraEnv = {}) => new Promise((resolveRun, reject) => {
+    const run = (args, extraEnv = {}, expectedSignal = null) => new Promise((resolveRun, reject) => {
       const child = spawn(bun, args, { cwd: runtime, env: { ...env, ...extraEnv }, stdio: 'inherit', shell: false, timeout: 45000 });
       child.once('error', reject);
-      child.once('close', (code, signal) => code === 0 ? resolveRun() : reject(new Error(`Host smoke failed (${signal ?? code})`)));
+      child.once('close', (code, signal) => {
+        if (expectedSignal ? signal === expectedSignal : code === 0) resolveRun();
+        else reject(new Error(`Host smoke failed (${signal ?? code})`));
+      });
     });
     await run([join(host, 'dist', 'cli.js'), '--version']);
     await run([join(temporary, 'smoke.ts')]);
     await run([join(temporary, 'prompt-smoke.ts')]);
-    await run([join(temporary, 'routing-smoke.ts')]);
+    const routingSmoke = join(temporary, 'routing-smoke.ts');
+    await run([routingSmoke]);
+    await run([routingSmoke, '--close-after-report']);
+    if (diskChildren) {
+      if (process.platform !== 'win32') await checkInterruptedDrain(join(host, installed.bin.omp), installed.version, temporary);
+      await run([routingSmoke, '--disk-children']);
+      const restartSmoke = join(temporary, 'restart-smoke.ts');
+      await copyFile(join(root, 'scripts', 'omp-restart-smoke.ts'), restartSmoke);
+      const restartEnv = { AI_SETUP_PROBE_ROOT: join(temporary, 'restart') };
+      await run([restartSmoke, '--drop'], restartEnv, 'SIGKILL');
+      await run([restartSmoke, '--reopen'], restartEnv);
+      const automatic = { AI_SETUP_PROBE_ROOT: join(temporary, 'auto-restart') };
+      await run([restartSmoke, '--drop', '--automatic'], automatic, 'SIGKILL');
+      await run([restartSmoke, '--reopen', '--automatic'], automatic);
+      const pendingWrite = { AI_SETUP_PROBE_ROOT: join(temporary, 'pending-write') };
+      await run([restartSmoke, '--drop', '--pending-write'], pendingWrite, 'SIGKILL');
+      await run([restartSmoke, '--reopen', '--pending-write'], pendingWrite);
+      const divergentWrite = { AI_SETUP_PROBE_ROOT: join(temporary, 'divergent-write') };
+      await run([restartSmoke, '--drop', '--pending-write', '--divergent-write'], divergentWrite, 'SIGKILL');
+      await run([restartSmoke, '--reopen', '--pending-write', '--divergent-write'], divergentWrite);
+    }
+    await run([join(temporary, 'limit-smoke.ts')]);
     await run([join(temporary, 'recovery-smoke.ts')], { AI_SETUP_PROBE_ROOT: join(temporary, 'recovery') });
     await run([join(temporary, 'usage-smoke.ts')]);
     await checkEvalBridge(runtime);

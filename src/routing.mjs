@@ -122,7 +122,8 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
   const knownWindows = [];
   const exhaustedWindows = [];
   const positiveWindows = [];
-  const applicableKeys = [];
+  const applicableWindows = [];
+  let expiredWindow = false;
   let unknown = false;
   let blocked = false;
   let applicable = 0;
@@ -190,8 +191,16 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
     }
     applicable++;
     const key = windowKey(window.id, window.modelIds);
-    applicableKeys.push(key);
+    applicableWindows.push({ key, source: snapshot.source, id: window.id,
+      modelIds: window.modelIds, catalogPlan: window.catalogPlan });
     const { fraction, errors } = remaining(window);
+    // A native recheck can return partial data. The original observation
+    // time limits both the validity and the ability to clear an older veto.
+    const windowAt = window.observedAt === undefined ? observed : instant(window.observedAt);
+    if (window.observedAt !== undefined && !(windowAt <= observed && windowAt <= now && now - windowAt <= maxAge)) {
+      expiredWindow = true;
+      errors.push('Retained observation is stale or has an invalid timestamp.');
+    }
     if (window.exhausted !== undefined && typeof window.exhausted !== 'boolean') errors.push('Invalid window exhaustion marker.');
     if (errors.length) {
       unknown = true;
@@ -221,8 +230,8 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
     // exact window. Once that observation ages, availability becomes unknown;
     // the superseded exhaustion must not come back to life.
     if (validObservation && string(snapshot.source) && (fraction > 0 || window.exhausted === false) && !errors.length &&
-        (window.resetAt === undefined || (reset !== undefined && reset > observed))) {
-      positiveWindows.push({ key, observed });
+        (window.resetAt === undefined || (reset !== undefined && reset > windowAt))) {
+      positiveWindows.push({ key, observed: windowAt });
     }
   }
   if (!applicable && snapshot.exhausted !== true) {
@@ -239,11 +248,11 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
   return {
     state: blocked ? 'blocked' : unknown ? 'unknown' : 'known',
     observed, fraction, reset, retry, expiredResets, blockingResets, reasons,
-    exhaustedWindows, positiveWindows, applicableKeys,
+    exhaustedWindows, positiveWindows, applicableWindows, expiredWindow,
   };
 }
 
-function quotaForModel(model, quotas, now, maxAge) {
+export function quotaForModel(model, quotas, now, maxAge) {
   if (!Array.isArray(quotas)) return { state: 'unknown', reasons: ['Quota snapshot collection is malformed.'] };
   const matching = quotas.filter(snapshot => object(snapshot) && snapshot.poolId === model.poolId);
   if (!matching.length) return { state: 'unknown', reasons: ['No quota observation for this shared pool.'] };
@@ -275,8 +284,18 @@ function quotaForModel(model, quotas, now, maxAge) {
   // A reset or an observation of a different window is not evidence that this
   // window recovered. Missing historic caps also prevent a complete balance.
   const crossedHistoricalReset = unresolved.some(window => window.expired);
-  const latestKeys = new Set(latest.flatMap(report => report.applicableKeys));
-  const missingHistoricalWindow = valid.some(report => report.applicableKeys.some(key => !latestKeys.has(key)));
+  const currentWindows = latest.flatMap(report => report.applicableWindows);
+  const latestKeys = new Set(currentWindows.map(window => window.key));
+  // A larger catalog can still cover every original member of a shared plan.
+  // Old sessions predate the flag. Only the current native mapping can
+  // establish expansion, and a known explicit binding requires an exact match.
+  // Recovery from exhaustion above always requires the exact original scope.
+  const covers = previous => latestKeys.has(previous.key) || currentWindows.some(current =>
+    current.catalogPlan === true && (previous.catalogPlan === true || previous.catalogPlan === undefined) &&
+    current.source === previous.source && current.id === previous.id &&
+    previous.modelIds?.length > 0 && current.modelIds?.length > previous.modelIds.length &&
+    previous.modelIds.every(id => current.modelIds.includes(id)));
+  const missingHistoricalWindow = valid.some(report => report.applicableWindows.some(window => !covers(window)));
   const unknown = latest.some(report => report.state !== 'known') || valid.length !== reports.length || crossedHistoricalReset || missingHistoricalWindow;
   const { fraction, reset } = bottleneck(latest);
   const reasons = latest.flatMap(report => report.reasons);
@@ -288,6 +307,8 @@ function quotaForModel(model, quotas, now, maxAge) {
   // bottleneck. Keep its explanation, but do not display a misleading balance.
   return {
     state: unknown ? 'unknown' : 'known',
+    ...(missingHistoricalWindow ? { missingHistoricalWindow: true } : {}),
+    ...(latest.some(r => r.expiredWindow) ? { expiredWindow: true } : {}),
     fraction: unknown ? undefined : fraction,
     reset: unknown ? undefined : reset,
     reasons: unique(reasons),
@@ -330,7 +351,7 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
     if (quota.state === 'blocked' || (quota.state === 'unknown' && policy.allowUnknown === false)) {
       const reasons = [...quota.reasons];
       if (quota.state === 'unknown') reasons.push('Policy disallows running with unknown quota.');
-      rejected.push({ modelId: model.id, reasons });
+      rejected.push({ modelId: model.id, reasons, quotaStatus: quota.state });
       waiting.push(quota);
       continue;
     }

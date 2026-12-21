@@ -31,6 +31,12 @@ function validateState(state) {
     if (!Number.isInteger(record.priority) || record.priority < 0 || record.priority > 100) invalid();
     if (!nonempty(record.updatedAt) || !Number.isFinite(Date.parse(record.updatedAt))) invalid();
     if (record.drained !== undefined && typeof record.drained !== 'boolean') invalid();
+    if (record.completionReconcile !== undefined && typeof record.completionReconcile !== 'boolean') invalid();
+    if (record.interruptionSignal !== undefined && !['SIGINT', 'SIGTERM', 'SIGHUP'].includes(record.interruptionSignal)) invalid();
+    if (record.operationJournal !== undefined &&
+        (!nonempty(record.operationJournal) || !isAbsolute(record.operationJournal))) invalid();
+    if (record.stopRevision !== undefined && (!revisionValid(record.stopRevision) ||
+        record.stopRevision === 0 || record.stopRevision > state.revision)) invalid();
     if (record.status === 'stopping' && (!stoppedStatuses.has(record.stopIntent) || record.drained !== false)) invalid();
     if (record.workAssessment !== undefined) {
       try { normalizeWorkAssessment(record.workAssessment); } catch { invalid(); }
@@ -76,7 +82,8 @@ export async function readState(directory = defaultStateDirectory()) {
   return state;
 }
 
-async function readInspectedState(directory, revision) {
+export async function readInspectedState(directory, revision) {
+  if (!revisionValid(revision)) throw new Error('Invalid inspected state revision');
   if (revision === 0) return initial();
   let state;
   try { state = JSON.parse(await readFile(join(directory, filename(revision)), 'utf8')); }
@@ -142,8 +149,14 @@ export async function claimProject({ directory = defaultStateDirectory(), projec
   ownershipArguments({ taskId, ownerId, pid, policyRevision, now });
   return updateState(directory, state => {
     const previous = state.projects[key];
+    if (previous?.interruptionSignal) {
+      throw new Error('Interrupted work requires explicit resume; reconcile its session and effects first');
+    }
     if (previous && activeStatuses.has(previous.status)) {
       if (previous.status === 'stopping') throw new Error('Project stop is unfinished; drain its owned work before releasing ownership');
+      if (previous.status === 'waiting' && previous.drained === true) {
+        throw new Error('The previous session ended while waiting; reconcile its history and effects before continuing');
+      }
       if (!isAlive(previous.pid) || previous.status === 'needs_reconcile') {
         throw new Error('Previous owner was lost: reconcile its session and effects before reclaiming');
       }
@@ -166,7 +179,7 @@ export async function claimProject({ directory = defaultStateDirectory(), projec
   });
 }
 
-export async function transitionProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, status, stage, sessionPath, workAssessment, reason, expectedRevision, now = Date.now() }) {
+export async function transitionProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, status, stage, sessionPath, operationJournal, workAssessment, reason, expectedRevision, now = Date.now() }) {
   if (!statuses.has(status)) throw new Error('Unknown project status');
   if (stoppedStatuses.has(status) || status === 'stopping') throw new Error('Use beginStopProject and finishStopProject to stop and drain owned work');
   const key = await projectKey(project);
@@ -174,6 +187,9 @@ export async function transitionProject({ directory = defaultStateDirectory(), p
   return updateState(directory, state => {
     const current = ownedRecord(state, key, { taskId, ownerId, pid });
     if (current.status === 'stopping') throw new Error('A stopping task cannot resume before its work is drained');
+    if (current.status === 'waiting' && current.drained === true && ['running', 'waiting'].includes(status)) {
+      throw new Error('A drained quota wait requires explicit continuation');
+    }
     if (['paused', 'cancelled', 'completed'].includes(current.status) && status !== current.status) {
       throw new Error('A terminal or paused task cannot resume implicitly');
     }
@@ -183,10 +199,83 @@ export async function transitionProject({ directory = defaultStateDirectory(), p
     Object.assign(current, { status, updatedAt: new Date(now).toISOString() });
     if (stage !== undefined) current.stage = stage;
     if (sessionPath !== undefined) current.sessionPath = sessionPath;
+    if (operationJournal !== undefined) current.operationJournal = operationJournal;
     if (assessment !== undefined) current.workAssessment = structuredClone(assessment);
     if (reason !== undefined) current.reason = reason;
     return current;
   }, { expectedRevision });
+}
+
+/** Preserve a committed quota wait only after this owner has drained its work.
+ * The wait is still an active task. A later owner must inspect its session,
+ * policy and journal before it may continue.
+ */
+export async function settleWaitingProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid,
+  stage, sessionPath, policyRevision, expectedRevision, now = Date.now() }) {
+  const key = await projectKey(project);
+  return updateState(directory, state => {
+    const current = ownedRecord(state, key, { taskId, ownerId, pid });
+    if (current.status !== 'waiting' || current.stage !== stage ||
+        current.sessionPath !== sessionPath || current.policyRevision !== policyRevision || current.drained === true ||
+        current.stopIntent !== undefined) {
+      throw new Error('The saved quota wait changed before native work was drained');
+    }
+    Object.assign(current, { drained: true, updatedAt: new Date(now).toISOString() });
+    return current;
+  }, { expectedRevision });
+}
+
+/** Record an interrupted launcher only for one of its exited executors.
+ *
+ * A signal is not proof that native children or background commands drained.
+ * The journal, owner and exact saved record must still belong to this launch.
+ * Explicit reconciliation remains necessary before a new owner may work.
+ */
+export async function markInterruptedRecovery({ directory = defaultStateDirectory(), project, journal, exitedPids, signal,
+  crashRevision, confirmDrain, isAlive = processAlive, now = Date.now() }) {
+  if (typeof journal !== 'string' || !isAbsolute(journal) || !Array.isArray(exitedPids) || !exitedPids.length ||
+      exitedPids.some(pid => !Number.isSafeInteger(pid) || pid <= 0) ||
+      !['SIGINT', 'SIGTERM', 'SIGHUP'].includes(signal) || typeof isAlive !== 'function' ||
+      !Number.isFinite(now) || !Number.isFinite(new Date(now).getTime())) {
+    throw new Error('Invalid interrupted launcher evidence');
+  }
+  const key = await projectKey(project);
+  const inspected = (await readState(directory)).projects[key];
+  if (!inspected || !exitedPids.includes(inspected.pid) || inspected.operationJournal !== journal ||
+      !['running', 'waiting', 'needs_reconcile'].includes(inspected.status) || inspected.drained !== false ||
+      inspected.stopIntent !== undefined || inspected.completionReconcile || isAlive(inspected.pid)) return null;
+  const inspectedRecord = JSON.stringify(inspected);
+  const recorded = await updateState(directory, state => {
+    const current = state.projects[key];
+    if (JSON.stringify(current) !== inspectedRecord || isAlive(inspected.pid)) {
+      throw new Error('Interrupted project ownership changed; inspect it again');
+    }
+    Object.assign(current, { status: 'needs_reconcile', drained: false, interruptionSignal: signal,
+      updatedAt: new Date(now).toISOString() });
+    if (signal !== 'SIGHUP') current.stopIntent = 'cancelled';
+    current.reason ??= signal === 'SIGHUP'
+      ? 'Launcher connection was lost. Inspect the saved session and owned work before continuing.'
+      : 'Launcher interruption requested. Inspect the saved session and owned work before continuing.';
+    return current;
+  });
+  // Persist the cancellation fence before waiting. A second launcher failure,
+  // unknown native status or a stale crash inspection leaves that fence intact.
+  if (signal === 'SIGHUP' || inspected.status !== 'running' || !revisionValid(crashRevision) || !confirmDrain) return recorded;
+  const atCrash = (await readInspectedState(directory, crashRevision)).projects[key];
+  if (JSON.stringify(atCrash) !== inspectedRecord) return recorded;
+  const fence = JSON.stringify(recorded.result);
+  try {
+    if (await confirmDrain(inspected.ownerId) !== true) return recorded;
+  } catch { return recorded; }
+  return updateState(directory, state => {
+    const current = state.projects[key];
+    if (JSON.stringify(current) !== fence || exitedPids.some(pid => isAlive(pid))) {
+      throw new Error('Interrupted project ownership changed during drain');
+    }
+    Object.assign(current, { status: 'cancelled', drained: true,
+      reason: 'Cancellation confirmed. Inspect the interrupted session and file effects before explicit resume.' });
+    return current;
+  });
 }
 
 /** Persist operator intent before aborting native work, retaining ownership. */
@@ -203,7 +292,10 @@ export async function beginStopProject({ directory = defaultStateDirectory(), pr
     if (current.status === 'stopping' && current.stopIntent !== targetStatus && targetStatus !== 'cancelled') {
       throw new Error('A different stop is already pending');
     }
-    Object.assign(current, { status: 'stopping', stopIntent: targetStatus, drained: false, updatedAt: new Date(now).toISOString() });
+    // updateState publishes this mutation as the next revision. Keep its
+    // identity on the project so other projects can change while we drain.
+    Object.assign(current, { status: 'stopping', stopIntent: targetStatus, stopRevision: state.revision + 1,
+      drained: false, updatedAt: new Date(now).toISOString() });
     if (stage !== undefined) current.stage = stage;
     if (sessionPath !== undefined) current.sessionPath = sessionPath;
     if (assessment !== undefined) current.workAssessment = structuredClone(assessment);
@@ -212,21 +304,67 @@ export async function beginStopProject({ directory = defaultStateDirectory(), pr
   }, { expectedRevision });
 }
 
-/** Call only after the native executor has stopped the parent and drained every
- * owned child/job. Merely calling abort(), or observing a dead PID, is not enough.
+/** Pass beginStopProject's result.stopRevision after the native executor has
+ * stopped the parent and drained every owned child/job for that stop.
  */
-export async function finishStopProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, targetStatus, expectedRevision, now = Date.now(), reason }) {
+export async function finishStopProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, targetStatus, stopRevision, expectedRevision, now = Date.now(), reason }) {
   if (!stoppedStatuses.has(targetStatus)) throw new Error('Stop target must be paused, cancelled or completed');
   const key = await projectKey(project);
   return updateState(directory, state => {
     const current = ownedRecord(state, key, { taskId, ownerId, pid });
-    if (current.status === targetStatus && current.drained === true) return current;
+    if (current.status === targetStatus && current.drained === true && current.stopRevision === stopRevision) return current;
     // A check after drain may veto completion. Only the same owner may
     // downgrade that intent to a resumable pause, never the reverse.
     const veto = current.stopIntent === 'completed' && targetStatus === 'paused';
     if (current.status !== 'stopping' || current.stopIntent !== targetStatus && !veto) throw new Error('Stop intent changed before its work was drained');
+    // The owner, PID, task and intent may all be reused after a resume.
+    if (!revisionValid(stopRevision) || current.stopRevision !== stopRevision) throw new Error('Stop revision changed or missing; inspect the current stop');
     if (veto) Object.assign(current, { stopIntent: 'paused', reason: reason ?? 'Completion withdrawn after drain.' });
     Object.assign(current, { status: targetStatus, drained: true, updatedAt: new Date(now).toISOString() });
+    return current;
+  }, { expectedRevision });
+}
+
+/** Fence an interrupted completion or an older completed/active mismatch.
+ * The old owner must be gone unless it is this same session and process.
+ * This only records uncertainty; it does not replay a task update.
+ */
+export async function markCompletionConflict({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid,
+  expectedRevision, isAlive = processAlive, now = Date.now() }) {
+  if (!revisionValid(expectedRevision)) throw new Error('Completion reconciliation requires the inspected state revision');
+  const key = await projectKey(project);
+  return updateState(directory, state => {
+    const current = state.projects[key];
+    if (!current || current.taskId !== taskId) throw new Error('The task owner changed before completion reconciliation');
+    const unresolved = current.status === 'completed' || current.status === 'stopping' && current.stopIntent === 'completed';
+    if (!unresolved) throw new Error('There is no interrupted completion to reconcile');
+    if (isAlive(current.pid) && (current.pid !== pid || current.ownerId !== ownerId)) {
+      throw new Error('The previous completion owner is still live; do not reconcile it yet');
+    }
+    Object.assign(current, { status: 'needs_reconcile', drained: false, completionReconcile: true,
+      reason: 'Completion state and task card require reconciliation.', updatedAt: new Date(now).toISOString() });
+    return current;
+  }, { expectedRevision });
+}
+
+/** Record an explicit operator reconciliation when the card is already Done.
+ * The caller must inspect the card and side effects before this transition.
+ */
+export async function confirmReconciledCompletion({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid,
+  expectedRevision, reconciled, isAlive = processAlive, now = Date.now() }) {
+  if (!revisionValid(expectedRevision) || reconciled !== true) throw new Error('Explicit completion reconciliation requires the inspected revision and confirmation');
+  const key = await projectKey(project);
+  return updateState(directory, state => {
+    const current = state.projects[key];
+    if (!current || current.taskId !== taskId || current.status !== 'needs_reconcile' || current.completionReconcile !== true) {
+      throw new Error('There is no matching completion awaiting reconciliation');
+    }
+    if (isAlive(current.pid) && (current.pid !== pid || current.ownerId !== ownerId)) {
+      throw new Error('The previous completion owner is still live; do not finalize it');
+    }
+    Object.assign(current, { status: 'completed', drained: true, reason: 'Completion explicitly reconciled.',
+      reconciledAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() });
+    delete current.completionReconcile;
     return current;
   }, { expectedRevision });
 }
@@ -235,13 +373,17 @@ export async function finishStopProject({ directory = defaultStateDirectory(), p
  * reconciled by the caller; this function never replays a command or starts OMP.
  * expectedRevision binds that decision to the state actually inspected.
  */
-export async function resumeProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, policyRevision, expectedRevision, reconciled = false, isAlive = processAlive, now = Date.now() }) {
+export async function resumeProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, policyRevision, expectedRevision, reconciled = false, operationJournal, isAlive = processAlive, now = Date.now() }) {
   if (!revisionValid(expectedRevision)) throw new Error('Explicit resume requires expectedRevision');
   if (typeof reconciled !== 'boolean') throw new Error('reconciled must be boolean');
   const key = await projectKey(project);
   ownershipArguments({ taskId, ownerId, pid, policyRevision, now });
   const inspected = (await readInspectedState(directory, expectedRevision)).projects[key];
   if (!inspected || inspected.taskId !== taskId) throw new Error('Active task changed before resume');
+  if (operationJournal !== undefined && (!reconciled || inspected.status !== 'running' ||
+      inspected.operationJournal !== operationJournal || inspected.ownerId !== ownerId || inspected.policyRevision !== policyRevision)) {
+    throw new Error('Automatic recovery requires the same active session, policy and journal');
+  }
   const inspectedRecord = JSON.stringify(inspected);
   return updateState(directory, state => {
     const current = state.projects[key];
@@ -254,13 +396,20 @@ export async function resumeProject({ directory = defaultStateDirectory(), proje
     const alive = isAlive(current.pid);
     const sameProcess = current.ownerId === ownerId && current.pid === pid;
     if (alive && !sameProcess && !drainedStop) throw new Error('Project already has a live owner');
+    if (current.interruptionSignal && !reconciled) throw new Error('Interrupted execution requires reconciled: true after checking session and effects');
     if (activeStatuses.has(current.status)) {
       if (alive && current.status !== 'needs_reconcile') throw new Error('Task is already active; use its existing owner');
       if (!reconciled) throw new Error('Lost or uncertain execution requires reconciled: true after checking session and effects');
     }
     Object.assign(current, { ownerId, pid, policyRevision, status: 'running', drained: false, updatedAt: new Date(now).toISOString() });
+    // Automatic handoff keeps the previously inspected journal in the same
+    // atomic claim. A manual resume must not inherit automatic replay rights.
+    if (operationJournal === undefined) delete current.operationJournal;
     delete current.reason;
     delete current.stopIntent;
+    delete current.stopRevision;
+    delete current.interruptionSignal;
+    delete current.completionReconcile;
     if (reconciled) current.reconciledAt = new Date(now).toISOString();
     return current;
   });
@@ -269,7 +418,7 @@ export async function resumeProject({ directory = defaultStateDirectory(), proje
 /** Recovery is a request to reconcile history/files, never permission to replay a tool. */
 export function recoveryCandidates(state, isAlive = processAlive) {
   return Object.values(state.projects).filter(project =>
-    ['running', 'waiting', 'needs_reconcile'].includes(project.status) && !isAlive(project.pid),
+    (['running', 'waiting', 'needs_reconcile'].includes(project.status) || project.interruptionSignal) && !isAlive(project.pid),
   ).map(project => ({ ...project, action: 'reconcile' }));
 }
 

@@ -15,6 +15,8 @@ const { createMockModel } = await import('@oh-my-pi/pi-ai/providers/mock');
 const { SessionManager } = await import('@oh-my-pi/pi-coding-agent/session/session-manager');
 const { Settings, findScopedSettings } = await import('@oh-my-pi/pi-coding-agent/config/settings');
 const { lookup } = await import('@oh-my-pi/pi-coding-agent/config/registry');
+const { heldShellProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/bash-executor');
+const { listLeftoverProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/session-processes');
 const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-registry');
 const root = process.env.AI_SETUP_REPO_ROOT!;
 // Copy this maintainer-only script into the pinned OMP runtime and execute with
@@ -69,6 +71,7 @@ const factory = (pi: any) => {
   pi.on('before_agent_start', (_event: any, ctx: any) => { if (ctx.agent.kind === 'main') mainContext = ctx; });
   adapter = registerFlowExtension(pi, {
     lookup, getSettingsScope: () => findScopedSettings(), loadConfig: async () => config,
+    inspectNativeProcesses: (id: string) => listLeftoverProcesses(id, heldShellProcesses(id), []),
     readUsage: async () => ({ quotas: [], diagnostics: [] }),
     lifecycle: {
       beforeStart: (_ctx: any, details: any) => state.claimProject({ directory, ...details }),
@@ -164,7 +167,13 @@ try {
   assert.deepEqual(adapter.status(mainContext).authorPhysicalModels.sort(), ['simulated-planner', 'simulated-worker']);
   call(2, 'flow_task', { action: 'finish', progress: 'Scripted native recovery probe passed: native command failure preserved task, direct review write blocked, review finding corrected and both checks passed.' });
   await session.prompt('Finish with the checked probe report.');
-  for (let attempt = 0; attempt < 200 && (await listProjectTasks(cwd)).activeTaskId !== null; attempt++) await delay(5);
+  // The card moves before the owner can commit completion. The native
+  // agent_end handler can still be writing state after prompt() returns.
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const owner = (await state.readState(directory)).projects[cwd];
+    if (owner?.status === 'completed' && owner.drained === true) break;
+    await delay(5);
+  }
   assert.equal((await listProjectTasks(cwd)).activeTaskId, null);
   const completed = (await state.readState(directory)).projects[cwd];
   assert.equal(completed.status, 'completed');

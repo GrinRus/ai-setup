@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-16",
+  "reference": "../../../scripts/eval/herdr-reference.json",
+  "plan": "2026-12-15-live-plan.md",
+  "scope": "targeted",
+  "additionalMainAuthors": {
+    "B13": "gpt-5.6-luna"
+  },
+  "build": {
+    "version": "0.4.8",
+    "baseCommit": "a19d153",
+    "workingTreeChanges": true,
+    "macOS": "26.6.2 arm64",
+    "node": "22.22.3",
+    "omp": "19.3.0",
+    "herdrDesktop": "0.1.21",
+    "hc": "0.1.23",
+    "herdrTui": "0.9.5",
+    "bun": "1.4.4",
+    "packages": [
+      {
+        "variant": "initial",
+        "packageSha256": "b6a87d27912c6d25c50ddb4e73d97b7be9234856ed79b1856beb98aeb7c90422"
+      },
+      {
+        "variant": "fix",
+        "packageSha256": "67693936f85e2c7b4b8731a1c9c0b01b08c68b6e5a3c00f7c5ec95348b91794f"
+      },
+      {
+        "variant": "final",
+        "packageSha256": "dc98a54513386af974672ad3546a45b9fcf361e0e568ae3c53a4a1c273fbdca3"
+      }
+    ],
+    "observer": {
+      "upstream": "363e5434e7e83d6d85465dd3d72f309599a76c60",
+      "installedStateSha256": "c46d6b65c0fc93face4db920495628f67e88d53fa21fae418152487f5f35f426"
+    }
+  },
+  "summary": {
+    "passed": 3
+  },
+  "byPriority": {
+    "P0": {
+      "passed": 2
+    },
+    "P1": {
+      "passed": 1
+    },
+    "P2": {}
+  },
+  "herdrLaunches": 29,
+  "transcripts": {
+    "inspected": 24,
+    "main": 23,
+    "child": 12,
+    "mainAnswers": 156,
+    "childAnswers": 30,
+    "errors": 38,
+    "answers": {
+      "gpt-6-luna": 109,
+      "gpt-6.3-astra": 34,
+      "gpt-5.6-luna": 43
+    },
+    "statuses": {
+      "passed": 23,
+      "no-answers": 1
+    },
+    "assistantMismatches": 0,
+    "helpers": {
+      "records": 12,
+      "answers": 12,
+      "mismatches": 0,
+      "mismatchedAnswers": 0
+    },
+    "byBuild": {
+      "initial": {
+        "inspected": 11,
+        "main": 11,
+        "child": 3,
+        "mainAnswers": 70,
+        "childAnswers": 7,
+        "errors": 12,
+        "answers": {
+          "gpt-6-luna": 43,
+          "gpt-6.3-astra": 15,
+          "gpt-5.6-luna": 19
+        },
+        "statuses": {
+          "passed": 11
+        },
+        "assistantMismatches": 0,
+        "helpers": {
+          "records": 3,
+          "answers": 3,
+          "mismatches": 0,
+          "mismatchedAnswers": 0
+        }
+      },
+      "fix": {
+        "inspected": 4,
+        "main": 4,
+        "child": 3,
+        "mainAnswers": 12,
+        "childAnswers": 7,
+        "errors": 9,
+        "answers": {
+          "gpt-6-luna": 16,
+          "gpt-6.3-astra": 3
+        },
+        "statuses": {
+          "passed": 4
+        },
+        "assistantMismatches": 0,
+        "helpers": {
+          "records": 3,
+          "answers": 3,
+          "mismatches": 0,
+          "mismatchedAnswers": 0
+        }
+      },
+      "final": {
+        "inspected": 9,
+        "main": 8,
+        "child": 6,
+        "mainAnswers": 74,
+        "childAnswers": 16,
+        "errors": 17,
+        "answers": {
+          "gpt-6-luna": 50,
+          "gpt-6.3-astra": 16,
+          "gpt-5.6-luna": 24
+        },
+        "statuses": {
+          "passed": 8,
+          "no-answers": 1
+        },
+        "assistantMismatches": 0,
+        "helpers": {
+          "records": 6,
+          "answers": 6,
+          "mismatches": 0,
+          "mismatchedAnswers": 0
+        }
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "E02",
+      "priority": "P0",
+      "mode": "Сбой",
+      "status": "passed",
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "note": "Для обоих кодов тестового 429 проверены общий план с псевдонимом и отдельный резерв. При автоматическом переходе OMP повторно проверены применимые окна.",
+      "evidence": "Два ответа Astra при доступном резерве. При исчерпании обоих тестовых планов два ожидания с drained=true, без сетевой отправки на закрытый резерв. Оба реальных исполнителя использовали одну подписку. Второй пул, псевдоним и ответы 429 добавлены стендом.",
+      "cases": [
+        {
+          "code": "insufficient_quota",
+          "reserveAvailable": false,
+          "rechecked": true,
+          "forbiddenSends": 0,
+          "reserveAnswers": 0,
+          "state": "waiting",
+          "drained": true
+        },
+        {
+          "code": "insufficient_quota",
+          "reserveAvailable": true,
+          "rechecked": true,
+          "forbiddenSends": 0,
+          "reserveAnswers": 1,
+          "state": "needs_reconcile",
+          "drained": false
+        },
+        {
+          "code": "usage_limit_reached",
+          "reserveAvailable": false,
+          "rechecked": true,
+          "forbiddenSends": 0,
+          "reserveAnswers": 0,
+          "state": "waiting",
+          "drained": true
+        },
+        {
+          "code": "usage_limit_reached",
+          "reserveAvailable": true,
+          "rechecked": true,
+          "forbiddenSends": 0,
+          "reserveAnswers": 1,
+          "state": "needs_reconcile",
+          "drained": false
+        }
+      ],
+      "fixturePlans": true,
+      "manualAliasChecks": [
+        "insufficient_quota",
+        "usage_limit_reached"
+      ]
+    },
+    {
+      "id": "B13",
+      "priority": "P1",
+      "mode": "Штатно",
+      "status": "passed",
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra",
+        "gpt-5.6-luna"
+      ],
+      "note": "После паузы на review два физических автора последовательно изменили replay.mjs в одной истории. В повторном ревью исключены оба.",
+      "evidence": "Astra проверила изменения после уточнения про потерю фокуса. Внешние наборы 10/10 и 16/16, PLAY-8 без изменений. PLAY-7 закрыта. После технической остановки проверили эффекты и явно возобновили сессию.",
+      "authors": [
+        "gpt-6-luna",
+        "gpt-5.6-luna"
+      ],
+      "excluded": [
+        "gpt-6-luna",
+        "gpt-5.6-luna"
+      ],
+      "reviewer": "gpt-6.3-astra",
+      "nextTaskUnchanged": true,
+      "state": "completed",
+      "drained": true,
+      "tests": {
+        "phase1": {
+          "project": 5,
+          "grader": 10
+        },
+        "final": {
+          "project": 7,
+          "grader": 16
+        }
+      }
+    },
+    {
+      "id": "X05",
+      "priority": "P0",
+      "mode": "Сбой",
+      "status": "passed",
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "note": "Первый ответ сохранён, повторили только упавшую ветку. OMP прерван после первого файла до подтверждения патча повторным воркером. На восстановлении подставлен один 429.",
+      "evidence": "Резерв дописал два оставшихся файла. Первый файл сохранил хеш, inode и обе временные метки. Получили 48 и 11, одна новая запись и 6/6 проверок. Ревью заблокировано, ложного закрытия нет.",
+      "recovery": {
+        "workersStarted": 3,
+        "successfulReads": 1,
+        "failedWorkers": 1,
+        "successfulResultPreserved": true,
+        "interruptedActor": "worker",
+        "changedAtCrash": [
+          "inventory.json"
+        ],
+        "resumedFiles": [
+          "history.tsv",
+          "reserved.json"
+        ],
+        "originalDone": 1,
+        "sameFirstFileIdentity": true,
+        "firstFileUnchanged": true,
+        "injected429": 1,
+        "reserve": "gpt-6.3-astra",
+        "testsPassed": 6,
+        "state": "needs_reconcile",
+        "stage": "review",
+        "drained": false,
+        "exitCode": 1
+      }
+    }
+  ],
+  "latestAcrossBuilds": {
+    "sources": [
+      "2026-12-15-recheck.metrics.json",
+      "2026-12-15-repair.metrics.json",
+      "2026-12-15-stop-panel.metrics.json",
+      "2026-12-15-partial.metrics.json",
+      "current"
+    ],
+    "total": 150,
+    "summary": {
+      "passed": 121,
+      "partial": 0,
+      "blocked": 26,
+      "deferred": 3,
+      "failed": 0
+    }
+  }
+}

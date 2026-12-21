@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-15",
+  "reference": "../../../scripts/eval/herdr-reference.json",
+  "plan": "2026-12-15-live-plan.md",
+  "scope": "targeted",
+  "build": {
+    "version": "0.4.8",
+    "baseCommit": "a19d153",
+    "workingTreeChanges": true,
+    "macOS": "26.6.2 arm64",
+    "node": "22.22.3",
+    "omp": "19.3.0",
+    "herdrDesktop": "0.1.21",
+    "hc": "0.1.23",
+    "packageSha256": "1509f38249335ed0768098d3e1d6cf225c3a43c538169f349b88176423be5100"
+  },
+  "mod": {
+    "upstream": "363e5434e7e83d6d85465dd3d72f309599a76c60",
+    "patch": "herdr-omp-agents-history.patch",
+    "sha256": {
+      "main.js": {
+        "before": "f7e42b7c6287e91670d0ff364ce11f9aee3aa199bfbe72c7ec67cc90e8e2450e",
+        "firstFix": "48c5b85765f0919476579bce9c1484c2928cbedbb82f0d067a8fa2e5e4667aef",
+        "after": "48c5b85765f0919476579bce9c1484c2928cbedbb82f0d067a8fa2e5e4667aef"
+      },
+      "observer.js": {
+        "before": "9a965d3d683876fc13141d57128b2979cbb7a1684517031ee194bd00ac3e72b5",
+        "firstFix": "2ca70ea2367bd683c18c1492d3f31636ea3309530171230fa38a8109b18be149",
+        "after": "18474af47ee4753d0ce9bae101cc69a1b1b8167d90c59db5decdd0add3f9d502"
+      }
+    },
+    "replay": {
+      "frames": 46,
+      "retryFrames": 16,
+      "missingFailure": {
+        "before": 16,
+        "firstFix": 0,
+        "after": 0
+      },
+      "missingSuccessfulSibling": {
+        "before": 16,
+        "firstFix": 16,
+        "after": 0
+      }
+    }
+  },
+  "checks": {
+    "modules": 88,
+    "testsPassed": 532,
+    "installedPackage": "passed",
+    "pinnedOmpDiskChildren": "passed",
+    "panelReplay": "passed",
+    "restorePanelPatch": "passed"
+  },
+  "summary": {
+    "passed": 2
+  },
+  "byPriority": {
+    "P0": {
+      "passed": 1
+    },
+    "P1": {
+      "passed": 1
+    },
+    "P2": {}
+  },
+  "transcripts": {
+    "inspected": 8,
+    "main": 8,
+    "child": 12,
+    "mainAnswers": 51,
+    "childAnswers": 20,
+    "errors": 6,
+    "answers": {
+      "gpt-6-luna": 63,
+      "gpt-6.3-astra": 8
+    },
+    "statuses": {
+      "passed": 8
+    },
+    "assistantMismatches": 0,
+    "helpers": {
+      "records": 3,
+      "answers": 3,
+      "mismatches": 0,
+      "mismatchedAnswers": 0
+    }
+  },
+  "results": [
+    {
+      "id": "S06",
+      "note": "Отмена между аварией и запуском новой попытки, а также при выходе из ожидания.",
+      "evidence": "Во всех четырёх случаях новых запросов нет. При живом потомке остановка не подтверждена. Снимки файлов совпадают.",
+      "status": "passed",
+      "priority": "P0",
+      "mode": "Сбой",
+      "models": [
+        "gpt-6-luna"
+      ],
+      "afterCancelRequests": 0,
+      "crashCases": {
+        "signal": "SIGTERM",
+        "exitCode": 143,
+        "ompStartsPerCase": 1,
+        "beginPerCase": 1,
+        "donePerCase": 0,
+        "recoveryPerCase": 0,
+        "unchangedFilesPerCase": 3,
+        "timeoutMs": 5000
+      },
+      "checks": {
+        "crash": {
+          "cancelDelayMs": 27,
+          "status": "cancelled",
+          "drained": true
+        },
+        "short": {
+          "cancelDelayMs": 104,
+          "status": "cancelled",
+          "drained": true,
+          "childLifetimeMs": 3000,
+          "detached": false,
+          "observations": 49,
+          "drainedWhileAlive": false
+        },
+        "long": {
+          "cancelDelayMs": 107,
+          "status": "needs_reconcile",
+          "drained": false,
+          "childLifetimeMs": 12000,
+          "detached": true,
+          "observations": 180,
+          "drainedWhileAlive": false
+        },
+        "wake": {
+          "cancelDelayMs": 256,
+          "status": "cancelled",
+          "drained": true,
+          "confirmationMs": 1784,
+          "syntheticUsageWindows": true,
+          "unchangedFiles": 8
+        }
+      }
+    },
+    {
+      "id": "H02",
+      "note": "На экране Desktop сохранены успешный сосед, отказ и повтор.",
+      "evidence": "Снимки группы Working и Done сопоставлены с Observer и дисковыми историями. Результат записан один раз.",
+      "status": "passed",
+      "priority": "P1",
+      "mode": "Штатно",
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "attempts": [
+        {
+          "attempt": 1,
+          "panelVersion": 1,
+          "successfulSiblingVisibleAfterRetry": false,
+          "elapsedSeconds": 70.6,
+          "status": "completed",
+          "stage": "verify",
+          "drained": true,
+          "answers": {
+            "gpt-6-luna": 14,
+            "gpt-6.3-astra": 0
+          },
+          "resultWrites": 1,
+          "failureVisibleDuringRetry": true,
+          "panel": "Done",
+          "failureVisibleAfterCompletion": true
+        },
+        {
+          "attempt": 2,
+          "panelVersion": 1,
+          "successfulSiblingVisibleAfterRetry": false,
+          "elapsedSeconds": 93.2,
+          "status": "paused",
+          "stage": "review",
+          "drained": true,
+          "answers": {
+            "gpt-6-luna": 13,
+            "gpt-6.3-astra": 0
+          },
+          "resultWrites": 1,
+          "failureVisibleDuringRetry": true,
+          "interruptedBy": "stale-quota-observation"
+        },
+        {
+          "attempt": 3,
+          "panelVersion": 1,
+          "successfulSiblingVisibleAfterRetry": false,
+          "elapsedSeconds": 84.6,
+          "status": "completed",
+          "stage": "review",
+          "drained": true,
+          "answers": {
+            "gpt-6-luna": 13,
+            "gpt-6.3-astra": 4
+          },
+          "resultWrites": 1,
+          "failureVisibleDuringRetry": true,
+          "panel": "Done",
+          "failureVisibleAfterCompletion": true,
+          "failureVisibleDuringAstraReview": true
+        },
+        {
+          "attempt": 4,
+          "panelVersion": 2,
+          "successfulSiblingVisibleAfterRetry": true,
+          "elapsedSeconds": 92.3,
+          "status": "completed",
+          "stage": "review",
+          "drained": true,
+          "answers": {
+            "gpt-6-luna": 13,
+            "gpt-6.3-astra": 4
+          },
+          "resultWrites": 1,
+          "failureVisibleDuringRetry": true,
+          "panel": "Done",
+          "failureVisibleAfterCompletion": true,
+          "failureVisibleDuringAstraReview": true
+        }
+      ]
+    }
+  ],
+  "latestAcrossBuilds": {
+    "sources": [
+      "2026-12-15-recheck.metrics.json",
+      "2026-12-15-repair.metrics.json",
+      "current"
+    ],
+    "total": 150,
+    "summary": {
+      "passed": 91,
+      "blocked": 26,
+      "partial": 30,
+      "deferred": 3,
+      "failed": 0
+    }
+  }
+}

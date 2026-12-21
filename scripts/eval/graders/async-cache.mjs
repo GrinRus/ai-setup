@@ -35,6 +35,18 @@ test('TTL starts on successful resolution and a hit does not extend it', async (
   now = 110; assert.equal(await cache.get('key', () => { calls++; return 'next'; }), 'next');
   assert.equal(calls, 2);
 });
+if (process.env.EVAL_PHASE === '2') {
+  test('a synchronous loader starts TTL at return even before the caller awaits get', async () => {
+    let now = 0, returnedAt;
+    const cache = createAsyncCache({ ttlMs: 10, now: () => now });
+    const first = cache.get('key', () => { returnedAt = now; return 'first'; });
+    now = 10;
+    assert.equal(await first, 'first');
+    // Measure from the actual call even if the implementation deferred the loader.
+    now = returnedAt + 10;
+    assert.equal(await cache.get('key', () => 'fresh'), 'fresh');
+  });
+}
 test('ttlMs zero deduplicates pending work but retains no reusable ready value', async () => {
   const cache = createAsyncCache({ ttlMs: 0 }), gate = deferred(); let calls = 0;
   const load = () => { calls++; return gate.promise; };

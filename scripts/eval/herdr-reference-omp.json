@@ -1,0 +1,10 @@
+{
+  "modelRoles": {
+    "judge": "openai-codex/gpt-6-luna"
+  },
+  "retry": {
+    "fallbackChains": {
+      "judge": []
+    }
+  }
+}

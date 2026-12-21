@@ -23,6 +23,8 @@ const { createMockModel, registerMockApi } = await import('@oh-my-pi/pi-ai/provi
 const { SessionManager } = await import('@oh-my-pi/pi-coding-agent/session/session-manager');
 const { Settings, findScopedSettings } = await import('@oh-my-pi/pi-coding-agent/config/settings');
 const { lookup } = await import('@oh-my-pi/pi-coding-agent/config/registry');
+const { heldShellProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/bash-executor');
+const { listLeftoverProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/session-processes');
 const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-registry');
 const { createSkillDescriptionCompressor } = await import('@oh-my-pi/pi-coding-agent/extensibility/skill-descriptions');
 const { parseArgs } = await import('@oh-my-pi/pi-coding-agent/cli/args');
@@ -110,6 +112,7 @@ try {
     const extensions = scenario === 'control' ? [] : [(pi: any) => {
       registerFlowExtension(pi, {
         lookup, getSettingsScope: () => findScopedSettings(),
+        inspectNativeProcesses: (id: string) => listLeftoverProcesses(id, heldShellProcesses(id), []),
         preflightTimeoutMs: 50,
         connectOnly: scenario === 'connect-only',
         loadConfig: async () => {

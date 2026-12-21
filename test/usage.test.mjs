@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeUsageReports, readNativeUsage, usageInventory } from '../src/usage.mjs';
+import { invalidateNativeUsage, normalizeUsageReports, readAdmissionUsage, readNativeUsage, usageInventory } from '../src/usage.mjs';
 import { selectModel } from '../src/routing.mjs';
 
 const time = Date.parse('2026-11-29T12:00:00Z');
@@ -14,6 +14,35 @@ const limit = (provider, windowId, usedFraction, extra = {}) => ({
 });
 const report = (provider, limits, extra = {}) => ({
   provider, fetchedAt: time, limits, metadata: { credentialId: 7, accountId: 'account-a' }, ...extra,
+});
+
+test('adding a Codex plan model keeps shared coverage without clearing an exhausted or missing gate', () => {
+  const provider = 'openai-codex';
+  const writer = { ...model(provider), quotaScope: 'plan' };
+  const reviewer = { ...writer, id: `${provider}/review`, modelId: 'review' };
+  const models = [writer, reviewer];
+  const binding = { poolId: 'plan', provider, credentialId: 7 };
+  const snapshot = (catalog, used, at, override = {}) => normalizeUsageReports([report(provider, [
+    limit(provider, '7d', used, { id: 'openai-codex:primary' }),
+  ], { fetchedAt: at, metadata: { credentialId: 7, allowed: true, limitReached: false },
+    raw: { rate_limit: { allowed: true, limit_reached: false } } })],
+  { models: catalog, bindings: [{ ...binding, ...override }] }).quotas[0];
+  const before = snapshot([writer], 0.3, time - 600_000);
+  const after = snapshot(models, 0.5, time);
+  const route = (old, current) => selectModel({ models: [writer], now: time, quotas: [old, current], policy: { allowUnknown: false } });
+  assert.equal(route(before, after).candidates[0]?.remainingFraction, 0.5);
+  const legacy = { ...before, windows: before.windows.map(({ catalogPlan, ...window }) => window) };
+  assert.equal(route(legacy, after).candidates[0]?.remainingFraction, 0.5);
+  assert.equal(route(snapshot([writer], 1, time - 1000), after).status, 'waiting');
+  assert.equal(route(before, snapshot(models, 0.5, time - 500_000)).status, 'waiting');
+  assert.equal(route(before, { ...after, source: 'other' }).status, 'waiting');
+  assert.equal(route(before, { ...after, windows: after.windows.slice(0, 1) }).status, 'waiting');
+  assert.equal(route(snapshot(models, 0.3, time - 1000), snapshot([writer], 0.5, time)).status, 'waiting');
+  const mapped = (catalog, at) => snapshot(catalog, 0.5, at, { windows: [
+    { id: 'openai-codex:primary', limitId: 'openai-codex:primary', modelIds: catalog.map(item => item.id) },
+  ] });
+  assert.equal(route(before, mapped(models, time)).status, 'waiting');
+  assert.equal(route(mapped([writer], time - 1000), after).status, 'waiting');
 });
 
 test('native counters preserve the final available request and its reset tie', () => {
@@ -195,12 +224,181 @@ test('subscription exhaustion remains exhausted when provider status permits cre
   assert.equal(selectModel({ models, quotas: result.quotas, now: time }).status, 'waiting');
 });
 
+test('operator refresh invalidates each bound active subscription once and respects cancellation', async () => {
+  const models = [model('a'), model('a', 'other'), { ...model('b'), enabled: false }, model('unbound'), model('c')];
+  const usageBindings = models.filter(m => m.provider !== 'unbound').map(({ provider, poolId }) => ({ provider, poolId }));
+  const config = { models, omp: { usageBindings } };
+  const calls = [];
+  const usage = { invalidate: async provider => { calls.push(provider); } };
+  const ctx = { modelRegistry: { authStorage: { usage } } };
+  const controller = new AbortController();
+  await invalidateNativeUsage(ctx, config, controller.signal);
+  assert.deepEqual(calls, ['a', 'c']);
+  usage.invalidate = async provider => { calls.push(provider); controller.abort(); };
+  await assert.rejects(invalidateNativeUsage(ctx, config, controller.signal), { name: 'AbortError' });
+  assert.deepEqual(calls, ['a', 'c', 'a']);
+  await assert.rejects(invalidateNativeUsage({}, config, new AbortController().signal), /No native subscription/);
+});
+
 test('usage service errors are unknown and never leak credential-bearing error text', async () => {
   const ctx = { modelRegistry: { authStorage: { usage: { reports: async () => { throw new Error('secret_token=do-not-print'); } } } } };
   const result = await readNativeUsage(ctx);
   assert.deepEqual(result, { quotas: [], diagnostics: [{ code: 'usage-fetch-failed' }] });
   assert.ok(!JSON.stringify(result).includes('secret'));
   assert.deepEqual(await readNativeUsage({}), { quotas: [], diagnostics: [{ code: 'usage-api-unavailable' }] });
+});
+
+function cachedHost({ age = 310000, spent = false, secondary = false, mode, chat, requireSecondary = false } = {}) {
+  const provider = 'openai-codex';
+  const writer = { ...model(provider), quotaScope: 'plan' };
+  const models = [writer, { ...writer, id: provider + '/reviewer', modelId: 'reviewer' }];
+  const config = { models, routing: { maxQuotaAgeMs: 300000, allowUnknown: false },
+    omp: { usageBindings: [{ provider, poolId: 'plan', credentialId: 7 }] } };
+  if (requireSecondary) config.omp.usageBindings[0].windows = ['primary', 'secondary']
+    .map(id => ({ id, limitId: provider + ':' + id, modelIds: models.map(m => m.id) }));
+  const control = new AbortController();
+  const calls = [];
+  const initial = report(provider, [limit(provider, 'primary', spent ? 1 : 0.1),
+    ...(secondary ? [limit(provider, 'secondary', 0.2)] : [])], { fetchedAt: time - age });
+  const current = report(provider, [limit(provider, 'primary', 0.2),
+    ...(mode === 'complete' ? [limit(provider, 'secondary', 0.3)] : [])]);
+  for (const sample of [initial, current]) {
+    if (chat) Object.assign(sample.metadata, { allowed: true, limitReached: false });
+    if (chat === 'with-plan') sample.raw = { rate_limit: { allowed: true, limit_reached: false } };
+  }
+  const usage = {
+    async reports(options) {
+      calls.push(['reports', options.provider, options.baseUrlResolver(provider)]);
+      if (!options.provider || mode === 'cached') return [initial];
+      if (mode === 'failed') throw new Error('sensitive credential');
+      if (mode === 'wrong-account') return [{ ...current, metadata: { credentialId: 8 } }];
+      return [current];
+    },
+    async invalidate(id, signal) {
+      calls.push(['invalidate', id]);
+      if (mode === 'abort') control.abort();
+      if (mode === 'invalidator-failed') throw new Error('sensitive credential');
+      signal.throwIfAborted();
+    },
+  };
+  const ctx = { modelRegistry: { authStorage: { usage }, getProviderBaseUrl(id) { return 'catalog/' + id; } } };
+  return {
+    calls, read: (history = []) => readAdmissionUsage(ctx, { config, history, catalog: models,
+      now: () => time, signal: control.signal }),
+    decision: ({ quotas }) => selectModel({ models, quotas, now: time, policy: config.routing }).status,
+  };
+}
+
+test('one recheck of an expired OMP snapshot covers both models and uses the CLI endpoint', async () => {
+  const host = cachedHost();
+  const result = await host.read();
+  assert.deepEqual(host.calls, [['reports', undefined, 'catalog/openai-codex'], ['invalidate', 'openai-codex'],
+    ['reports', 'openai-codex', 'catalog/openai-codex']]);
+  assert.equal(result.quotas.length, 2);
+  assert.equal(result.diagnostics.at(-1).ageMs, 310000);
+  assert.equal(host.decision(result), 'selected');
+  const next = cachedHost();
+  await next.read(result.quotas);
+  assert.equal(next.calls.length, 1, 'a newer known sample already exists in this session');
+});
+
+test('never refresh fresh or exhausted quota and never ignore a missing window after refresh', async () => {
+  for (const [options, expected, length] of [[{ age: 300000 }, 'selected', 1], [{ spent: true }, 'waiting', 1],
+    [{ secondary: true }, 'waiting', 3]]) {
+    const host = cachedHost(options);
+    assert.equal(host.decision(await host.read()), expected);
+    assert.equal(host.calls.length, length);
+  }
+});
+
+test('stale or unattributed retries and failed refreshes stay unknown, cancellation stops the second read', async () => {
+  for (const mode of ['cached', 'wrong-account', 'failed', 'invalidator-failed']) {
+    const host = cachedHost({ mode });
+    const result = await host.read();
+    assert.equal(host.decision(result), 'waiting');
+    assert.equal(result.diagnostics.at(-1).code, mode === 'cached' ? 'stale-usage-refresh' : 'stale-usage-refresh-failed');
+    assert.ok(!JSON.stringify(result).includes('sensitive'));
+    assert.ok(host.calls.length <= 3);
+  }
+  const stopped = cachedHost({ mode: 'abort' });
+  await assert.rejects(stopped.read(), { name: 'AbortError' });
+  assert.equal(stopped.calls.length, 2);
+});
+
+test('a configured window missing on the first observation is refreshed without needing history', async () => {
+  for (const [mode, expected] of [['complete', 'selected'], ['cached', 'waiting']]) {
+    const host = cachedHost({ age: 1000, requireSecondary: true, mode });
+    const result = await host.read();
+    assert.equal(host.calls.length, 3);
+    assert.equal(host.decision(result), expected);
+    assert.equal(result.diagnostics.at(-1).code, 'incomplete-usage-refresh');
+  }
+});
+
+test('a new chat verdict cannot replace a missing secondary window, one retry must restore both', async () => {
+  const prior = await cachedHost({ age: 10000, secondary: true, chat: 'meter' }).read();
+  const windowNames = q => q.windows.map(w => w.id.replace('openai-codex:', '')).sort();
+  assert.deepEqual(windowNames(prior.quotas[0]), ['meter:chat', 'primary', 'secondary']);
+  for (const [mode, expected] of [['complete', 'selected'], ['cached', 'waiting'], ['failed', 'waiting']]) {
+    const host = cachedHost({ age: 1000, mode, chat: 'with-plan' });
+    const result = await host.read(prior.quotas);
+    assert.deepEqual(windowNames(result.quotas[0]), ['meter:chat', 'primary', 'subscription:chat']);
+    if (mode === 'complete') assert.deepEqual(windowNames(result.quotas[1]), ['meter:chat', 'primary', 'secondary', 'subscription:chat']);
+    assert.equal(host.calls.length, 3);
+    assert.ok(result.diagnostics.some(d => d.code.startsWith('incomplete-usage-refresh') && d.ageMs === 1000));
+    assert.equal(host.decision({ quotas: [...prior.quotas, ...result.quotas] }), expected);
+  }
+  const spent = structuredClone(prior.quotas);
+  spent[0].windows.find(w => w.id.endsWith(':secondary')).remainingFraction = 0;
+  const veto = cachedHost({ age: 1000, mode: 'complete', chat: 'with-plan' });
+  const result = await veto.read(spent);
+  assert.equal(veto.calls.length, 1, 'a missing exhausted window is still binding');
+  assert.equal(veto.decision({ quotas: [...spent, ...result.quotas] }), 'waiting');
+});
+
+test('a Codex recheck can combine fresh complementary windows without renewing them', async () => {
+  const prior = await cachedHost({ age: 290000, secondary: true, chat: 'with-plan' }).read();
+  prior.quotas[0].windows.find(w => w.id.endsWith(':secondary')).remainingFraction = 0.1;
+  const host = cachedHost({ age: 1000, chat: 'meter' });
+  const result = await host.read(prior.quotas);
+  const quotas = [...prior.quotas, ...result.quotas];
+  const retained = quotas.at(-1).windows.filter(w => w.observedAt);
+  assert.deepEqual(retained.map(w => w.id), ['openai-codex:secondary', 'openai-codex:subscription:chat']);
+  assert.ok(retained.every(w => w.observedAt === prior.quotas[0].observedAt));
+  assert.equal(result.diagnostics.filter(d => d.code === 'retained-plan-window').length, 2);
+  const models = [{ ...model('openai-codex'), quotaScope: 'plan' }];
+  const route = delta => selectModel({ models, quotas, now: time + delta,
+    policy: { maxQuotaAgeMs: 300000, allowUnknown: false } });
+  assert.equal(route(10000).candidates[0]?.remainingFraction, 0.1);
+  assert.equal(route(10001).status, 'waiting');
+  const spent = structuredClone(prior.quotas[0]);
+  spent.observedAt = new Date(time - 5000).toISOString();
+  spent.windows.find(w => w.id.endsWith(':secondary')).remainingFraction = 0;
+  assert.equal(host.decision({ quotas: [...quotas, spent] }), 'waiting', 'an older observation cannot clear an intervening veto');
+});
+
+test('no bridging over a changed binding, ambiguous balance, expired observation or crossed reset', async () => {
+  for (const change of ['binding', 'old-session', 'scope', 'source', 'tie', 'expired', 'reset', 'malformed', 'stale-copy']) {
+    const { quotas } = await cachedHost({ age: 10000, secondary: true, chat: 'meter' }).read();
+    const previous = quotas[0];
+    const cap = previous.windows.find(w => w.id.endsWith(':secondary'));
+    if (change === 'binding') previous.planKey = 'other';
+    if (change === 'old-session') delete previous.planKey;
+    if (change === 'scope') cap.modelIds.push('other');
+    if (change === 'source') previous.source = 'other';
+    if (change === 'tie') {
+      quotas.push(structuredClone(previous));
+      cap.remainingFraction = 0.4;
+    }
+    if (change === 'expired') previous.observedAt = new Date(time - 300001).toISOString();
+    if (change === 'reset') cap.resetAt = new Date(time - 2000).toISOString();
+    if (change === 'malformed') delete cap.remainingFraction;
+    if (change === 'stale-copy') cap.observedAt = new Date(time - 300001).toISOString();
+    const host = cachedHost({ age: 1000, chat: 'meter' });
+    const result = await host.read(quotas);
+    assert.equal(host.decision({ quotas: [...quotas, ...result.quotas] }), 'waiting', change);
+    assert.ok(!result.diagnostics.some(d => d.code === 'retained-plan-window'), change);
+  }
 });
 
 test('normalized snapshots and discovery contain no raw responses, cookies, email or tokens', () => {

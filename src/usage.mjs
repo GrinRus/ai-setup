@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { quotaForModel } from './routing.mjs';
+
 /** Safe bridge from OMP 19.3 UsageReport[] to the policy engine's quota snapshots.
  * Source contract: can1357/oh-my-pi@f2e65d97, packages/ai/src/usage.ts.
  * Provider credentials, raw responses, emails and arbitrary metadata never leave this module.
@@ -57,6 +60,19 @@ function identityMatches(report, binding) {
   // A credential ID cannot make a mixed-account aggregate attributable.
   if (ids.size > 1 || binding.accountId !== undefined && (ids.size !== 1 || !ids.has(binding.accountId))) return false;
   return true;
+}
+
+// Only an unambiguous native plan may share recent observations between two
+// partial reads. A pool name can survive a change of login or configuration.
+function planIdentity(report, binding, models) {
+  if (binding.provider !== 'openai-codex' || binding.windows) return;
+  const credentials = credentialIds(report);
+  if (credentials.length > 1) return;
+  const account = report.metadata?.accountId ?? report.limits.find(l => l?.scope?.accountId)?.scope.accountId;
+  const plan = models.filter(m => m.quotaScope === 'plan').map(m => m.id).sort();
+  if (!plan.length || !account && !credentials.length) return;
+  return createHash('sha256').update(JSON.stringify([binding.poolId, binding.accountId, binding.credentialId,
+    binding.source, credentials, account, models[0].accountId, plan])).digest('hex');
 }
 
 function mappingFor(limit, binding, poolModels, report) {
@@ -321,22 +337,56 @@ export function normalizeUsageReports(reports, { models = [], bindings = [] } = 
         }
       }
       windows.push(...codexMeterWindows(report, binding, poolModels));
+      // These IDs describe one native account plan. Its model list comes
+      // from our catalog, unlike explicit bindings or dedicated meters.
+      if (binding.provider === 'openai-codex') {
+        for (const window of windows) {
+          if (window.modelIds && ['openai-codex:primary', 'openai-codex:secondary',
+            'openai-codex:meter:chat', 'openai-codex:subscription:chat'].includes(window.id)) {
+            window.catalogPlan = !binding.windows;
+          }
+        }
+      }
       const nativeSource = report.metadata?.source;
       const validSource = nativeSource === undefined || text(nativeSource) && /^[a-z0-9-]+$/.test(nativeSource);
       if (!validSource) diagnostics.push({ poolId, code: 'invalid-report-source' });
-      quotas.push({ poolId, observedAt, source: validSource ? `omp:${binding.provider}${nativeSource ? `:${nativeSource}` : ''}` : '', windows });
+      const planKey = validSource && matching.length === 1 && planIdentity(report, binding, poolModels);
+      quotas.push({ poolId, observedAt, source: validSource ? `omp:${binding.provider}${nativeSource ? `:${nativeSource}` : ''}` : '',
+        ...(planKey ? { planKey } : {}), windows });
     }
   }
   return { quotas, diagnostics, billingEvidence };
 }
 
+/** Invalidate only the configured subscription providers on an operator request.
+ * The following admission still needs a fresh report and all historic windows. */
+export async function invalidateNativeUsage(ctx, config, signal) {
+  const usage = ctx?.modelRegistry?.authStorage?.usage;
+  const providers = new Set((config.omp?.usageBindings ?? []).filter(binding =>
+    config.models.some(model => model.enabled && model.billing === 'subscription' &&
+      model.provider === binding.provider && model.poolId === binding.poolId)).map(binding => binding.provider));
+  if (!providers.size || typeof usage?.invalidate !== 'function') throw new Error('No native subscription usage cache is available to refresh.');
+  for (const provider of providers) {
+    signal.throwIfAborted();
+    try { await usage.invalidate(provider, signal); }
+    catch {
+      signal.throwIfAborted();
+      throw new Error('Native usage refresh failed. Inspect quota before resuming.');
+    }
+  }
+  signal.throwIfAborted();
+}
+
 /** Fetch through the host's authenticated usage service; failures stay unknown. */
-export async function readNativeUsage(ctx, { models = [], bindings = [], signal } = {}) {
+export async function readNativeUsage(ctx, { models = [], bindings = [], signal, provider } = {}) {
   const usage = ctx?.modelRegistry?.authStorage?.usage;
   if (typeof usage?.reports !== 'function') return { quotas: [], diagnostics: [{ code: 'usage-api-unavailable' }] };
   try {
     signal?.throwIfAborted();
-    const reports = await usage.reports({ signal });
+    // Match OMP's usage CLI/session resolver. The native cache key includes
+    // the provider base URL even when the catalog supplied it implicitly.
+    const reports = await usage.reports({ signal, ...(provider ? { provider } : {}),
+      baseUrlResolver: id => ctx.modelRegistry.getProviderBaseUrl?.(id) });
     signal?.throwIfAborted();
     return normalizeUsageReports(reports, { models, bindings });
   } catch (error) {
@@ -344,6 +394,97 @@ export async function readNativeUsage(ctx, { models = [], bindings = [], signal 
     // Do not return provider error text: it may contain a credential-bearing URL.
     return { quotas: [], diagnostics: [{ code: 'usage-fetch-failed' }] };
   }
+}
+
+// The native report can alternate between response headers and a full plan
+// read. Only supplement a newer, successfully refreshed report. Do not copy
+// a missing primary, a configured window or a verdict from another scope.
+function reconcilePlan(next, previous, first, now, maxAge, diagnostics) {
+  const at = Date.parse(next.observedAt);
+  const same = q => q.poolId === next.poolId && q.source === next.source && q.planKey === next.planKey;
+  const prior = first.filter(same);
+  if (!next.planKey || prior.length !== 1 || !(at > Date.parse(prior[0].observedAt) && at <= now && now - at <= maxAge)) return next;
+  const primary = next.windows.find(w => w.id === 'openai-codex:primary' && w.catalogPlan && w.remainingFraction > 0);
+  if (!primary || !next.windows.some(w => w.id === 'openai-codex:meter:chat' && w.catalogPlan && w.exhausted === false)) return next;
+  const windows = [...next.windows];
+  for (const id of ['openai-codex:secondary', 'openai-codex:subscription:chat']) {
+    if (windows.some(w => w.id === id)) continue;
+    const candidates = previous.filter(q => q.poolId === next.poolId && q.windows?.some(w => w.id === id));
+    const last = Math.max(...candidates.map(q => Date.parse(q.observedAt)));
+    if (!(last < at)) continue;
+    const recent = candidates.filter(q => Date.parse(q.observedAt) === last);
+    if (!recent.every(same)) continue;
+    const copies = recent.flatMap(q => q.windows.filter(w => w.id === id));
+    const window = copies[0];
+    if (!window?.catalogPlan || !copies.every(w => JSON.stringify(w) === JSON.stringify(window)) ||
+        !window.modelIds || JSON.stringify([...window.modelIds].sort()) !== JSON.stringify([...primary.modelIds].sort())) continue;
+    const observedAt = window.observedAt ?? recent[0].observedAt;
+    const observed = Date.parse(observedAt);
+    if (!(observed <= last && now - observed <= maxAge) || window.resetAt !== undefined && !(Date.parse(window.resetAt) > now)) continue;
+    if (id.endsWith(':secondary') ? !(window.remainingFraction > 0) : window.exhausted !== false) continue;
+    windows.push({ ...window, observedAt });
+    diagnostics.push({ code: 'retained-plan-window', limitId: id, ageMs: now - observed });
+  }
+  return windows.length === next.windows.length ? next : { ...next, windows };
+}
+
+// OMP can serve a cached observation beyond the project's freshness limit.
+// Refresh only stale or incomplete bound providers, once per admission. Keep both
+// observations: a partial response must not erase a hard window or a veto.
+export async function readAdmissionUsage(ctx, { config, catalog, history, signal, now, readUsage = readNativeUsage }) {
+  const { models, routing: { maxQuotaAgeMs } } = config;
+  const bindings = config.omp?.usageBindings ?? [];
+  const first = await readUsage(ctx, { models, bindings, signal });
+  signal.throwIfAborted();
+  const service = ctx.modelRegistry?.authStorage?.usage;
+  if (!bindings.length || !first.quotas?.length || typeof service?.invalidate !== 'function') return first;
+  const all = [...history, ...first.quotas];
+  const at = now();
+  const providers = new Map();
+  for (const { provider, poolId } of bindings) {
+    const eligible = catalog.filter(m => m.enabled && m.billing === 'subscription' && m.provider === provider && m.poolId === poolId);
+    if (!eligible.length || !first.quotas.some(q => q.poolId === poolId)) continue;
+    const latest = Math.max(...all.filter(q => q.poolId === poolId).map(q => Date.parse(q.observedAt)));
+    if (!Number.isFinite(latest) || latest > at) continue;
+    const ageMs = at - latest;
+    const stale = ageMs > maxQuotaAgeMs;
+    const missing = first.diagnostics?.some(d => d.poolId === poolId && d.code === 'missing-expected-window');
+    const needsRefresh = eligible.some(model => {
+      const quota = quotaForModel(model, all, at, maxQuotaAgeMs);
+      return quota.state === 'unknown' && (stale || missing || quota.missingHistoricalWindow || quota.expiredWindow);
+    });
+    if (!needsRefresh || providers.get(provider)?.ageMs >= ageMs) continue;
+    providers.set(provider, { ageMs, code: stale ? 'stale-usage-refresh' : 'incomplete-usage-refresh' });
+  }
+  if (!providers.size) return first;
+  const result = { quotas: [...first.quotas], diagnostics: [...(first.diagnostics ?? [])],
+    billingEvidence: [...(first.billingEvidence ?? [])] };
+  for (const [provider, { ageMs, code }] of providers) {
+    signal.throwIfAborted();
+    try {
+      await service.invalidate(provider, signal);
+      signal.throwIfAborted();
+      const next = await readUsage(ctx, { provider, signal, models: models.filter(m => m.provider === provider),
+        bindings: bindings.filter(b => b.provider === provider) });
+      signal.throwIfAborted();
+      const samples = next.quotas ?? [];
+      const verified = provider === 'openai-codex' && !next.diagnostics?.length;
+      for (const q of samples) {
+        const bound = verified && next.billingEvidence?.some(b => b.subscription === true &&
+          b.poolId === q.poolId && b.observedAt === q.observedAt);
+        result.quotas.push(bound ? reconcilePlan(q, all, first.quotas, now(), maxQuotaAgeMs, result.diagnostics) : q);
+      }
+      result.billingEvidence.push(...(next.billingEvidence ?? []));
+      // readNativeUsage returns diagnostics instead of throwing on transport
+      // errors. A failed or unattributed read must not look like a refresh.
+      result.diagnostics.push(...(next.diagnostics ?? []),
+        { code: next.quotas?.length ? code : code + '-failed', provider, ageMs });
+    } catch {
+      signal.throwIfAborted();
+      result.diagnostics.push({ code: code + '-failed', provider, ageMs });
+    }
+  }
+  return result;
 }
 
 /** Minimal local discovery data for binding a pool; never includes arbitrary metadata. */

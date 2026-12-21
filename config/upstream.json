@@ -5,10 +5,15 @@
     "repository": "https://github.com/can1357/oh-my-pi",
     "commit": "f2e65d97be25c02762febca9e2cbbe760b2f5a24",
     "packageVersion": "19.3.0",
-    "liveVerified": false,
+    "liveVerified": true,
+    "liveVerifiedAt": "2026-12-14",
+    "liveScope": "macOS, openai-codex subscription, coordinator and parallel foreground and background scouts in Herdr Desktop",
     "sensitiveImports": [
       "@oh-my-pi/pi-coding-agent/config/registry",
-      "@oh-my-pi/pi-coding-agent/config/settings"
+      "@oh-my-pi/pi-coding-agent/config/settings",
+      "@oh-my-pi/pi-coding-agent/exec/bash-executor",
+      "@oh-my-pi/pi-coding-agent/exec/session-processes",
+      "@oh-my-pi/pi-ai/providers/openai-codex-responses"
     ]
   },
   "template": {
@@ -18,6 +23,9 @@
   },
   "observer": {
     "repository": "https://github.com/RofieSagara/herdr-omp-observer",
-    "liveVerifiedWithThisSetup": false
+    "commit": "363e5434e7e83d6d85465dd3d72f309599a76c60",
+    "liveVerifiedWithThisSetup": true,
+    "liveVerifiedAt": "2026-12-14",
+    "liveScope": "macOS, Herdr Desktop coordinator status and concurrent OMP child lifecycle via Core and Observer"
   }
 }

@@ -183,5 +183,31 @@ class BusyCommitChecks(unittest.TestCase):
                 writer.close()
 
 
+if os.environ.get("EVAL_PHASE") == "3":
+    class ForcedRollbackChecks(unittest.TestCase):
+        def test_trigger_ends_outer_transaction_without_masking_original_error(self):
+            db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            initialize(db)
+            db.execute("CREATE TABLE dispatcher (batch TEXT)")
+            db.execute("""CREATE TRIGGER reject_delivery BEFORE INSERT ON stock
+                WHEN NEW.sku='coffee' BEGIN SELECT RAISE(ROLLBACK,'warehouse closed'); END""")
+            db.execute("BEGIN")
+            db.execute("INSERT INTO dispatcher VALUES ('pending')")
+            events = [("a", "tea", 4), ("b", "coffee", 2)]
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "warehouse closed") as failure:
+                apply_batch(db, events)
+            self.assertEqual(failure.exception.sqlite_errorcode, sqlite3.SQLITE_CONSTRAINT_TRIGGER)
+            self.assertFalse(db.in_transaction)
+            self.assertEqual(db.execute("SELECT batch FROM dispatcher").fetchall(), [])
+            self.assertEqual(stock(db, "tea"), 0)
+            self.assertEqual(stock(db, "coffee"), 0)
+            db.execute("DROP TRIGGER reject_delivery")
+            self.assertEqual(apply_batch(db, events), 2)
+            self.assertEqual(apply_batch(db, events), 0)
+            self.assertEqual(stock(db, "tea"), 4)
+            self.assertEqual(stock(db, "coffee"), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

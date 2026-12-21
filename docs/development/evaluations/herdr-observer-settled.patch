@@ -1,0 +1,20 @@
+--- a/state.ts
++++ b/state.ts
+@@ -48,4 +48,5 @@
+     readonly children = new Map<string, ObservedChild>();
+     readonly identities = new Set<string>();
++	readonly #settled = new Set<string>();
+     todos: TodoPhase[] = [];
+     closed = false;
+@@ -62,4 +63,11 @@
+     update(update: ChildUpdate, now = Date.now()): boolean {
+         if (!this.active || this.closed || update.id === this.rootAgentId) return false;
++		// Progress can finish before the lifecycle event. Only the first
++		// terminal lifecycle event settles this attempt until a new start.
++		if (update.started) this.#settled.delete(update.id);
++		else if (update.lifecycle && (update.status === "completed" || update.status === "failed" || update.status === "aborted")) {
++			if (this.#settled.has(update.id)) return false;
++			this.#settled.add(update.id);
++		}
+         const previous = this.children.get(update.id);
+         const status = previous && (previous.status === "completed" || previous.status === "failed" || previous.status === "aborted")

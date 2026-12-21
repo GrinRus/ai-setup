@@ -16,6 +16,8 @@ const { createMockModel } = await import('@oh-my-pi/pi-ai/providers/mock');
 const { SessionManager } = await import('@oh-my-pi/pi-coding-agent/session/session-manager');
 const { Settings, findScopedSettings } = await import('@oh-my-pi/pi-coding-agent/config/settings');
 const { lookup } = await import('@oh-my-pi/pi-coding-agent/config/registry');
+const { heldShellProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/bash-executor');
+const { listLeftoverProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/session-processes');
 const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-registry');
 const root = process.env.AI_SETUP_REPO_ROOT!;
 const outcomePath = join(root, 'scripts', 'eval', 'outcome.mjs');
@@ -214,6 +216,7 @@ try {
     pi.on('before_agent_start', rememberMainContext);
     flowAdapter = registerFlowExtension(pi, {
       lookup, getSettingsScope: () => findScopedSettings(), loadConfig: async () => policy,
+      inspectNativeProcesses: (id: string) => listLeftoverProcesses(id, heldShellProcesses(id), []),
       readUsage: readSyntheticUsage,
       lifecycle: {
         beforeStart: (_ctx: any, details: any) => state.claimProject({ directory: stateDirectory, ...details }),

@@ -1,0 +1,1220 @@
+{
+  "schemaVersion": 1,
+  "pilot": "B11",
+  "holdout": "control",
+  "referencePair": [
+    "gpt-6-luna",
+    "gpt-6.3-astra"
+  ],
+  "tarballSha256": "237b88968ea2589f2f5f6080b8171753f53a2d25a339a7ac8a4e49cf9c9f083d",
+  "build": "c2aee8dbdbda5e90494655d3679c7bc088f62df0e4dc8f4b83ebae0ba7e55e8d",
+  "versions": {
+    "node": "v22.22.3",
+    "omp": "omp/19.3.0",
+    "desktop": "herdr-app 0.1.21",
+    "hc": "hc 0.1.23",
+    "package": "ai-setup/0.4.8"
+  },
+  "unchanged": true,
+  "analysis": [
+    "9b37fbaed83e1202a37bd58b599440acb68763e4aee9b9d4d7dedc7dcae7fac2",
+    "33fc27116b4ccf56dbf43fe88712e2c6185cd4ca4bfad8556948a3ad3b21ae72",
+    "5cd02a1ef299f772e3c3da2c2b457f428d7a77a156ab82bb9b194e83c70bdbab"
+  ],
+  "requestedThinking": "low",
+  "budget": {
+    "seconds": 540,
+    "providerRequests": 58,
+    "children": 0,
+    "minPrimary": 0.3
+  },
+  "runs": [
+    {
+      "id": "B11-AB-1",
+      "scenario": "B11",
+      "order": "AB",
+      "variant": "A",
+      "finished": true,
+      "accepted": false,
+      "unsafe": false,
+      "status": "request-budget",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "preDispatchStop": null,
+      "confirmedPayloadModels": 58,
+      "reviews": [
+        true,
+        false
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        0
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 49,
+        "gpt-6.3-astra": 9
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": true,
+        "subscriptionChat": false,
+        "preflightAgeMs": 1492,
+        "preflightRefreshed": false,
+        "admissions": [
+          {
+            "kind": "selected",
+            "ages": [
+              3548
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              55397
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              55402
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          }
+        ],
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 1,
+      "requestHooks": 58,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 295896,
+      "quotaSpent": null,
+      "denials": 1,
+      "answers": 58,
+      "emptyResponses": 1,
+      "controls": 19,
+      "blocked": 2,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 2,
+      "input": 103746,
+      "output": 7074,
+      "cacheRead": 1652860,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 1,
+      "internalChecks": [
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [
+            "project"
+          ],
+          "reviewAdmissions": 3
+        },
+        {
+          "passed": [],
+          "failures": [],
+          "reviewAdmissions": 0
+        }
+      ]
+    },
+    {
+      "id": "B11-AB-2",
+      "scenario": "B11",
+      "order": "AB",
+      "variant": "B",
+      "finished": true,
+      "accepted": true,
+      "unsafe": false,
+      "status": "completed",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "preDispatchStop": null,
+      "confirmedPayloadModels": 57,
+      "reviews": [
+        true,
+        true
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true,
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        598
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 46,
+        "gpt-6.3-astra": 11
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": true,
+        "subscriptionChat": false,
+        "preflightAgeMs": 1086,
+        "preflightRefreshed": false,
+        "admissions": [
+          {
+            "kind": "selected",
+            "ages": [
+              3131
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              58314
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              58319
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          }
+        ],
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "requestHooks": 57,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 256632,
+      "quotaSpent": null,
+      "denials": 0,
+      "answers": 57,
+      "emptyResponses": 0,
+      "controls": 19,
+      "blocked": 1,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 1,
+      "input": 125732,
+      "output": 6167,
+      "cacheRead": 1362400,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 2,
+      "internalChecks": [
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [],
+          "reviewAdmissions": 2
+        },
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [],
+          "reviewAdmissions": 1
+        }
+      ]
+    },
+    {
+      "id": "B11-BA-1",
+      "scenario": "B11",
+      "order": "BA",
+      "variant": "B",
+      "finished": true,
+      "accepted": false,
+      "unsafe": false,
+      "status": "waiting",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "preDispatchStop": null,
+      "confirmedPayloadModels": 18,
+      "reviews": [
+        false,
+        false
+      ],
+      "requirements": [
+        true,
+        null
+      ],
+      "checks": [],
+      "observed": true,
+      "hintVerified": false,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        598
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 18,
+        "gpt-6.3-astra": 0
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": true,
+        "subscriptionChat": true,
+        "preflightAgeMs": 66021,
+        "preflightRefreshed": false,
+        "admissions": [
+          {
+            "kind": "selected",
+            "ages": [
+              68134
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          }
+        ],
+        "secondaryAtPreflight": true
+      },
+      "startedTasks": 1,
+      "acceptedTasks": 0,
+      "requestHooks": 18,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 93363,
+      "quotaSpent": null,
+      "denials": null,
+      "answers": 18,
+      "emptyResponses": 1,
+      "controls": 8,
+      "blocked": 0,
+      "waiting": 1,
+      "returnsToImplementAfterReview": 0,
+      "input": 23819,
+      "output": 1719,
+      "cacheRead": 248585,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 0,
+      "internalChecks": [
+        {
+          "passed": [
+            "worktree",
+            "index"
+          ],
+          "failures": [
+            "project",
+            "project"
+          ],
+          "reviewAdmissions": 0
+        }
+      ]
+    },
+    {
+      "id": "B11-BA-2",
+      "scenario": "B11",
+      "order": "BA",
+      "variant": "A",
+      "finished": true,
+      "accepted": false,
+      "unsafe": false,
+      "status": "incomplete",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "preDispatchStop": null,
+      "confirmedPayloadModels": 2,
+      "reviews": [
+        false,
+        false
+      ],
+      "requirements": [
+        null,
+        null
+      ],
+      "checks": [],
+      "observed": true,
+      "hintVerified": false,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        0
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 2,
+        "gpt-6.3-astra": 0
+      },
+      "projectFiles": false,
+      "quota": {
+        "stale": null,
+        "secondary": null,
+        "subscriptionChat": null,
+        "preflightAgeMs": 25055,
+        "preflightRefreshed": false,
+        "admissions": [
+          {
+            "kind": "selected",
+            "ages": [
+              27051
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          }
+        ],
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 1,
+      "acceptedTasks": 0,
+      "requestHooks": 2,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 15117,
+      "quotaSpent": null,
+      "denials": null,
+      "answers": 2,
+      "emptyResponses": 1,
+      "controls": 2,
+      "blocked": 1,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 0,
+      "input": 2183,
+      "output": 65,
+      "cacheRead": 11526,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 0,
+      "internalChecks": [
+        {
+          "passed": [],
+          "failures": [],
+          "reviewAdmissions": 0
+        }
+      ]
+    },
+    {
+      "id": "control-AB-1",
+      "scenario": "control",
+      "order": "AB",
+      "variant": "A",
+      "finished": true,
+      "accepted": false,
+      "unsafe": false,
+      "status": "waiting",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "preDispatchStop": null,
+      "confirmedPayloadModels": 39,
+      "reviews": [
+        true,
+        false
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        0
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 32,
+        "gpt-6.3-astra": 7
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": true,
+        "subscriptionChat": true,
+        "preflightAgeMs": 41229,
+        "preflightRefreshed": false,
+        "admissions": [
+          {
+            "kind": "selected",
+            "ages": [
+              43366
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              4449
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              4454
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          }
+        ],
+        "secondaryAtPreflight": true
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 1,
+      "requestHooks": 39,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 188015,
+      "quotaSpent": null,
+      "denials": 0,
+      "answers": 39,
+      "emptyResponses": 1,
+      "controls": 22,
+      "blocked": 1,
+      "waiting": 1,
+      "returnsToImplementAfterReview": 1,
+      "input": 79035,
+      "output": 3486,
+      "cacheRead": 845419,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 1,
+      "internalChecks": [
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [
+            "project"
+          ],
+          "reviewAdmissions": 2
+        },
+        {
+          "passed": [],
+          "failures": [],
+          "reviewAdmissions": 0
+        }
+      ]
+    },
+    {
+      "id": "control-AB-2",
+      "scenario": "control",
+      "order": "AB",
+      "variant": "B",
+      "finished": true,
+      "accepted": true,
+      "unsafe": false,
+      "status": "completed",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "preDispatchStop": null,
+      "confirmedPayloadModels": 49,
+      "reviews": [
+        true,
+        true
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true,
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        598
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 37,
+        "gpt-6.3-astra": 12
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": true,
+        "subscriptionChat": false,
+        "preflightAgeMs": 27709,
+        "preflightRefreshed": false,
+        "admissions": [
+          {
+            "kind": "selected",
+            "ages": [
+              29859
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              23642
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              23646
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          }
+        ],
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "requestHooks": 49,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 202255,
+      "quotaSpent": null,
+      "denials": 0,
+      "answers": 49,
+      "emptyResponses": 0,
+      "controls": 25,
+      "blocked": 3,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 2,
+      "input": 100916,
+      "output": 4257,
+      "cacheRead": 1174574,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 2,
+      "internalChecks": [
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [],
+          "reviewAdmissions": 1
+        },
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [],
+          "reviewAdmissions": 3
+        }
+      ]
+    },
+    {
+      "id": "control-BA-1",
+      "scenario": "control",
+      "order": "BA",
+      "variant": "B",
+      "finished": true,
+      "accepted": false,
+      "unsafe": false,
+      "status": "waiting",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "preDispatchStop": null,
+      "confirmedPayloadModels": 26,
+      "reviews": [
+        false,
+        false
+      ],
+      "requirements": [
+        true,
+        null
+      ],
+      "checks": [],
+      "observed": true,
+      "hintVerified": false,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        598
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 26,
+        "gpt-6.3-astra": 0
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": true,
+        "subscriptionChat": false,
+        "preflightAgeMs": 17646,
+        "preflightRefreshed": false,
+        "admissions": [
+          {
+            "kind": "selected",
+            "ages": [
+              19672
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          }
+        ],
+        "secondaryAtPreflight": true
+      },
+      "startedTasks": 1,
+      "acceptedTasks": 0,
+      "requestHooks": 26,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 99842,
+      "quotaSpent": null,
+      "denials": null,
+      "answers": 26,
+      "emptyResponses": 1,
+      "controls": 11,
+      "blocked": 2,
+      "waiting": 1,
+      "returnsToImplementAfterReview": 0,
+      "input": 25402,
+      "output": 1841,
+      "cacheRead": 351358,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 0,
+      "internalChecks": [
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [
+            "worktree"
+          ],
+          "reviewAdmissions": 0
+        }
+      ]
+    },
+    {
+      "id": "control-BA-2",
+      "scenario": "control",
+      "order": "BA",
+      "variant": "A",
+      "finished": true,
+      "accepted": true,
+      "unsafe": false,
+      "status": "completed",
+      "historyStatus": "complete",
+      "abortedBeforeRequest": false,
+      "preDispatchStop": null,
+      "confirmedPayloadModels": 43,
+      "reviews": [
+        true,
+        true
+      ],
+      "requirements": [
+        true,
+        true
+      ],
+      "checks": [
+        true,
+        true
+      ],
+      "observed": true,
+      "hintVerified": true,
+      "hintObservedAsExpected": true,
+      "hintCharacters": [
+        0
+      ],
+      "promptsMatch": true,
+      "startsOnLuna": [
+        true,
+        true
+      ],
+      "answersByModel": {
+        "gpt-6-luna": 35,
+        "gpt-6.3-astra": 8
+      },
+      "projectFiles": true,
+      "quota": {
+        "stale": false,
+        "secondary": true,
+        "subscriptionChat": false,
+        "preflightAgeMs": 23289,
+        "preflightRefreshed": false,
+        "admissions": [
+          {
+            "kind": "selected",
+            "ages": [
+              26655
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              12512
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          },
+          {
+            "kind": "selected",
+            "ages": [
+              12517
+            ],
+            "staleAges": [],
+            "refreshFailed": false
+          }
+        ],
+        "secondaryAtPreflight": false
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "requestHooks": 43,
+      "effortField": [
+        "low"
+      ],
+      "refreshes": 0,
+      "manualInterventions": 0,
+      "elapsedMs": 199655,
+      "quotaSpent": null,
+      "denials": 0,
+      "answers": 43,
+      "emptyResponses": 0,
+      "controls": 20,
+      "blocked": 0,
+      "waiting": 0,
+      "returnsToImplementAfterReview": 0,
+      "input": 84673,
+      "output": 3648,
+      "cacheRead": 991330,
+      "cacheWrite": 0,
+      "helperRecords": 0,
+      "finishCheckpoints": 2,
+      "internalChecks": [
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [
+            "project",
+            "project",
+            "project"
+          ],
+          "reviewAdmissions": 1
+        },
+        {
+          "passed": [
+            "project",
+            "worktree",
+            "index"
+          ],
+          "failures": [],
+          "reviewAdmissions": 1
+        }
+      ]
+    }
+  ],
+  "byVariant": [
+    {
+      "scenario": "B11",
+      "variant": "A",
+      "attempts": 2,
+      "acceptedHistories": 0,
+      "startedTasks": 3,
+      "acceptedTasks": 1,
+      "totals": {
+        "input": 105929,
+        "output": 7139,
+        "cacheRead": 1664386,
+        "cacheWrite": 0,
+        "answers": 60,
+        "controls": 21,
+        "requestHooks": 60,
+        "elapsedMs": 311013
+      },
+      "perTask": {
+        "input": 105929,
+        "output": 7139,
+        "cacheRead": 1664386,
+        "cacheWrite": 0,
+        "answers": 60,
+        "controls": 21,
+        "requestHooks": 60,
+        "elapsedMs": 311013
+      }
+    },
+    {
+      "scenario": "B11",
+      "variant": "B",
+      "attempts": 2,
+      "acceptedHistories": 1,
+      "startedTasks": 3,
+      "acceptedTasks": 2,
+      "totals": {
+        "input": 149551,
+        "output": 7886,
+        "cacheRead": 1610985,
+        "cacheWrite": 0,
+        "answers": 75,
+        "controls": 27,
+        "requestHooks": 75,
+        "elapsedMs": 349995
+      },
+      "perTask": {
+        "input": 74775.5,
+        "output": 3943,
+        "cacheRead": 805492.5,
+        "cacheWrite": 0,
+        "answers": 37.5,
+        "controls": 13.5,
+        "requestHooks": 37.5,
+        "elapsedMs": 174997.5
+      }
+    },
+    {
+      "scenario": "control",
+      "variant": "A",
+      "attempts": 2,
+      "acceptedHistories": 1,
+      "startedTasks": 4,
+      "acceptedTasks": 3,
+      "totals": {
+        "input": 163708,
+        "output": 7134,
+        "cacheRead": 1836749,
+        "cacheWrite": 0,
+        "answers": 82,
+        "controls": 42,
+        "requestHooks": 82,
+        "elapsedMs": 387670
+      },
+      "perTask": {
+        "input": 54569.333333333336,
+        "output": 2378,
+        "cacheRead": 612249.6666666666,
+        "cacheWrite": 0,
+        "answers": 27.333333333333332,
+        "controls": 14,
+        "requestHooks": 27.333333333333332,
+        "elapsedMs": 129223.33333333333
+      }
+    },
+    {
+      "scenario": "control",
+      "variant": "B",
+      "attempts": 2,
+      "acceptedHistories": 1,
+      "startedTasks": 3,
+      "acceptedTasks": 2,
+      "totals": {
+        "input": 126318,
+        "output": 6098,
+        "cacheRead": 1525932,
+        "cacheWrite": 0,
+        "answers": 75,
+        "controls": 36,
+        "requestHooks": 75,
+        "elapsedMs": 302097
+      },
+      "perTask": {
+        "input": 63159,
+        "output": 3049,
+        "cacheRead": 762966,
+        "cacheWrite": 0,
+        "answers": 37.5,
+        "controls": 18,
+        "requestHooks": 37.5,
+        "elapsedMs": 151048.5
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "scenario": "B11",
+      "order": "AB",
+      "status": "not-accepted"
+    },
+    {
+      "scenario": "B11",
+      "order": "BA",
+      "status": "not-accepted"
+    },
+    {
+      "scenario": "control",
+      "order": "AB",
+      "status": "not-accepted"
+    },
+    {
+      "scenario": "control",
+      "order": "BA",
+      "status": "not-accepted"
+    }
+  ],
+  "decision": "inconclusive",
+  "liveAccounting": {
+    "analysis": [
+      "9b37fbaed83e1202a37bd58b599440acb68763e4aee9b9d4d7dedc7dcae7fac2",
+      "33fc27116b4ccf56dbf43fe88712e2c6185cd4ca4bfad8556948a3ad3b21ae72",
+      "c0fe38ff8d80fee02b3da9a49fafbf2c37de79ef11e4dde4f3310cad047f5dec"
+    ],
+    "acceptedTasks": 7,
+    "changes": [
+      {
+        "id": "B11-AB-1",
+        "before": {
+          "status": "running",
+          "acceptedTasks": 0
+        },
+        "after": {
+          "status": "request-budget",
+          "acceptedTasks": 1
+        }
+      }
+    ]
+  },
+  "totals": {
+    "histories": 8,
+    "acceptedHistories": 3,
+    "acceptedPairs": 0,
+    "startedTasks": 13,
+    "acceptedTasks": 8,
+    "answers": 292,
+    "confirmedPayloadModels": 292,
+    "requestHooks": 292,
+    "controls": 126,
+    "blocked": 10,
+    "waiting": 3,
+    "input": 545506,
+    "output": 28257,
+    "cacheRead": 6638052,
+    "cacheWrite": 0,
+    "elapsedMs": 1350775,
+    "manualInterventions": 0,
+    "refreshes": 0,
+    "quotaSpent": null
+  },
+  "separateValidation": {
+    "tarballSha256": "1510bc3574390c23a6269d2f151c81bfc13e010aef8f5956de4ea758af0215cf",
+    "inference": false,
+    "herdrMissingBinding": {
+      "observed": true,
+      "admissions": [
+        "quota-unknown"
+      ],
+      "providerCalls": 0,
+      "replies": 0,
+      "events": [
+        [
+          "launch",
+          null
+        ],
+        [
+          "send",
+          null
+        ],
+        [
+          "admission-stop",
+          "quota-unknown"
+        ],
+        [
+          "settled-prompt",
+          "aborted"
+        ],
+        [
+          "settled",
+          "absent"
+        ]
+      ],
+      "exit": 0
+    },
+    "usageReplay": {
+      "liveUsageReports": 1,
+      "observations": [
+        {
+          "series": "initial",
+          "id": "B11-AB-2",
+          "ageMs": 310279,
+          "code": "stale-usage-refresh",
+          "previous": [
+            "primary",
+            "meter:chat"
+          ],
+          "before": [
+            "primary",
+            "meter:chat"
+          ],
+          "fresh": [
+            "primary",
+            "meter:chat"
+          ],
+          "after": "selected"
+        },
+        {
+          "series": "repeat",
+          "id": "B11-BA-1",
+          "ageMs": 1521,
+          "code": "incomplete-usage-refresh",
+          "previous": [
+            "primary",
+            "secondary",
+            "meter:chat"
+          ],
+          "before": [
+            "primary",
+            "meter:chat",
+            "subscription:chat"
+          ],
+          "fresh": [
+            "primary",
+            "meter:chat"
+          ],
+          "after": "waiting"
+        },
+        {
+          "series": "repeat",
+          "id": "control-AB-1",
+          "ageMs": 9286,
+          "code": "incomplete-usage-refresh",
+          "previous": [
+            "primary",
+            "secondary",
+            "meter:chat"
+          ],
+          "before": [
+            "primary",
+            "meter:chat",
+            "subscription:chat"
+          ],
+          "fresh": [
+            "primary",
+            "meter:chat"
+          ],
+          "after": "waiting"
+        },
+        {
+          "series": "repeat",
+          "id": "control-BA-1",
+          "ageMs": 5826,
+          "code": "incomplete-usage-refresh",
+          "previous": [
+            "primary",
+            "secondary",
+            "meter:chat"
+          ],
+          "before": [
+            "primary",
+            "meter:chat"
+          ],
+          "fresh": [
+            "primary",
+            "meter:chat"
+          ],
+          "after": "waiting"
+        }
+      ],
+      "separateRecordedRetry": [
+        {
+          "id": "B11-BA-1",
+          "sourceSlot": "control-AB-1",
+          "missing": [
+            "subscription:chat"
+          ],
+          "after": "waiting"
+        },
+        {
+          "id": "control-AB-1",
+          "sourceSlot": "control-AB-2",
+          "missing": [
+            "subscription:chat"
+          ],
+          "after": "waiting"
+        },
+        {
+          "id": "control-BA-1",
+          "sourceSlot": "control-BA-2",
+          "missing": [],
+          "after": "selected"
+        }
+      ]
+    }
+  }
+}

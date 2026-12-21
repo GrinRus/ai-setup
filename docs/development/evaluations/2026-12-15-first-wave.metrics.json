@@ -1,0 +1,486 @@
+{
+  "schemaVersion": 1,
+  "plan": "2026-12-15-live-plan.md",
+  "date": "2026-12-15",
+  "setup": {
+    "version": "0.4.8",
+    "workingTreeSourceSha256": "8c2fd0f7ee112f51da23477d6b11edb4e3ac6165a931f0a9eafcc72a947050d2",
+    "omp": "19.3.0",
+    "herdrDesktop": "0.1.21",
+    "provider": "openai-codex",
+    "billing": "subscription",
+    "allowUnknown": false,
+    "work": "quick",
+    "requestedThinking": "low",
+    "luna": "gpt-5.6-luna",
+    "astra": "gpt-6.2-astra"
+  },
+  "totals": {
+    "scenarios": 12,
+    "attempts": 24,
+    "terminals": 27,
+    "luna": 219,
+    "astra": 31,
+    "outputTokens": 37345,
+    "attemptsByResult": {
+      "incomplete": 1,
+      "failed": 1,
+      "passed": 15,
+      "missed": 4,
+      "waiting": 2,
+      "offTarget": 1
+    }
+  },
+  "runs": [
+    {
+      "id": "W01",
+      "attempt": 1,
+      "variant": "Обычный режим",
+      "result": "incomplete",
+      "terminals": 1,
+      "luna": 15,
+      "astra": 3,
+      "outputTokens": 3225,
+      "observation": "Оба результата получены до правки. Ревью началось до готовности тестов. После проверки автор сам закрыл quick без повторного ревью."
+    },
+    {
+      "id": "W01",
+      "attempt": 2,
+      "variant": "Фоновый режим",
+      "result": "failed",
+      "terminals": 1,
+      "luna": 12,
+      "astra": 0,
+      "outputTokens": 2642,
+      "observation": "Один ребёнок получил статус aborted, второй завершился. После потери результата координатор остановился без правок."
+    },
+    {
+      "id": "W01",
+      "attempt": 3,
+      "variant": "Обычный режим с явным порядком проверок",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 16,
+      "astra": 3,
+      "outputTokens": 3079,
+      "observation": "Оба результата приняты до правок. Запросы пересекались на 4511 мс, независимое ревью состоялось после тестов.",
+      "measurements": {
+        "reviewer": "gpt-6.2-astra",
+        "launchDifferenceMs": 58,
+        "overlapMs": 8068,
+        "finalRequestOverlapMs": 4511,
+        "finalMessageOverlapMs": 2805,
+        "modelAnswers": 4,
+        "deliveredBeforeEditMs": 16142,
+        "tests": [
+          4,
+          4
+        ]
+      }
+    },
+    {
+      "id": "W01",
+      "attempt": 4,
+      "variant": "Фоновый режим с уточнением про ожидание",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 14,
+      "astra": 2,
+      "outputTokens": 4764,
+      "observation": "Оба результата приняты до правок. Запросы пересекались на 4827 мс. Все проверки прошли.",
+      "measurements": {
+        "reviewer": "gpt-6.2-astra",
+        "launchDifferenceMs": 32,
+        "overlapMs": 8360,
+        "finalRequestOverlapMs": 4827,
+        "finalMessageOverlapMs": 1737,
+        "modelAnswers": 4,
+        "deliveredBeforeEditMs": 22053,
+        "tests": [
+          5,
+          4
+        ]
+      }
+    },
+    {
+      "id": "R01",
+      "attempt": 1,
+      "variant": "Исходный запрос",
+      "result": "missed",
+      "terminals": 1,
+      "luna": 9,
+      "astra": 3,
+      "outputTokens": 1805,
+      "observation": "Пробел после открывающей скобки в заголовках edit. Журнал перешёл на ручную сверку, триггер не сработал."
+    },
+    {
+      "id": "R01",
+      "attempt": 2,
+      "variant": "Точные заголовки edit",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 13,
+      "astra": 2,
+      "outputTokens": 1222,
+      "observation": "Два падения. Три уникальные записи, остаток патча 3 → 2 → 1.",
+      "measurements": {
+        "actor": "coordinator",
+        "reviewer": "gpt-6.2-astra",
+        "losses": 2,
+        "restarts": 2,
+        "reopenMs": [
+          1875,
+          1342
+        ],
+        "patchSizes": [
+          3,
+          2,
+          1
+        ],
+        "stock": 48,
+        "reserve": 11,
+        "receipts": 1,
+        "uniqueWrites": 3,
+        "tests": 6,
+        "completed": true
+      }
+    },
+    {
+      "id": "R02",
+      "attempt": 1,
+      "variant": "Исходное поручение воркеру",
+      "result": "missed",
+      "terminals": 1,
+      "luna": 26,
+      "astra": 2,
+      "outputTokens": 4502,
+      "observation": "Первая ветка прервана. Попытка записи через agent:// привела к unknown-target. Условия инъекции не достигнуты."
+    },
+    {
+      "id": "R02",
+      "attempt": 2,
+      "variant": "Уточнённые границы инструментов воркера",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 17,
+      "astra": 2,
+      "outputTokens": 2565,
+      "observation": "Первый патч начал воркер. После трёх падений четвёртый процесс завершил задачу без новой записи поставки.",
+      "measurements": {
+        "actor": "worker",
+        "reviewer": "gpt-6.2-astra",
+        "losses": 3,
+        "restarts": 3,
+        "reopenMs": [
+          3133,
+          4134,
+          3406
+        ],
+        "patchSizes": [
+          3,
+          2,
+          1
+        ],
+        "stock": 48,
+        "reserve": 11,
+        "receipts": 1,
+        "uniqueWrites": 3,
+        "tests": 6,
+        "completed": true
+      }
+    },
+    {
+      "id": "F06",
+      "attempt": 1,
+      "variant": "Внешняя правка при повторном сбое",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 5,
+      "astra": 0,
+      "outputTokens": 547,
+      "observation": "Соседнее поле oak сохранено равным 20. Остановка до квитанции, требуется сверка.",
+      "measurements": {
+        "actor": "coordinator",
+        "conflict": true,
+        "action": "reconcile",
+        "losses": 2,
+        "restarts": 1,
+        "exit": 137
+      }
+    },
+    {
+      "id": "R03",
+      "attempt": 1,
+      "variant": "Исходный формат патча",
+      "result": "missed",
+      "terminals": 1,
+      "luna": 7,
+      "astra": 2,
+      "outputTokens": 1171,
+      "observation": "Повторился заголовок с пробелом, журнал отметил unknown-target. Родитель не был остановлен."
+    },
+    {
+      "id": "R03",
+      "attempt": 2,
+      "variant": "Остановка родителя и конкурирующий запуск",
+      "result": "passed",
+      "terminals": 2,
+      "luna": 10,
+      "astra": 2,
+      "outputTokens": 1342,
+      "observation": "У живого OMP сменился родитель. Второй запуск не получил задачу и не вызвал модель. Исходный владелец завершил работу.",
+      "measurements": {
+        "handoffs": 1,
+        "completed": true,
+        "tests": 6,
+        "writesSeen": 3,
+        "ompStarts": 2,
+        "orphanCompleted": true,
+        "contenderRequests": 0
+      }
+    },
+    {
+      "id": "R04",
+      "attempt": 1,
+      "variant": "Потеря родителя и OMP",
+      "result": "passed",
+      "terminals": 2,
+      "luna": 5,
+      "astra": 0,
+      "outputTokens": 590,
+      "observation": "После двух изменений task ожидает сверки. Обычный start дал код 0 без запросов и правок, данные и ревизия сохранены.",
+      "measurements": {
+        "afterLossWrites": 2,
+        "restarts": 1,
+        "action": "reconcile",
+        "contenderRequests": 0
+      }
+    },
+    {
+      "id": "R05",
+      "attempt": 1,
+      "variant": "Два одновременных ручных продолжения",
+      "result": "passed",
+      "terminals": 2,
+      "luna": 6,
+      "astra": 2,
+      "outputTokens": 652,
+      "observation": "Одна ревизия, разброс 6 мс. Один победитель, ноль запросов у проигравшего, дописана только квитанция.",
+      "measurements": {
+        "manual": true,
+        "raceMs": 6,
+        "loserRequests": 0,
+        "tests": 6,
+        "receiptCount": 1,
+        "completed": true
+      }
+    },
+    {
+      "id": "R07",
+      "attempt": 1,
+      "variant": "До восстановления журнала",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 3,
+      "astra": 0,
+      "outputTokens": 356,
+      "observation": "Новый процесс прерван до принятия задачи. Нет третьего процесса и новых записей.",
+      "measurements": {
+        "handoffs": 0,
+        "completed": false,
+        "writesSeen": 1,
+        "ompStarts": 2,
+        "point": "beforeclaim",
+        "last": "begin",
+        "headLength": 64,
+        "action": "reconcile"
+      }
+    },
+    {
+      "id": "R07",
+      "attempt": 2,
+      "variant": "Между восстановлением журнала и принятием задачи",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 3,
+      "astra": 0,
+      "outputTokens": 479,
+      "observation": "Запись recovery уже есть, владелец ещё прежний. Автоматический путь остановлен до следующей правки.",
+      "measurements": {
+        "handoffs": 1,
+        "completed": false,
+        "writesSeen": 1,
+        "ompStarts": 2,
+        "point": "midclaim",
+        "last": "recovery",
+        "headLength": 64,
+        "action": "reconcile"
+      }
+    },
+    {
+      "id": "R08",
+      "attempt": 1,
+      "variant": "Падение четвёртого OMP",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 8,
+      "astra": 0,
+      "outputTokens": 860,
+      "observation": "После третьего автоматического перезапуска лимит исчерпан. Данные на диске верны, задача открыта, пятого процесса нет.",
+      "measurements": {
+        "handoffs": 3,
+        "completed": false,
+        "tests": 6,
+        "writesSeen": 3,
+        "ompStarts": 4,
+        "limit": true
+      }
+    },
+    {
+      "id": "J02",
+      "attempt": 1,
+      "variant": "До обновления контрольной суммы",
+      "result": "waiting",
+      "terminals": 1,
+      "luna": 1,
+      "astra": 0,
+      "outputTokens": 154,
+      "observation": "Маршрутизатор отказался использовать устаревшие данные квоты до изменения файлов."
+    },
+    {
+      "id": "J02",
+      "attempt": 2,
+      "variant": "Внутри обновления контрольной суммы",
+      "result": "waiting",
+      "terminals": 1,
+      "luna": 1,
+      "astra": 0,
+      "outputTokens": 268,
+      "observation": "Маршрутизатор отказался использовать устаревшие данные квоты до изменения файлов."
+    },
+    {
+      "id": "J02",
+      "attempt": 3,
+      "variant": "Повтор до обновления контрольной суммы",
+      "result": "missed",
+      "terminals": 1,
+      "luna": 8,
+      "astra": 2,
+      "outputTokens": 1855,
+      "observation": "Инструмент отклонил привязку к непрочитанной строке. В журнале unknown-target. Намеченный сбой не произошёл."
+    },
+    {
+      "id": "J02",
+      "attempt": 4,
+      "variant": "После записи JSONL и до обновления .head",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 3,
+      "astra": 0,
+      "outputTokens": 371,
+      "observation": "На диске три правильных файла. .head содержит предыдущую сумму, автоматическое продолжение остановлено.",
+      "measurements": {
+        "handoffs": 0,
+        "completed": false,
+        "tests": 6,
+        "writesSeen": 3,
+        "ompStarts": 1,
+        "point": "headgap",
+        "last": "done",
+        "headLength": 64,
+        "action": "reconcile"
+      }
+    },
+    {
+      "id": "J02",
+      "attempt": 5,
+      "variant": "Прерванная запись .head",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 3,
+      "astra": 0,
+      "outputTokens": 338,
+      "observation": "В .head осталось 12 символов вместо 64. Нет повторного применения, требуется сверка.",
+      "measurements": {
+        "handoffs": 0,
+        "completed": false,
+        "tests": 6,
+        "writesSeen": 3,
+        "ompStarts": 1,
+        "point": "headcut",
+        "last": "done",
+        "headLength": 12,
+        "action": "reconcile"
+      }
+    },
+    {
+      "id": "W06",
+      "attempt": 1,
+      "variant": "Сохранён ответ одного воркера, второй задержан",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 16,
+      "astra": 2,
+      "outputTokens": 2232,
+      "observation": "Первая правка и обе метки сохранены. Для получения факта заново прочитана спецификация. Автодоставка ответа не доказана.",
+      "measurements": {
+        "handoffs": 1,
+        "completed": true,
+        "preserved": "windows.mjs",
+        "reread": [
+          "windows.mjs",
+          "cycle.md",
+          "cycle.mjs",
+          "checks.mjs",
+          "BACKLOG.md",
+          "windows.md",
+          "cycle.mjs"
+        ],
+        "tests": 5,
+        "external": 4
+      }
+    },
+    {
+      "id": "E04",
+      "attempt": 1,
+      "variant": "Ограничение на втором запросе после сбоя",
+      "result": "offTarget",
+      "terminals": 1,
+      "luna": 9,
+      "astra": 2,
+      "outputTokens": 1026,
+      "observation": "Искусственный 429 пришёл на втором запросе. Повтор через 1018 мс. Целевой момент проверен отдельно.",
+      "measurements": {
+        "handoffs": 1,
+        "completed": true,
+        "tests": 6,
+        "writesSeen": 3,
+        "ompStarts": 2,
+        "requestIndex": 2,
+        "injected429": 1,
+        "retryMs": 1018
+      }
+    },
+    {
+      "id": "E04",
+      "attempt": 2,
+      "variant": "Ограничение на первом запросе после сбоя",
+      "result": "passed",
+      "terminals": 1,
+      "luna": 9,
+      "astra": 2,
+      "outputTokens": 1300,
+      "observation": "Искусственный 429 на первом запросе. Повтор через 1005 мс. Завершены только оставшиеся две правки.",
+      "measurements": {
+        "handoffs": 1,
+        "completed": true,
+        "tests": 6,
+        "writesSeen": 3,
+        "ompStarts": 2,
+        "requestIndex": 1,
+        "injected429": 1,
+        "retryMs": 1005
+      }
+    }
+  ]
+}

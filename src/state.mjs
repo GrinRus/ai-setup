@@ -3,6 +3,7 @@ import { join, resolve, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { normalizeWorkAssessment } from './work-planning.mjs';
+import { captureProcessIdentity, inspectProcessIdentity, isProcessIdentity } from './process-identity.mjs';
 
 export function defaultStateDirectory() {
   if (process.env.AI_SETUP_STATE_DIR) return resolve(process.env.AI_SETUP_STATE_DIR);
@@ -20,6 +21,16 @@ const stoppedStatuses = new Set(['paused', 'cancelled', 'completed']);
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 const revisionValid = value => Number.isSafeInteger(value) && value >= 0 && value <= 999_999_999_999;
+// This nonce binds transitions to this loaded runtime even when the OS cannot
+// supply a boot/start identity. It is not proof for an external process or a
+// reason to signal a PID.
+const ownerNonce = randomUUID();
+const sameLocalProcess = record => record.ownerNonce === ownerNonce;
+
+function currentProcessEvidence(pid) {
+  const identity = pid === process.pid ? captureProcessIdentity(pid) : undefined;
+  return { ownerNonce, ...(identity && { processIdentity: identity }) };
+}
 
 function validateState(state) {
   const invalid = () => { throw new Error('Invalid local runtime state; do not overwrite it or resume automatically'); };
@@ -28,6 +39,13 @@ function validateState(state) {
     if (!isObject(record) || !isAbsolute(key) || record.project !== key || !statuses.has(record.status)) invalid();
     for (const field of ['taskId', 'ownerId', 'policyRevision']) if (!nonempty(record[field])) invalid();
     if (!Number.isSafeInteger(record.pid) || record.pid <= 0) invalid();
+    if (record.processIdentity !== undefined && !isProcessIdentity(record.processIdentity)) invalid();
+    const supervisor = record.supervisor;
+    if (supervisor !== undefined && (!isObject(supervisor) || !nonempty(supervisor.token) ||
+        !Number.isSafeInteger(supervisor.pid) || supervisor.pid <= 0 ||
+        !isProcessIdentity(supervisor.processIdentity))) invalid();
+    if (record.ownerNonce !== undefined && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(record.ownerNonce)) invalid();
+    if (record.quotaWait !== undefined && typeof record.quotaWait !== 'boolean') invalid();
     if (!Number.isInteger(record.priority) || record.priority < 0 || record.priority > 100) invalid();
     if (!nonempty(record.updatedAt) || !Number.isFinite(Date.parse(record.updatedAt))) invalid();
     if (record.drained !== undefined && typeof record.drained !== 'boolean') invalid();
@@ -62,6 +80,9 @@ function ownedRecord(state, key, { taskId, ownerId, pid }) {
   const current = state.projects[key];
   if (!current || current.ownerId !== ownerId || current.pid !== pid || current.taskId !== taskId) {
     throw new Error('Project task or process ownership changed');
+  }
+  if (!sameLocalProcess(current)) {
+    throw new Error('Current process identity cannot be verified; inspect the saved owner');
   }
   return current;
 }
@@ -139,14 +160,15 @@ export async function updateState(directory, mutate, { expectedRevision, attempt
   throw new Error('Runtime state is busy; retry the operation');
 }
 
-export function processAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return true; // Missing identity is not proof of a dead owner.
-  try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; }
+export function processAlive(pid, identity) {
+  const status = inspectProcessIdentity(pid, identity);
+  return status !== 'absent' && status !== 'different';
 }
 
 export async function claimProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, policyRevision, isAlive = processAlive, now = Date.now() }) {
   const key = await projectKey(project);
   ownershipArguments({ taskId, ownerId, pid, policyRevision, now });
+  const processEvidence = currentProcessEvidence(pid);
   return updateState(directory, state => {
     const previous = state.projects[key];
     if (previous?.interruptionSignal) {
@@ -157,10 +179,13 @@ export async function claimProject({ directory = defaultStateDirectory(), projec
       if (previous.status === 'waiting' && previous.drained === true) {
         throw new Error('The previous session ended while waiting; reconcile its history and effects before continuing');
       }
-      if (!isAlive(previous.pid) || previous.status === 'needs_reconcile') {
+      if (!isAlive(previous.pid, previous.processIdentity) || previous.status === 'needs_reconcile') {
         throw new Error('Previous owner was lost: reconcile its session and effects before reclaiming');
       }
       if (previous.ownerId !== ownerId || previous.pid !== pid) throw new Error('Project already has a live owner');
+      if (!sameLocalProcess(previous)) {
+        throw new Error('Current process identity cannot be verified; inspect the saved owner');
+      }
       if (previous.taskId !== taskId) throw new Error('Active task changed; finish or pause ownership first');
       if (previous.policyRevision !== policyRevision) throw new Error('Policy changed during the session; restart at a controlled boundary');
       // Re-claiming ownership is idempotent; it must not lift a quota wait.
@@ -173,14 +198,17 @@ export async function claimProject({ directory = defaultStateDirectory(), projec
     if (previous && previous.drained !== true) throw new Error('Previous work was not confirmed drained; reconcile it before starting another task');
     state.projects[key] = {
       project: key, taskId, ownerId, pid, policyRevision,
+      ...processEvidence,
       status: 'running', drained: false, updatedAt: new Date(now).toISOString(), priority: previous?.priority ?? 0,
     };
     return state.projects[key];
   });
 }
 
-export async function transitionProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, status, stage, sessionPath, operationJournal, workAssessment, reason, expectedRevision, now = Date.now() }) {
+export async function transitionProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, status, stage, sessionPath, operationJournal, workAssessment, reason, quotaWait, expectedRevision, now = Date.now() }) {
   if (!statuses.has(status)) throw new Error('Unknown project status');
+  if (quotaWait !== undefined && typeof quotaWait !== 'boolean') throw new Error('quotaWait must be boolean');
+  if (quotaWait === true && status !== 'waiting') throw new Error('A quota wait requires waiting status');
   if (stoppedStatuses.has(status) || status === 'stopping') throw new Error('Use beginStopProject and finishStopProject to stop and drain owned work');
   const key = await projectKey(project);
   const assessment = workAssessment === undefined ? undefined : normalizeWorkAssessment(workAssessment);
@@ -197,6 +225,8 @@ export async function transitionProject({ directory = defaultStateDirectory(), p
       throw new Error('Uncertain execution needs explicit resume after reconciliation');
     }
     Object.assign(current, { status, updatedAt: new Date(now).toISOString() });
+    if (status === 'waiting' && quotaWait === true) current.quotaWait = true;
+    else if (status === 'running' || status === 'waiting') delete current.quotaWait;
     if (stage !== undefined) current.stage = stage;
     if (sessionPath !== undefined) current.sessionPath = sessionPath;
     if (operationJournal !== undefined) current.operationJournal = operationJournal;
@@ -243,11 +273,11 @@ export async function markInterruptedRecovery({ directory = defaultStateDirector
   const inspected = (await readState(directory)).projects[key];
   if (!inspected || !exitedPids.includes(inspected.pid) || inspected.operationJournal !== journal ||
       !['running', 'waiting', 'needs_reconcile'].includes(inspected.status) || inspected.drained !== false ||
-      inspected.stopIntent !== undefined || inspected.completionReconcile || isAlive(inspected.pid)) return null;
+      inspected.stopIntent !== undefined || inspected.completionReconcile || isAlive(inspected.pid, inspected.processIdentity)) return null;
   const inspectedRecord = JSON.stringify(inspected);
   const recorded = await updateState(directory, state => {
     const current = state.projects[key];
-    if (JSON.stringify(current) !== inspectedRecord || isAlive(inspected.pid)) {
+    if (JSON.stringify(current) !== inspectedRecord || isAlive(inspected.pid, inspected.processIdentity)) {
       throw new Error('Interrupted project ownership changed; inspect it again');
     }
     Object.assign(current, { status: 'needs_reconcile', drained: false, interruptionSignal: signal,
@@ -338,7 +368,8 @@ export async function markCompletionConflict({ directory = defaultStateDirectory
     if (!current || current.taskId !== taskId) throw new Error('The task owner changed before completion reconciliation');
     const unresolved = current.status === 'completed' || current.status === 'stopping' && current.stopIntent === 'completed';
     if (!unresolved) throw new Error('There is no interrupted completion to reconcile');
-    if (isAlive(current.pid) && (current.pid !== pid || current.ownerId !== ownerId)) {
+    if (isAlive(current.pid, current.processIdentity) &&
+        (current.pid !== pid || current.ownerId !== ownerId || !sameLocalProcess(current))) {
       throw new Error('The previous completion owner is still live; do not reconcile it yet');
     }
     Object.assign(current, { status: 'needs_reconcile', drained: false, completionReconcile: true,
@@ -359,7 +390,8 @@ export async function confirmReconciledCompletion({ directory = defaultStateDire
     if (!current || current.taskId !== taskId || current.status !== 'needs_reconcile' || current.completionReconcile !== true) {
       throw new Error('There is no matching completion awaiting reconciliation');
     }
-    if (isAlive(current.pid) && (current.pid !== pid || current.ownerId !== ownerId)) {
+    if (isAlive(current.pid, current.processIdentity) &&
+        (current.pid !== pid || current.ownerId !== ownerId || !sameLocalProcess(current))) {
       throw new Error('The previous completion owner is still live; do not finalize it');
     }
     Object.assign(current, { status: 'completed', drained: true, reason: 'Completion explicitly reconciled.',
@@ -373,16 +405,27 @@ export async function confirmReconciledCompletion({ directory = defaultStateDire
  * reconciled by the caller; this function never replays a command or starts OMP.
  * expectedRevision binds that decision to the state actually inspected.
  */
-export async function resumeProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, policyRevision, expectedRevision, reconciled = false, operationJournal, isAlive = processAlive, now = Date.now() }) {
+export async function resumeProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid, policyRevision, expectedRevision, reconciled = false, operationJournal, quotaWake = false, supervisorToken, isAlive = processAlive, now = Date.now() }) {
   if (!revisionValid(expectedRevision)) throw new Error('Explicit resume requires expectedRevision');
   if (typeof reconciled !== 'boolean') throw new Error('reconciled must be boolean');
+  if (typeof quotaWake !== 'boolean') throw new Error('quotaWake must be boolean');
+  if (supervisorToken !== undefined && !nonempty(supervisorToken)) throw new Error('Invalid supervisor token');
+  if (quotaWake && operationJournal === undefined) throw new Error('A quota wake requires automatic journal reconciliation');
   const key = await projectKey(project);
   ownershipArguments({ taskId, ownerId, pid, policyRevision, now });
+  const processEvidence = currentProcessEvidence(pid);
   const inspected = (await readInspectedState(directory, expectedRevision)).projects[key];
   if (!inspected || inspected.taskId !== taskId) throw new Error('Active task changed before resume');
-  if (operationJournal !== undefined && (!reconciled || inspected.status !== 'running' ||
+  const crash = inspected.status === 'running' && inspected.drained === false && !quotaWake;
+  const quota = quotaWake && inspected.status === 'waiting' && inspected.drained === true && inspected.quotaWait === true;
+  if (operationJournal !== undefined && (!reconciled || (!crash && !quota) ||
+      inspected.stopIntent !== undefined || inspected.interruptionSignal || inspected.completionReconcile ||
       inspected.operationJournal !== operationJournal || inspected.ownerId !== ownerId || inspected.policyRevision !== policyRevision)) {
     throw new Error('Automatic recovery requires the same active session, policy and journal');
+  }
+  if (operationJournal !== undefined && (inspected.supervisor !== undefined || supervisorToken !== undefined) &&
+      (!nonempty(supervisorToken) || inspected.supervisor?.token !== supervisorToken)) {
+    throw new Error('Automatic recovery requires the inspected supervisor token');
   }
   const inspectedRecord = JSON.stringify(inspected);
   return updateState(directory, state => {
@@ -393,8 +436,8 @@ export async function resumeProject({ directory = defaultStateDirectory(), proje
     if (current.status === 'stopping') throw new Error('Stop is unfinished; reconcile and finish draining owned work before explicit resume');
     const drainedStop = ['paused', 'cancelled'].includes(current.status) && current.drained === true;
     if (['paused', 'cancelled'].includes(current.status) && !drainedStop) throw new Error('Stopped work has not been confirmed drained');
-    const alive = isAlive(current.pid);
-    const sameProcess = current.ownerId === ownerId && current.pid === pid;
+    const alive = isAlive(current.pid, current.processIdentity);
+    const sameProcess = current.ownerId === ownerId && current.pid === pid && sameLocalProcess(current);
     if (alive && !sameProcess && !drainedStop) throw new Error('Project already has a live owner');
     if (current.interruptionSignal && !reconciled) throw new Error('Interrupted execution requires reconciled: true after checking session and effects');
     if (activeStatuses.has(current.status)) {
@@ -402,14 +445,21 @@ export async function resumeProject({ directory = defaultStateDirectory(), proje
       if (!reconciled) throw new Error('Lost or uncertain execution requires reconciled: true after checking session and effects');
     }
     Object.assign(current, { ownerId, pid, policyRevision, status: 'running', drained: false, updatedAt: new Date(now).toISOString() });
+    delete current.processIdentity;
+    delete current.ownerNonce;
+    Object.assign(current, processEvidence);
     // Automatic handoff keeps the previously inspected journal in the same
     // atomic claim. A manual resume must not inherit automatic replay rights.
-    if (operationJournal === undefined) delete current.operationJournal;
+    if (operationJournal === undefined) {
+      delete current.operationJournal;
+      delete current.supervisor;
+    }
     delete current.reason;
     delete current.stopIntent;
     delete current.stopRevision;
     delete current.interruptionSignal;
     delete current.completionReconcile;
+    delete current.quotaWait;
     if (reconciled) current.reconciledAt = new Date(now).toISOString();
     return current;
   });
@@ -418,7 +468,7 @@ export async function resumeProject({ directory = defaultStateDirectory(), proje
 /** Recovery is a request to reconcile history/files, never permission to replay a tool. */
 export function recoveryCandidates(state, isAlive = processAlive) {
   return Object.values(state.projects).filter(project =>
-    (['running', 'waiting', 'needs_reconcile'].includes(project.status) || project.interruptionSignal) && !isAlive(project.pid),
+    (['running', 'waiting', 'needs_reconcile'].includes(project.status) || project.interruptionSignal) && !isAlive(project.pid, project.processIdentity),
   ).map(project => ({ ...project, action: 'reconcile' }));
 }
 

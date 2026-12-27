@@ -40,6 +40,12 @@ function unwrapPath(supplied) {
   return inner;
 }
 
+// OMP's native hashline parser removes ASCII spaces and tabs around the
+// filename inside [path#tag]. Restrict normalization to that verified form.
+// In apply_patch, a leading space can be part of the actual filename even
+// when OMP's inspector reports a trimmed path, so it must never use this.
+const hashlinePath = supplied => supplied.replace(/^[ \t]+|[ \t]+$/gu, '');
+
 function patchPaths(root, text, expectApplyPatch, headers, sections) {
   if (typeof text !== 'string') throw new Error('Missing patch text');
   const lines = text.split('\n').map(line => line.endsWith('\r') ? line.slice(0, -1) : line);
@@ -60,7 +66,7 @@ function patchPaths(root, text, expectApplyPatch, headers, sections) {
       mode = next;
       section = apply?.[1] ?? 'hashline';
       moved = false;
-      const target = localPath(root, apply ? apply[2] : hashline[1]);
+      const target = localPath(root, apply ? apply[2] : hashlinePath(hashline[1]));
       if (hashline) headers.push(target);
       sections?.push({ path: target, kind: section, rows: [] });
       paths.push(target);

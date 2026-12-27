@@ -217,3 +217,55 @@ test('native OMP can decorate a hashline edit with matching path metadata only',
   assert.deepEqual(effectPaths(root, 'edit', { input: multiple, paths: ['inventory.json', 'stock.json'] }),
     ['inventory.json', 'next.json', 'stock.json']);
 });
+
+test('hashline header padding names the same target and expected bytes as the native edit parser', async t => {
+  const root = await project(t);
+  const before = 'inventory\nold\nend\n';
+  await writeFile(path.join(root, 'inventory.json'), before);
+  // An actual file with a leading space must not be mistaken for the
+  // hashline target when both names exist.
+  await writeFile(path.join(root, ' inventory.json'), 'different\n');
+  const stamp = await fileStamp(root, 'inventory.json');
+  for (const header of ['[inventory.json#7E02]', '[ inventory.json#7E02]',
+    '[inventory.json #7E02]', '[  inventory.json  #7E02]', '[\tinventory.json\t#7e02]']) {
+    const input = `*** Begin Patch\n${header}\nPUT 2.=2:\n+new\n*** End Patch\n`;
+    const args = { input, path: 'inventory.json', paths: ['inventory.json'] };
+    assert.deepEqual(effectPaths(root, 'edit', args), ['inventory.json'], header);
+    assert.deepEqual(await effectIntent(root, 'edit', args), {
+      files: [['inventory.json', stamp]], expected: digest('inventory\nnew\nend\n'),
+    }, header);
+    assert.throws(() => effectPaths(root, 'edit', { ...args, paths: [' inventory.json'] }), header);
+  }
+});
+
+test('hashline header padding remains bound to each distinct file in a multi-file edit', async t => {
+  const root = await project(t);
+  await writeFile(path.join(root, 'stock'), '41\n');
+  await writeFile(path.join(root, 'held'), '8\n');
+  const stock = await fileStamp(root, 'stock'), held = await fileStamp(root, 'held');
+  const input = '*** Begin Patch\n[ stock #BE01]\nPUT 1.=1:\n+48\n[\theld#CAFE]\nPUT 1.=1:\n+11\n*** End Patch\n';
+  assert.deepEqual(await effectIntent(root, 'edit', { input, paths: ['stock', 'held'] }), {
+    files: [['held', held], ['stock', stock]],
+    expectedFiles: [['held', digest('11\n')], ['stock', digest('48\n')]],
+  });
+  assert.throws(() => effectPaths(root, 'edit', { input, paths: ['held', 'stock'] }));
+  const duplicate = input.replace('[\theld#CAFE]', '[ stock#CAFE]');
+  assert.deepEqual(Object.keys(await effectIntent(root, 'edit', duplicate)), ['files']);
+});
+
+test('padding is not guessed for other edit formats or ambiguous hashline delimiters', async t => {
+  const root = await project(t);
+  for (const header of [
+    '[ inventory.json#7E02 ]', ' [inventory.json#7E02]', '[\u00a0inventory.json#7E02]',
+    '[inventory.json\u00a0#7E02]', '[ #7E02]', '[inventory.json]',
+  ]) {
+    const input = `*** Begin Patch\n${header}\nPUT 2.=2:\n+new\n*** End Patch\n`;
+    assert.throws(() => effectPaths(root, 'edit', { input }), header);
+  }
+  // The actual apply_patch writer preserves this leading space even though
+  // native inspection can report the trimmed name.
+  const apply = '*** Begin Patch\n*** Update File:  inventory.json\n@@\n-old\n+new\n*** End Patch\n';
+  for (const tool of ['edit', 'apply_patch']) assert.throws(() => effectPaths(root, tool, { input: apply }));
+  const move = '*** Begin Patch\n[inventory.json#7E02]\nMV  destination.json\n*** End Patch\n';
+  assert.throws(() => effectPaths(root, 'edit', { input: move }));
+});

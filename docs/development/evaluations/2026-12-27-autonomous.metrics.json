@@ -1,0 +1,369 @@
+{
+  "date": "2026-12-27",
+  "omp": "19.3.0",
+  "provider": "openai-codex",
+  "billing": "subscription",
+  "requestedThinking": "low",
+  "effortCounts": {
+    "low": 192,
+    "high": 7
+  },
+  "requestCounts": {
+    "gpt-6-luna": 174,
+    "gpt-6.3-astra": 25
+  },
+  "runs": [
+    {
+      "case": "R01-a",
+      "herdr": true,
+      "status": "needs_reconcile",
+      "requests": 18,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna"
+      ],
+      "crashes": 2,
+      "continuations": 2,
+      "editPaths": [
+        3,
+        2,
+        1
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6
+    },
+    {
+      "case": "R01-b",
+      "herdr": true,
+      "status": "completed",
+      "requests": 20,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 2,
+      "continuations": 2,
+      "editPaths": [
+        3,
+        2,
+        1
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6
+    },
+    {
+      "case": "R03-a",
+      "herdr": true,
+      "status": "completed",
+      "requests": 12,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 1,
+      "continuations": 1,
+      "editPaths": [
+        3,
+        2
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "competingRequests": 0
+    },
+    {
+      "case": "R06-a",
+      "herdr": true,
+      "status": "completed",
+      "requests": 16,
+      "effort": [
+        "high",
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 2,
+      "continuations": 2,
+      "editPaths": [
+        3,
+        2,
+        1
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "diskHandoffs": 1
+    },
+    {
+      "case": "R06-b",
+      "herdr": true,
+      "status": "completed",
+      "requests": 22,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 2,
+      "continuations": 2,
+      "editPaths": [
+        3,
+        2,
+        1
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "diskHandoffs": 1
+    },
+    {
+      "case": "Q09-a",
+      "herdr": true,
+      "status": "paused",
+      "requests": 4,
+      "effort": [
+        "high"
+      ],
+      "models": [
+        "gpt-6-luna"
+      ],
+      "crashes": 0,
+      "continuations": 0,
+      "editPaths": [
+        3
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "waitStage": "verify"
+    },
+    {
+      "case": "Q09-b",
+      "herdr": true,
+      "status": "completed",
+      "requests": 15,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 0,
+      "continuations": 1,
+      "editPaths": [
+        3
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "waitStage": "verify"
+    },
+    {
+      "case": "Q09-c",
+      "herdr": true,
+      "status": "completed",
+      "requests": 15,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 0,
+      "continuations": 1,
+      "editPaths": [
+        3
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "waitStage": "verify"
+    },
+    {
+      "case": "Qcancel-a",
+      "herdr": true,
+      "status": "cancelled",
+      "requests": 5,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna"
+      ],
+      "crashes": 0,
+      "continuations": 0,
+      "editPaths": [
+        3
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "waitStage": "verify"
+    },
+    {
+      "case": "Qdual-a",
+      "herdr": true,
+      "status": "completed",
+      "requests": 15,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 0,
+      "continuations": 1,
+      "editPaths": [
+        3
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "waitStage": "verify",
+      "sharedUsageReports": 2
+    },
+    {
+      "case": "R10-start",
+      "herdr": true,
+      "status": "completed",
+      "requests": 13,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 2,
+      "continuations": 2,
+      "editPaths": [
+        3,
+        2,
+        1
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "seededIdentity": "start",
+      "sentinelAlive": true,
+      "sentinelSignals": 0
+    },
+    {
+      "case": "R10-boot",
+      "herdr": true,
+      "status": "completed",
+      "requests": 16,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 2,
+      "continuations": 2,
+      "editPaths": [
+        3,
+        2,
+        1
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "seededIdentity": "boot",
+      "sentinelAlive": true,
+      "sentinelSignals": 0
+    },
+    {
+      "case": "Edit-a",
+      "herdr": true,
+      "status": "completed",
+      "requests": 15,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 2,
+      "continuations": 2,
+      "editPaths": [
+        3,
+        2,
+        1
+      ],
+      "paddedEdits": 0,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6
+    },
+    {
+      "case": "Space-b",
+      "herdr": true,
+      "status": "completed",
+      "requests": 13,
+      "effort": [
+        "low"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "crashes": 2,
+      "continuations": 2,
+      "editPaths": [
+        3,
+        2,
+        1
+      ],
+      "paddedEdits": 2,
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6
+    }
+  ]
+}

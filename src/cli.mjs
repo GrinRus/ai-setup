@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
@@ -20,6 +20,7 @@ import { confirmOmpDrain } from './omp-drain.mjs';
 import { restartArgs } from './restart-args.mjs';
 import { isHeadlessPrint, needsResumePrintInput } from './print-resume.mjs';
 import { admissionDiagnostic } from './admission-status.mjs';
+import { assertRestartAllowed, launchDigest, preventRestart, registerLaunch, stopWait, watchProject } from './supervisor.mjs';
 
 const exec = promisify(execFile);
 const extension = fileURLToPath(new URL('../extensions/omp/index.ts', import.meta.url));
@@ -41,7 +42,8 @@ const schemas = {
   check: { positionals: 1, flags: { task: 'value', timeout: 'value' }, passthrough: true },
   verify: { positionals: 1, flags: { evidence: 'value', task: 'value' } },
   state: { positionals: 0, flags: { directory: 'value' } },
-  start: { positionals: 1, flags: { config: 'value', stage: 'value', work: 'value', assessment: 'value', 'dry-run': 'boolean', 'no-auto-recover': 'boolean' }, passthrough: true },
+  start: { positionals: 1, flags: { config: 'value', stage: 'value', work: 'value', assessment: 'value', 'dry-run': 'boolean', 'no-auto-recover': 'boolean', supervise: 'boolean', 'poll-seconds': 'value' }, passthrough: true },
+  watch: { positionals: 1, flags: { config: 'value', 'poll-seconds': 'value', pause: 'boolean', cancel: 'boolean', revision: 'value' }, passthrough: true },
 };
 
 const help = `ai-setup — local subscription workflow
@@ -62,6 +64,9 @@ Usage:
   ai-setup verify [project] --evidence report.json [--task ID]
   ai-setup state [--directory path]
   ai-setup start [project] [--config profile.json] [--stage plan] [--work preset | --assessment work.json] [--dry-run] [--no-auto-recover] [-- <omp args...>]
+  ai-setup start [project] --supervise [--poll-seconds N] [--config profile.json] -- --print [options] -- <message>
+  ai-setup watch [project] [--poll-seconds N] [--config profile.json] [-- --print <same options>]
+  ai-setup watch [project] (--pause | --cancel) --revision N
 
 Project defaults to the current directory. Profile order: --config, AI_SETUP_CONFIG,
 then XDG_CONFIG_HOME/ai-setup/profile.json or ~/.config/ai-setup/profile.json.
@@ -81,6 +86,9 @@ start checks the pinned OMP version and requires this policy extension to load s
 Additional observer extensions belong in omp.trustedExtensions in the local profile. start does not install or authenticate.
 start can restart its own crashed OMP up to ${maxRestarts} times after checking the session and journal before each attempt.
 Use --no-auto-recover to disable that restart. Unsupported or uncertain work requires inspection.
+--supervise keeps an independent monitor for a single print launch. watch attaches to an existing
+print journal, with the original profile and options, without repeating the message. Quota waits
+are checked every 60 seconds by default. A confirmed pause or cancellation prevents a wake.
 state is inspection only; it does not dispatch work or restart other processes.
 Use --help with any command for this help. Offline setup commands do not request provider data.
 check runs the executable you supply; its own behavior and external calls remain your choice.
@@ -268,7 +276,11 @@ async function trustedExtensionArguments(config, extraArguments) {
 // restored session begins. An already-authorized crash recovery must not
 // silently apply changed launch inputs.
 async function snapshotLaunchFiles(root, profile, extensionArguments, extraArguments, ompPath) {
-  const files = [profile, ompPath];
+  // The trusted extension imports the policy from src. Pin its implementation
+  // too, so a package replacement cannot silently inherit a launch receipt.
+  const source = path.dirname(fileURLToPath(import.meta.url));
+  const modules = (await readdir(source)).filter(file => file.endsWith('.mjs')).sort();
+  const files = [profile, ompPath, fileURLToPath(upstreamFile), ...modules.map(file => path.join(source, file))];
   for (let index = 1; index < extensionArguments.length; index += 2) files.push(extensionArguments[index]);
   for (let index = 0; index < extraArguments.length && extraArguments[index] !== '--'; index++) {
     const option = extraArguments[index];
@@ -290,7 +302,7 @@ async function snapshotLaunchFiles(root, profile, extensionArguments, extraArgum
   return JSON.stringify(snapshots);
 }
 
-async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false, assessment, autoRecover = true, initialInput } = {}) {
+async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false, assessment, autoRecover = true, initialInput, disk } = {}) {
   const headlessPrint = !connectOnly && isHeadlessPrint(extraArguments, process.stdin.isTTY === true);
   const ompPath = await findExecutable('omp');
   if (!ompPath) throw new Error('omp is not installed or is not on PATH. Install the pinned executor before live start.');
@@ -314,7 +326,11 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
     await writeFile(overlay, `${JSON.stringify(NATIVE_HINT_QUARANTINE)}\n`, { flag: 'wx', mode: 0o600 });
     let recoverable = autoRecover && !connectOnly;
     let inputs, journal;
-    if (recoverable) {
+    if (disk) {
+      journal = disk.journal;
+      inputs = await snapshotLaunchFiles(root, profile, extensionArguments, extraArguments, ompPath);
+      if (disk.digest !== launchDigest(inputs, extraArguments)) throw new Error('Watched launch inputs changed.');
+    } else if (recoverable) {
       try {
         restartArgs(extraArguments, path.join(temporary, 'resume-validation.jsonl'));
         inputs = await snapshotLaunchFiles(root, profile, extensionArguments, extraArguments, ompPath);
@@ -327,6 +343,8 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
     }
     // Do not trust recovery metadata inherited from another launcher.
     const childEnv = { ...process.env };
+    const supervised = childEnv.AI_SETUP_SUPERVISED === '1' && process.send && process.connected;
+    delete childEnv.AI_SETUP_SUPERVISED;
     delete childEnv.AI_SETUP_JOURNAL;
     delete childEnv.AI_SETUP_RECOVERY;
     Object.assign(childEnv, { AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0',
@@ -334,17 +352,35 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
     if (journal) childEnv.AI_SETUP_JOURNAL = journal;
     // Explicit single-shot mode without a controlling stdin only. Interactive
     // sessions must keep their terminal and normal foreground signal delivery.
-    const isolated = Boolean(journal && !process.stdin.isTTY && process.platform !== 'win32' &&
+    const isolated = Boolean(journal && (disk || !process.stdin.isTTY) && process.platform !== 'win32' &&
       isHeadlessPrint(extraArguments, true));
+    if (supervised && !isolated) throw new Error('Cannot supervise a launch without a restartable journal.');
+    if (isolated && !disk) {
+      try { await registerLaunch(journal, launchDigest(inputs, extraArguments)); }
+      catch (error) {
+        if (supervised) throw error;
+        process.stderr.write('ai-setup: External supervision unavailable for this launch.\n');
+      }
+      if (supervised) await new Promise((resolve, reject) =>
+        process.send({ channel: 'ai-setup.launch', journal }, error => error ? reject(error) : resolve()));
+    }
     let child;
     let interrupted;
     const exitedPids = new Set();
     const signalChild = signal => {
       if (child && child.exitCode === null && child.signalCode === null) child.kill(signal);
     };
-    const onInterrupt = () => { interrupted ??= 'SIGINT'; if (!process.stdin.isTTY) signalChild('SIGINT'); };
-    const onTerminate = () => { interrupted ??= 'SIGTERM'; signalChild('SIGTERM'); };
-    const onHangup = () => { interrupted ??= 'SIGHUP'; signalChild('SIGHUP'); };
+    const interrupt = signal => {
+      interrupted ??= signal;
+      if (isolated) {
+        try { preventRestart(journal); }
+        catch { process.stderr.write('ai-setup: Could not persist the launcher interruption. Inspect saved work.\n'); }
+      }
+      if (signal !== 'SIGINT' || !process.stdin.isTTY || disk) signalChild(signal);
+    };
+    const onInterrupt = () => interrupt('SIGINT');
+    const onTerminate = () => interrupt('SIGTERM');
+    const onHangup = () => interrupt('SIGHUP');
     process.on('SIGINT', onInterrupt);
     process.on('SIGTERM', onTerminate);
     process.on('SIGHUP', onHangup);
@@ -354,6 +390,10 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
       process.off('SIGHUP', onHangup);
     };
     const run = (argumentsForRun, recovery) => new Promise((resolve, reject) => {
+      if (recovery) {
+        disk?.signal.throwIfAborted();
+        assertRestartAllowed(journal);
+      }
       const delimiter = argumentsForRun.indexOf('--');
       const options = delimiter < 0 ? argumentsForRun : argumentsForRun.slice(0, delimiter);
       const messages = delimiter < 0 ? [] : argumentsForRun.slice(delimiter);
@@ -363,7 +403,7 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
       let blockedAdmission;
       child = spawn(ompPath, [...extensionArguments, ...diagnosticArguments, '--no-title', ...options,
         '--omp-profile-boundary', '--config', overlay, '--smol', 'default', ...messages], {
-        cwd: root, stdio: [initialInput === undefined ? 'inherit' : forwardInput ? 'pipe' : 'ignore', 'inherit', 'inherit', 'ipc'], shell: false,
+        cwd: root, stdio: [disk ? 'ignore' : initialInput === undefined ? 'inherit' : forwardInput ? 'pipe' : 'ignore', 'inherit', 'inherit', 'ipc'], shell: false,
         env: { ...childEnv, AI_SETUP_RECOVERY: recovery ?? '' }, detached: isolated,
       });
       child.on('message', message => { blockedAdmission ??= admissionDiagnostic(message); });
@@ -383,7 +423,8 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
     const status = outcome => outcome.code ?? (Number.isInteger(os.constants.signals[outcome.signal])
       ? 128 + os.constants.signals[outcome.signal] : 1);
     try {
-      let outcome = await run(extraArguments);
+      if (disk) await disk.checkReservation();
+      let outcome = disk ? await run(restartArgs(extraArguments, disk.sessionPath), JSON.stringify(disk.ticket)) : await run(extraArguments);
       let crashRevision;
       for (let attempt = 1; recoverable && !interrupted &&
           ['SIGKILL', 'SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGILL'].includes(outcome.signal); attempt++) {
@@ -414,7 +455,8 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
           break;
         }
         process.stderr.write(`ai-setup: Restarting the interrupted OMP session after checking its operation journal (${attempt}/${maxRestarts}).\n`);
-        outcome = await run(nextArguments, JSON.stringify({ pid, revision: recovered.revision, evidence: recovered.evidence }));
+        outcome = await run(nextArguments, JSON.stringify({ pid, revision: recovered.revision, evidence: recovered.evidence,
+          ...(disk && { supervisorToken: disk.ticket.supervisorToken }) }));
       }
       if (interrupted && journal && exitedPids.size) {
         try {
@@ -428,6 +470,14 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
           process.stderr.write('ai-setup: Could not record interruption. Inspect the saved session and owned work before continuing.\n');
         }
       }
+      if (isolated && !interrupted) {
+        // A launcher which observed a runner failure must not look like a
+        // vanished launcher to another watcher after it exits.
+        const saved = (await readState()).projects[root];
+        if (saved?.operationJournal === journal && exitedPids.has(saved.pid) && saved.status === 'running') {
+          preventRestart(journal);
+        }
+      }
       if (!interrupted && headlessPrint && outcome.code === 0 && outcome.blockedAdmission) {
         process.stderr.write(`ai-setup: ${outcome.blockedAdmission}\n`);
         return 2;
@@ -435,6 +485,77 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
       return interrupted && outcome.code !== 0 ? 128 + os.constants.signals[interrupted] : status(outcome);
     } finally { cleanup(); }
   } finally { await rm(temporary, { recursive: true, force: true }); }
+}
+
+// A monitored launch keeps one foreground process independent of both the
+// ordinary start launcher and the executor. A separate watch can also join
+// that journal or recover it from disk if the monitor itself was lost.
+async function monitor(root, flags, forwarded, original) {
+  const seconds = pollSeconds(flags);
+  const args = !original && !forwarded.length ? ['--print'] : forwarded;
+  if (!isHeadlessPrint(args, true) || flags['no-auto-recover'] || process.platform === 'win32')
+    throw new Error('Supervision requires a restartable --print, --mode text or --mode json launch on macOS or Linux.');
+  const profile = configPath(flags);
+  const config = await loadConfig(profile);
+  const extensions = await trustedExtensionArguments(config, args);
+  const ompPath = await findExecutable('omp');
+  if (!ompPath) throw new Error('Cannot locate the pinned OMP executor.');
+  const { omp } = JSON.parse(await readFile(upstreamFile, 'utf8'));
+  const digest = launchDigest(await snapshotLaunchFiles(root, profile, extensions, args, ompPath), args);
+  const controller = new AbortController();
+  const { signal } = controller;
+  let child, journal, interruption;
+  const stop = name => {
+    interruption ??= name;
+    controller.abort();
+    if (child && child.exitCode === null && !child.signalCode) child.kill(name);
+  };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'].map(name => [name, () => stop(name)]);
+  for (const [name, handler] of signals) process.on(name, handler);
+  try {
+    if (original) {
+      const outcome = await new Promise((resolve, reject) => {
+        child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...original], {
+          env: { ...process.env, AI_SETUP_SUPERVISED: '1' },
+          stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit', 'ipc'],
+        });
+        child.on('message', data => {
+          if (data?.channel === 'ai-setup.launch') journal = data.journal;
+        });
+        child.once('error', reject);
+        child.once('close', (code, killed) => { child = undefined; resolve({ code, killed }); });
+      });
+      const state = (await readState()).projects[root];
+      if (!interruption && journal && state?.operationJournal === journal &&
+          ['stopping', 'needs_reconcile'].includes(state.status) && outcome.code === 0) {
+        process.stderr.write('ai-setup: Supervised work requires inspection before continuing.\n');
+        return 2;
+      }
+      if (interruption || !journal || state?.operationJournal !== journal ||
+          !['running', 'waiting'].includes(state.status) ||
+          (state.status === 'running' && !['SIGKILL', 'SIGSEGV', 'SIGBUS', 'SIGILL', 'SIGABRT'].includes(outcome.killed))) {
+        return outcome.code ?? 128 + (os.constants.signals[outcome.killed] ?? 0);
+      }
+    }
+    return await watchProject({ root, config, journal, digest, ompPath, version: omp.packageVersion,
+      pollMs: seconds * 1000, signal,
+      probe: async options => (await import('./wake-usage.mjs')).probeWake(options),
+      launch: disk => launchOmp(root, profile, disk.saved.stage, extensions, args,
+        { assessment: disk.saved.workAssessment, disk: { ...disk, signal, digest } }),
+    });
+  } catch (error) {
+    if (interruption) return 128 + os.constants.signals[interruption];
+    throw error;
+  } finally {
+    for (const [name, handler] of signals) process.off(name, handler);
+  }
+}
+
+function pollSeconds(flags) {
+  const seconds = Number(flags['poll-seconds'] ?? 60);
+  if (!Number.isSafeInteger(seconds) || seconds < 5 || seconds > 86400)
+    throw new Error('Choose a quota polling interval between 5 and 86400 seconds.');
+  return seconds;
 }
 
 async function main(argv) {
@@ -535,8 +656,20 @@ async function main(argv) {
   }
   if (command === 'state') {
     const state = await readState(flags.directory ? path.resolve(flags.directory) : undefined);
-    print({ dispatcher: 'not_implemented', note: 'Inspection only; the start launcher may recover its own crashed process when its journal permits it.', state, recoveryCandidates: recoveryCandidates(state) });
+    print({ dispatcher: 'inspection_only', note: 'Use watch or start --supervise for eligible print sessions. This command never dispatches work.', state, recoveryCandidates: recoveryCandidates(state) });
     return 0;
+  }
+  if (command === 'watch') {
+    const project = await realpath(root);
+    if (flags.pause || flags.cancel || flags.revision !== undefined) {
+      if (Boolean(flags.pause) === Boolean(flags.cancel) || passthrough.length || !/^[1-9]\d*$/.test(flags.revision ?? ''))
+        throw new Error('Use watch --pause or --cancel with --revision N for a drained wait.');
+      const status = flags.pause ? 'paused' : 'cancelled';
+      const result = await stopWait(project, Number(flags.revision), status);
+      print({ status, revision: result.state.revision });
+      return 0;
+    }
+    return monitor(project, flags, passthrough);
   }
   if (command === 'start') {
     const context = await loadProjectContext(root);
@@ -555,6 +688,13 @@ async function main(argv) {
         reason: 'No enabled subscription model meets this stage. Complete the local profile first.', details: eligibility.reason });
       return 2;
     }
+    if (flags['poll-seconds'] !== undefined && !flags.supervise) throw new Error('--poll-seconds requires --supervise.');
+    if (flags.supervise) {
+      pollSeconds(flags);
+      if (flags['no-auto-recover'] || !isHeadlessPrint(passthrough, true))
+        throw new Error('--supervise requires a restartable print session.');
+      restartArgs(passthrough, '/checkpoint.jsonl');
+    }
     if (flags['dry-run']) {
       print({ mode: 'dry-run', status: 'launch_ready', workMode: context.active ? 'work' : 'intake', executable: 'omp', extension, trustedExtensionCount: extensionArguments.length / 2, project: context.root, config: profile, stage,
         stageRequirements: request, ...(assessment ? { workAssessment: assessment, reviewRequired: deriveWorkPlan(assessment).reviewRequired } : {}),
@@ -562,6 +702,11 @@ async function main(argv) {
         ...(!context.active ? { next: 'Describe the desired change in chat. The coordinator handles task files and work classification before implementation.' } : {}),
         note: 'No process or provider call was started. Live quota, authentication and OMP integration are still to be checked.' });
       return 0;
+    }
+    if (flags.supervise) {
+      const start = ['start', context.root, '--config', profile, '--stage', stage];
+      for (const name of ['work', 'assessment']) if (flags[name]) start.push('--' + name, flags[name]);
+      return monitor(context.root, flags, passthrough, [...start, '--', ...passthrough]);
     }
     let initialInput;
     if (needsResumePrintInput(passthrough)) {

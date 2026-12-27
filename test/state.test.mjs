@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { readState, updateState, claimProject, transitionProject, beginStopProject, finishStopProject, resumeProject,
   markCompletionConflict, confirmReconciledCompletion, settleWaitingProject, recoveryCandidates, setPriority, orderedWaitingProjects,
   markInterruptedRecovery } from '../src/state.mjs';
@@ -539,4 +540,137 @@ test('work assessment survives waiting, drain and explicit recovery without weak
   const recovered = await resumeProject({ ...base, expectedRevision: paused.state.revision });
   assert.equal(recovered.result.workAssessment.risk, 'high');
   assert.equal(recovered.result.stage, 'implement');
+});
+
+test('a current owner can work without native identity, while a legacy or recycled PID cannot impersonate it', async t => {
+  const dir = await directory(t);
+  const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
+  const first = await claimProject(base);
+  assert.ok(first.result.ownerNonce);
+  const unknown = await updateState(dir, state => { delete state.projects[base.project].processIdentity; });
+  assert.equal(unknown.result, undefined);
+  assert.equal((await claimProject(base)).result.ownerId, base.ownerId);
+  assert.equal((await transitionProject({ ...base, status: 'waiting' })).result.status, 'waiting');
+  await updateState(dir, state => { delete state.projects[base.project].ownerNonce; });
+  assert.deepEqual(recoveryCandidates(await readState(dir)), []);
+  await assert.rejects(claimProject(base), /identity cannot be verified/u);
+  await assert.rejects(transitionProject({ ...base, status: 'running' }), /identity cannot be verified/u);
+  await assert.rejects(resumeProject({ ...base, expectedRevision: (await readState(dir)).revision,
+    reconciled: true }), /live owner/u);
+});
+
+test('a different process cannot mutate ownership by supplying the live owner PID and session', async t => {
+  const dir = await directory(t);
+  const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'first' };
+  await claimProject(base);
+  const script = `
+    import { transitionProject } from './src/state.mjs';
+    const request = JSON.parse(process.env.AI_TEST_OWNER);
+    try { await transitionProject({ ...request, status: 'waiting' }); process.exitCode = 1; }
+    catch (error) { if (!/identity cannot be verified/.test(error.message)) process.exitCode = 2; }
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8', timeout: 10000, env: { ...process.env, AI_TEST_OWNER: JSON.stringify({ ...base, pid: process.pid }) },
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal((await readState(dir)).projects[base.project].status, 'running');
+  assert.equal((await transitionProject({ ...base, status: 'waiting' })).result.status, 'waiting');
+});
+
+test('a recycled PID remains a reconciliation candidate and only one claimant can replace it', async t => {
+  const dir = await directory(t);
+  const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'session' };
+  const first = await claimProject(base);
+  if (!first.result.processIdentity) return t.skip('Native process identity is unavailable');
+  const identity = first.result.processIdentity;
+  const oldStart = identity.platform === 'linux' ? String(BigInt(identity.start) + 1n) :
+    identity.start === 'Mon Dec 28 07:42:45 2026' ? 'Tue Dec 29 07:42:45 2026' : 'Mon Dec 28 07:42:45 2026';
+  const stale = await updateState(dir, state => {
+    state.projects[base.project].processIdentity.start = oldStart;
+    state.projects[base.project].ownerNonce = '11111111-2222-4333-8444-555555555555';
+  });
+  assert.equal(recoveryCandidates(stale.state).length, 1);
+  await assert.rejects(claimProject(base), /reconcile/u);
+  const claim = { ...base, expectedRevision: stale.state.revision, reconciled: true };
+  const attempts = await Promise.allSettled([resumeProject(claim), resumeProject(claim)]);
+  assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
+  const result = (await readState(dir)).projects[base.project];
+  assert.equal(result.status, 'running');
+  assert.equal(result.pid, process.pid);
+  assert.equal(result.processIdentity.start, identity.start);
+  assert.equal(result.ownerNonce, first.result.ownerNonce);
+});
+
+test('a quota wake requires a drained quota wait, matching session, journal and supervisor token', async t => {
+  const dir = await directory(t);
+  const journal = join(dir, 'operations.jsonl');
+  const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'session', pid: 441001 };
+  await claimProject(base);
+  const waiting = await transitionProject({ ...base, status: 'waiting', stage: 'verify',
+    sessionPath: '/saved.jsonl', operationJournal: journal, quotaWait: true });
+  assert.equal(waiting.result.quotaWait, true);
+  const drained = await settleWaitingProject({ ...base, stage: 'verify', sessionPath: '/saved.jsonl',
+    expectedRevision: waiting.state.revision });
+  const supervisor = { token: 'supervisor-token', pid: 441003, processIdentity: {
+    version: 1, platform: 'linux', boot: '01234567-89ab-cdef-0123-456789abcdef', start: '12345',
+  } };
+  for (const change of [{ pid: -1 }, { token: '' }, { processIdentity: undefined }]) {
+    await assert.rejects(updateState(dir, state => {
+      state.projects[base.project].supervisor = { ...supervisor, ...change };
+    }), /Invalid local runtime state/);
+  }
+  const registered = await updateState(dir, state => { state.projects[base.project].supervisor = supervisor; },
+    { expectedRevision: drained.state.revision });
+  const resume = { ...base, pid: 441002, operationJournal: journal, expectedRevision: registered.state.revision,
+    reconciled: true, quotaWake: true, isAlive: () => false, supervisorToken: 'supervisor-token' };
+  for (const change of [{ supervisorToken: undefined }, { supervisorToken: 'other' }, { quotaWake: false },
+    { ownerId: 'other' }, { policyRevision: 'different' }, { operationJournal: join(dir, 'other.jsonl') }]) {
+    await assert.rejects(resumeProject({ ...resume, ...change }));
+  }
+  await assert.rejects(resumeProject({ ...resume, isAlive: () => true }), /live owner|already active/u);
+  const outcomes = await Promise.allSettled([resumeProject(resume), resumeProject(resume)]);
+  assert.equal(outcomes.filter(item => item.status === 'fulfilled').length, 1);
+  const saved = (await readState(dir)).projects[base.project];
+  assert.equal(saved.status, 'running');
+  assert.equal(saved.stage, 'verify');
+  assert.equal(saved.operationJournal, journal);
+  assert.equal(saved.quotaWait, undefined);
+  assert.equal(saved.supervisor.token, 'supervisor-token');
+  const manual = await resumeProject({ ...resume, ownerId: 'manual', pid: 441003,
+    expectedRevision: (await readState(dir)).revision, quotaWake: false, supervisorToken: undefined,
+    operationJournal: undefined });
+  assert.equal(manual.result.supervisor, undefined);
+  assert.equal(manual.result.operationJournal, undefined);
+  assert.ok(drained.result.drained);
+});
+
+test('quota wake rejects unauthorised waits and stop or cancellation fences', async t => {
+  for (const change of [
+    { quotaWait: undefined }, { drained: false }, { stopIntent: 'cancelled' },
+    { interruptionSignal: 'SIGTERM' }, { completionReconcile: true },
+  ]) {
+    const dir = await directory(t);
+    const journal = join(dir, 'operations.jsonl');
+    const base = { directory: dir, project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'session', pid: 442001 };
+    await claimProject(base);
+    await transitionProject({ ...base, status: 'waiting', stage: 'implement', sessionPath: '/saved.jsonl',
+      operationJournal: journal, quotaWait: true });
+    await settleWaitingProject({ ...base, stage: 'implement', sessionPath: '/saved.jsonl' });
+    const current = await updateState(dir, state => Object.assign(state.projects[base.project], change));
+    await assert.rejects(resumeProject({ ...base, pid: 442002, operationJournal: journal,
+      expectedRevision: current.state.revision, reconciled: true, quotaWake: true, isAlive: () => false }),
+    /same active session/u);
+  }
+});
+
+test('only an explicitly marked quota wait retains a wake flag', async t => {
+  const base = { directory: await directory(t), project: await directory(t), taskId: 'P-1', policyRevision: 'r', ownerId: 'session' };
+  await claimProject(base);
+  assert.equal((await transitionProject({ ...base, status: 'waiting' })).result.quotaWait, undefined);
+  assert.equal((await transitionProject({ ...base, status: 'waiting', quotaWait: true })).result.quotaWait, true);
+  assert.equal((await transitionProject({ ...base, status: 'waiting' })).result.quotaWait, undefined);
+  await transitionProject({ ...base, status: 'waiting', quotaWait: true });
+  assert.equal((await transitionProject({ ...base, status: 'running' })).result.quotaWait, undefined);
+  await assert.rejects(transitionProject({ ...base, status: 'running', quotaWait: true }), /requires waiting/u);
 });

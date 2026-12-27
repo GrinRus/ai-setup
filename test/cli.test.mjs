@@ -380,9 +380,50 @@ test('state inspection explicitly does not dispatch recovery', async t => {
   const result = await run(['state', '--directory', path.join(base, 'missing-state')]);
   assert.equal(result.code, 0);
   const state = JSON.parse(result.stdout);
-  assert.equal(state.dispatcher, 'not_implemented');
+  assert.equal(state.dispatcher, 'inspection_only');
   assert.deepEqual(state.recoveryCandidates, []);
 });
+
+test('supervision validates print flags, passes the prompt once and keeps runner failure separate from a crash',
+  { skip: process.platform === 'win32' }, async t => {
+    const { root, base, profile } = await fixture(t);
+    await activeProject(root);
+    const bin = path.join(base, 'bin');
+    await mkdir(bin);
+    const marker = path.join(base, 'calls');
+    const state = new URL('../src/state.mjs', import.meta.url).href;
+    await writeFile(path.join(bin, 'omp'), `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('omp/19.3.0'); process.exit(0); }
+(async () => {
+  const { claimProject, transitionProject } = await import('${state}');
+  const fs = require('node:fs');
+  const owner = { project:process.cwd(), ownerId:'owner', taskId:'DEMO-01', policyRevision:'test' };
+  await claimProject(owner);
+  await transitionProject({ ...owner, status:'running', operationJournal:process.env.AI_SETUP_JOURNAL });
+  fs.appendFileSync(${JSON.stringify(marker)}, JSON.stringify({ message:process.argv.at(-1), journal:process.env.AI_SETUP_JOURNAL,
+    supervised:process.env.AI_SETUP_SUPERVISED, recovery:process.env.AI_SETUP_RECOVERY }) + '\\n');
+  process.exitCode = 17;
+})();\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH };
+    const start = ['start', root, '--config', profile, '--stage', 'implement', '--work', 'quick', '--supervise'];
+    const options = ['--', '--print', '--thinking', 'low', '--', 'private instruction'];
+    for (const extra of [['--no-auto-recover', ...options], ['--poll-seconds', '4', ...options],
+      ['--', '--mode', 'rpc'], ['--', '--print', '--no-session']]) {
+      const rejected = await run([...start, ...extra], { env });
+      assert.equal(rejected.code, 2, rejected.stderr);
+    }
+    await assert.rejects(access(marker), { code: 'ENOENT' });
+    const outcome = await run([...start, ...options], { env });
+    assert.equal(outcome.code, 17, outcome.stderr);
+    const invocation = JSON.parse(await readFile(marker, 'utf8'));
+    assert.equal(invocation.message, 'private instruction');
+    assert.equal(invocation.supervised, undefined);
+    assert.equal(invocation.recovery, '');
+    assert.doesNotMatch(await readFile(invocation.journal + '.launch', 'utf8'), /private instruction/);
+    await access(invocation.journal + '.stop');
+    assert.equal((await run(['watch', root, '--cancel'], { env })).code, 2);
+    assert.equal((await run(['watch', root, '--pause', '--cancel', '--revision', '1'], { env })).code, 2);
+  });
 
 test('setup creates the default private profile and preserves existing bytes on repeat', async t => {
   const { base, root } = await fixture(t);

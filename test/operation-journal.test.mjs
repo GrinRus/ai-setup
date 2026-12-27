@@ -41,7 +41,7 @@ async function fixture(t, scenario = 'done') {
   // The recording PID must be real and gone. The launcher tests exercise
   // SIGKILL itself. These scenarios exercise its independent evidence gate.
   const source = `
-    import { claimProject, transitionProject } from '${state}';
+    import { beginStopProject, claimProject, settleWaitingProject, transitionProject } from '${state}';
     import { OperationJournal } from '${tools}';
     import { writeFile } from 'node:fs/promises';
     const { details, journal, file, scenario } = JSON.parse(process.argv[1]);
@@ -69,10 +69,21 @@ async function fixture(t, scenario = 'done') {
     const event = { toolName: 'write', toolCallId: 'private-original-id', input: {path:file,content:'never-log-this'} };
     await record.begin(event, {actor:'worker'});
     if (scenario !== 'before') await writeFile(file, '48');
-    if (!['before','during'].includes(scenario)) {
+    if (!['before','during','wait-during'].includes(scenario)) {
       await record.settle({ ...event, isError:scenario==='failed' }, 'worker');
     }
     if (scenario === 'opaque') await record.begin({toolName:'bash',input:{command:'opaque-command'}}, {actor:'coordinator'});
+    if (scenario === 'stopping') await beginStopProject({ ...owner, targetStatus:'cancelled' });
+    if (scenario.startsWith('wait-')) {
+      if (scenario !== 'wait-during') {
+        await record.begin({ toolName:'bash', input:{ command:'node --test' } },
+          { actor:'coordinator', check:scenario === 'wait-check' });
+        if (scenario === 'wait-check') record.verifiedChecks();
+      }
+      await transitionProject({ ...owner, status:'waiting', quotaWait:true });
+      record.admit(details, { waiting:true });
+      await settleWaitingProject(owner);
+    }
     if (scenario === 'second') {
       const next = { ...event, toolCallId:'second' };
       await record.begin(next, {actor:'coordinator'});
@@ -115,6 +126,42 @@ const put = (path, content = delivered[path]) => ({
   toolName:'write', toolCallId:'continue-' + path, input:{ path, content },
 });
 const rowsOf = async f => (await readFile(f.journal, 'utf8')).trimEnd().split('\n').map(JSON.parse);
+
+test('a padded hashline target is reconciled after a crash without rewriting either filename', async t => {
+  const input = {
+    path: 'inventory.json', paths: ['inventory.json'],
+    input: '*** Begin Patch\n[ inventory.json#7E02]\nPUT 1.=1:\n+48\n*** End Patch\n',
+  };
+  const f = await fixture(t, [{ actor: 'coordinator', toolName: 'edit', input,
+    initial: { ' inventory.json': 'untouched' }, written: '48' }]);
+  const intent = (await rowsOf(f)).at(-1);
+  assert.equal(intent.type, 'begin');
+  assert.deepEqual(intent.files.map(([name]) => name), ['inventory.json']);
+  assert.match(intent.expected, /^sha256:[a-f0-9]{64}$/u);
+  const original = await stat(f.file, { bigint: true });
+  const other = await stat(join(f.root, ' inventory.json'), { bigint: true });
+  const record = await f.restore();
+  await record.verifySealed();
+  assert.equal(await readFile(f.file, 'utf8'), '48');
+  assert.equal(await readFile(join(f.root, ' inventory.json'), 'utf8'), 'untouched');
+  for (const actor of ['worker', 'coordinator'])
+    await assert.rejects(record.begin(write('inventory.json'), { actor }), /Already applied/u);
+  for (const [file, previous] of [[f.file, original], [join(f.root, ' inventory.json'), other]]) {
+    const now = await stat(file, { bigint: true });
+    for (const key of ['ino', 'size', 'mtimeNs', 'ctimeNs']) assert.equal(now[key], previous[key]);
+  }
+  const rows = await rowsOf(f);
+  assert.equal(rows.filter(row => row.type === 'done' && row.reconciled).length, 1);
+  assert.equal(rows.some(row => row.type === 'manual'), false);
+});
+
+test('an apply_patch target with a leading space still requires manual reconciliation', async t => {
+  const input = { input: '*** Begin Patch\n*** Update File:  inventory.json\n@@\n-41\n+48\n*** End Patch\n' };
+  const f = await fixture(t, [{ actor: 'coordinator', toolName: 'apply_patch', input,
+    initial: { ' inventory.json': '41\n' }, applied: { ' inventory.json': '48\n' } }]);
+  assert.equal((await rowsOf(f)).at(-1).reason, 'unknown-target');
+  await assert.rejects(f.inspect(), /manual inspection/u);
+});
 
 // Each restart needs a real, distinct PID and an immutable state revision.
 async function loseReplacement(f, pid, { event, written = {}, confirm = false } = {}) {
@@ -245,6 +292,7 @@ for (const applied of [['inventory.json'], ['batches.txt','inventory.json'], Obj
     assert.equal(await readFile(f.journal, 'utf8'), before);
     const record = await f.restore();
     const remaining = Object.keys(delivered).filter(path => !applied.includes(path));
+    assert.match(record.recoveryReminder, /already includes the change/);
     if (remaining.length) {
       const partial = (await rowsOf(f)).find(row => row.type === 'partial');
       assert.deepEqual(partial.remaining, [...remaining].sort());
@@ -531,7 +579,7 @@ test('same-byte rewrite, changed session, task, and recovery-time races all stop
   assert.equal((await readState()).projects[f.root].pid, f.pid);
 });
 
-test('corrupt and partial journals, changed policy and pending cancellation cannot auto-resume', async t => {
+test('corrupt and partial journals, changed policy and a false owner cannot authorize changes', async t => {
   const f = await fixture(t);
   const ticket = { pid:f.pid, ...await f.inspect() };
   const log = await readFile(f.journal,'utf8');
@@ -541,9 +589,43 @@ test('corrupt and partial journals, changed policy and pending cancellation cann
   await assert.rejects(f.inspect(), /partial/u);
   await writeFile(f.journal, log);
   await assert.rejects(new OperationJournal(f.journal).restore({ ...f.details, policyRevision:'p2' },ticket), /mismatch/u);
-  await beginStopProject({ ...f.details, project:f.root, pid:f.pid, targetStatus:'cancelled' });
-  await assert.rejects(f.inspect(), /not running/u);
+  await assert.rejects(beginStopProject({ ...f.details, project:f.root, pid:f.pid, targetStatus:'cancelled' }), /identity/);
 });
+
+test('a pending cancellation prevents recovery', async t => {
+  // Only the original runtime may set cancellation intent.
+  const stopping = await fixture(t, 'stopping');
+  await assert.rejects(stopping.inspect(), /not running/u);
+});
+
+test('a refused atomic owner claim leaves no recovery marker or inferred receipt', async t => {
+  const f = await fixture(t, [pendingWrite('inventory.json', '48')]);
+  const ticket = { pid:f.pid, ...await f.inspect() };
+  const before = await readFile(f.journal, 'utf8');
+  await assert.rejects(new OperationJournal(f.journal).restore(f.details, ticket, undefined,
+    async () => { throw new Error('CAS lost'); }), /CAS lost/);
+  assert.equal(await readFile(f.journal, 'utf8'), before);
+  assert.deepEqual(await f.inspect(), { sessionPath:ticket.sessionPath, revision:ticket.revision, evidence:ticket.evidence });
+});
+
+test('only a drained quota wait may carry a verified project check across a restart', async t => {
+  const f = await fixture(t, 'wait-check');
+  await assert.rejects(f.inspect(), /not running/);
+  const inspected = await inspectCrash({ root:f.root, journal:f.journal, pid:f.pid, quotaWake:true });
+  const record = new OperationJournal(f.journal);
+  await record.restore(f.details, { ...inspected, pid:f.pid, quotaWake:true });
+  assert.deepEqual(record.recoveryStatus.protectedPaths, ['inventory.json']);
+  await assert.rejects(record.begin(write(f.file), worker), /Already applied/);
+  assert.equal((await rowsOf(f)).at(-1).quotaWake, true);
+});
+
+for (const scenario of ['wait-opaque', 'wait-during']) {
+  test('a waiting flag cannot authorize an uncertain operation ' + scenario, async t => {
+    const f = await fixture(t, scenario);
+    await assert.rejects(inspectCrash({ root:f.root, journal:f.journal, pid:f.pid, quotaWake:true }),
+      /manual inspection|unfinished operation/);
+  });
+}
 
 test('losing a complete intent and its receipt is detected even if all remaining hashes agree', async t => {
   const f = await fixture(t);

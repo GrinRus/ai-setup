@@ -9,6 +9,7 @@ import { fingerprintTaskInputs } from './evidence.mjs';
 import { Verification, validateChecks } from './verification.mjs';
 import { OperationJournal } from './operation-journal.mjs';
 import { recoveryMessages } from './restart-args.mjs';
+import { freshWakePools } from './wake-usage.mjs';
 import { invalidateNativeUsage, readAdmissionUsage, readNativeUsage, usageInventory } from './usage.mjs';
 import { admissionObservation, reportAdmissionFailure as reportAdmission } from './admission-status.mjs';
 import { claimProject, transitionProject, readState, resumeProject, beginStopProject, finishStopProject,
@@ -659,7 +660,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     ].join(' ');
   }
 
-  async function evaluate(ctx, requestedStage, signal, { persistUsage = false, workChange } = {}) {
+  async function evaluate(ctx, requestedStage, signal, { persistUsage = false, workChange, wakeAfter } = {}) {
     signal?.throwIfAborted();
     const startGeneration = generation;
     const [config, context] = await Promise.all([loadConfig(), loadContext(ctx.cwd)]);
@@ -723,11 +724,14 @@ export function registerFlowExtension(pi, dependencies = {}) {
     signal?.throwIfAborted();
     if (generation !== token || !sameSession(ctx)) throw new Error('Flow changed while reading quota evidence.');
     const quotas = usage.quotas ?? [];
+    const wakePools = wakeAfter === undefined ? undefined
+      : freshWakePools(config, usage, quotaHistory, billingEvidence.values(), wakeAfter, now());
     quotaHistory.push(...clone(quotas));
     const billingChanged = recordBillingEvidence(usage.billingEvidence, { maxAge: config.routing.maxQuotaAgeMs });
     const nonSubscriptionPools = new Set([...billingEvidence.values()].filter(item => !item.subscription).map(item => item.poolId));
-    const reviewCatalog = catalog.filter(model => !nonSubscriptionPools.has(model.poolId));
-    const models = scopedModels.filter(model => !nonSubscriptionPools.has(model.poolId));
+    const admitted = model => !nonSubscriptionPools.has(model.poolId) && (!wakePools || wakePools.has(model.poolId));
+    const reviewCatalog = catalog.filter(admitted);
+    const models = scopedModels.filter(admitted);
     // OMP also has a current model before this task's first admission. Only
     // keep a model that actually belonged to the applied chain for this phase.
     const current = selector(ctx.models.current());
@@ -740,9 +744,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const request = effectiveStage === 'inherited' && !main(ctx)
       ? { ...requestOverrides, requiredCapabilities: ['code', 'tools'] }
       : buildStageRequest(config, effectiveStage, { intake, assessment: prospective.assessment }, requestOverrides);
+    const policy = wakePools ? { ...config.routing, allowUnknown: false } : config.routing;
     let decision = effectiveStage === 'review' && authorProvenanceUnknown
       ? { status: 'blocked', selected: null, candidates: [], rejected: [], reason: 'Author physical model identity is unknown; independent review cannot be established.' }
-      : selectModel({ models, quotas: quotaHistory, request, policy: config.routing, now: now() });
+      : selectModel({ models, quotas: quotaHistory, request, policy, now: now() });
     let reviewReserve;
     let mutatingToolsBlocked = intake;
     let reservationReason;
@@ -750,7 +755,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const reviewRequest = buildWorkRequest(config, 'review', prospective.assessment, { excludePhysicalModels: [...authors] });
       const reservation = reserveIndependentReviewer({
         writeDecision: decision,
-        reviewDecision: selectModel({ models: reviewCatalog, quotas: quotaHistory, request: reviewRequest, policy: config.routing, now: now() }),
+        reviewDecision: selectModel({ models: reviewCatalog, quotas: quotaHistory, request: reviewRequest, policy, now: now() }),
         reviewCapabilityDecision: selectModel({ models: reviewCatalog, quotas: [], request: reviewRequest,
           policy: { ...config.routing, allowUnknown: true }, now: now() }),
         authorPhysicalModels: [...authors], authorProvenanceUnknown,
@@ -803,19 +808,39 @@ export function registerFlowExtension(pi, dependencies = {}) {
       throw new Error('Missing, changed or interrupted session checkpoint. Inspect the task before resuming.');
     }
     const ticket = JSON.parse(pendingRestart);
-    await journal.restore(journalIdentity(context, config), ticket, signal);
-    signal.throwIfAborted();
-    // The launcher observed its own child exit. Recheck the journal and
-    // current files in this new process before claiming the inspected owner.
+    const historyLength = quotaHistory.length;
+    let ready;
+    if (ticket.quotaWake === true) {
+      // The watcher has no authority to admit an actual model. Re-evaluate the
+      // saved phase with the native session's authenticated catalog and usage.
+      const state = lifecycle.readState ? await lifecycle.readState(ctx) : await readState();
+      const saved = state.projects[context.root];
+      if (!ticket.supervisorToken || saved?.supervisor?.token !== ticket.supervisorToken ||
+          saved.ownerId !== sessionId || !saved.quotaWait || !saved.drained || saved.status !== 'waiting') {
+        throw new Error('The saved quota wait changed before native admission.');
+      }
+      ready = await evaluate(ctx, stage, signal, { wakeAfter: Date.parse(saved.updatedAt) });
+      if (ready.decision.status !== 'selected' || ready.mutatingToolsBlocked ||
+          ready.decision.candidates.some(c => c.quotaStatus !== 'known' || !ready.observedPools.has(c.model.poolId)) ||
+          ready.reviewReserve && (ready.reviewReserve.availability !== 'selected' || ready.reviewReserve.quotaStatus !== 'known') ||
+          ready.diagnostics.some(d => d.code === 'usage-fetch-failed' || d.code === 'usage-api-unavailable' || d.code?.endsWith('-refresh-failed'))) {
+        throw new Error('Quota wake requires fresh subscription admission for the saved phase.');
+      }
+    }
     const details = { project: context.root, taskId, ownerId: sessionId, pid: process.pid,
-      policyRevision, expectedRevision: ticket.revision, reconciled: true, operationJournal: journalFile };
-    if (lifecycle.resume) await lifecycle.resume(ctx, details);
-    else await resumeProject(details);
-    ownedProject = context.root;
+      policyRevision, expectedRevision: ticket.revision, reconciled: true, operationJournal: journalFile,
+      ...(ticket.supervisorToken && { supervisorToken: ticket.supervisorToken }), ...(ready && { quotaWake: true }) };
+    await journal.restore(journalIdentity(context, config), ticket, signal, async () => {
+      if (lifecycle.resume) await lifecycle.resume(ctx, details);
+      else await resumeProject(details);
+      ownedProject = context.root;
+    });
     pendingRestart = undefined;
     verification.reset();
     signal.throwIfAborted();
+    if (ready) checkpoint(ctx, config, quotaHistory.slice(historyLength));
     notify(ctx, 'Coordinator recovered. Confirmed files are protected. Verification must run again.');
+    return ready;
   }
 
   async function transition(ctx, status, extra = {}, signal) {
@@ -1016,7 +1041,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     blockedReason = undefined;
     preflightInterrupted = false;
     checkpoint(ctx, config);
-    await transition(ctx, 'waiting', { reason: decision.reason }, signal);
+    await transition(ctx, 'waiting', { reason: decision.reason, quotaWait: decision.status === 'waiting' }, signal);
     if (stopped || generation !== token || !sameSession(ctx)) throw new Error('Flow changed while recording the policy stop.');
     // Persist the intended phase, including a waiting review/escalation.
     if (main(ctx) && taskId && decision.status === 'waiting') {
@@ -1747,14 +1772,14 @@ export function registerFlowExtension(pi, dependencies = {}) {
     try { return await bounded(ctx, async signal => {
       requireWorkMode(ctx);
       if (preflightInterrupted) throw new Error(interruptedReason);
-      if (main(ctx) && pendingRestart) await restartCoordinator(ctx, signal);
+      const resumed = main(ctx) && pendingRestart ? await restartCoordinator(ctx, signal) : undefined;
       if (!main(ctx) && event.reason === 'revive') {
         const context = await loadContext(ctx.cwd);
         signal.throwIfAborted();
         recover(ctx, context, { force: true });
         if (childContract?.allowedTools) throw new Error('A single-batch worker cannot be revived.');
       }
-      const initial = await evaluate(ctx, undefined, signal, { persistUsage: true });
+      const initial = resumed ?? await evaluate(ctx, undefined, signal, { persistUsage: true });
       await applyStage(ctx, stage, signal, initial);
       observeAdmission(ctx, admissionObservation(initial, quotaHistory, now()));
       if (!main(ctx) && initial.decision.status !== 'selected') activeChildTurn = false;

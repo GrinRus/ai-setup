@@ -255,6 +255,26 @@ export async function settleWaitingProject({ directory = defaultStateDirectory()
   }, { expectedRevision });
 }
 
+// Continuing a live RPC turn is separate from reclaiming a dead owner.
+// The runtime nonce, inspected revision and exact session must all survive.
+export async function continueWaitingProject({ directory = defaultStateDirectory(), project, taskId, ownerId, pid = process.pid,
+  stage, sessionPath, policyRevision, expectedRevision, now = Date.now() }) {
+  if (!revisionValid(expectedRevision) || !nonempty(sessionPath) || !nonempty(stage)) throw new Error('Missing live wait identity');
+  const key = await projectKey(project);
+  return updateState(directory, state => {
+    const current = ownedRecord(state, key, { taskId, ownerId, pid });
+    if (pid !== process.pid || current.status !== 'waiting' || current.drained !== true || current.quotaWait !== true ||
+        current.stage !== stage || current.sessionPath !== sessionPath || current.policyRevision !== policyRevision ||
+        current.interruptionSignal || current.stopIntent || current.completionReconcile || current.supervisor || current.operationJournal) {
+      throw new Error('The saved live quota wait changed before continuation');
+    }
+    Object.assign(current, { status: 'running', drained: false, updatedAt: new Date(now).toISOString() });
+    delete current.reason;
+    delete current.quotaWait;
+    return current;
+  }, { expectedRevision });
+}
+
 /** Record an interrupted launcher only for one of its exited executors.
  *
  * A signal is not proof that native children or background commands drained.

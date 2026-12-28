@@ -1,0 +1,1916 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-27",
+  "provider": "openai-codex",
+  "models": [
+    "gpt-6-luna",
+    "gpt-6.3-astra"
+  ],
+  "versions": {
+    "node": "v22.22.3",
+    "omp": "omp/19.3.0",
+    "desktop": "herdr-app 0.1.21",
+    "hc": "hc 0.1.23",
+    "package": "ai-setup/0.4.8"
+  },
+  "build": "9c4e2561304636fc65402a73e77b310144bc15ef77cbc6156179c8ac510e34c3",
+  "tarballSha256": "9220959feced9b78c2fe9b6b2b51c1f3152c9ad367b980388969abc655800c77",
+  "reportAnalyzer": [
+    "9b37fbaed83e1202a37bd58b599440acb68763e4aee9b9d4d7dedc7dcae7fac2",
+    "59b71822529a5ca51e4fa8a0742e9b60979033257233a9509e38be2c1428918a",
+    "591e0dc0ca26d5dba25798b406b2f659423b56d00e780491ba731d4eb2502b22"
+  ],
+  "usageAnalyzer": "a7ecf935de72def1604093aef8cc2917bf71e0d8e6db58a35962cfd4213905d9",
+  "profile": {
+    "work": "feature",
+    "reasoningEffort": "low",
+    "serviceTier": "none",
+    "requestedServiceTierOnWire": false,
+    "maxRequests": 84,
+    "maxSeconds": 540,
+    "children": 0,
+    "variants": {
+      "A": "baseline",
+      "B": "AI_SETUP_WORK_HINTS=1"
+    }
+  },
+  "decision": "inconclusive",
+  "pairs": [
+    {
+      "scenario": "B11",
+      "order": "AB",
+      "status": "accepted"
+    },
+    {
+      "scenario": "B11",
+      "order": "BA",
+      "status": "not-accepted"
+    },
+    {
+      "scenario": "control",
+      "order": "AB",
+      "status": "accepted"
+    },
+    {
+      "scenario": "control",
+      "order": "BA",
+      "status": "accepted"
+    }
+  ],
+  "accounting": {
+    "reasoningTokens": null,
+    "cost": null,
+    "subscriptionUsage": null,
+    "totalTokensIncludes": [
+      "input",
+      "output",
+      "cacheRead",
+      "cacheWrite"
+    ],
+    "byStageAndModelColumns": [
+      "stage",
+      "model",
+      "requests",
+      "input",
+      "output",
+      "cacheRead",
+      "cacheWrite",
+      "totalTokens"
+    ]
+  },
+  "totals": {
+    "histories": 8,
+    "acceptedHistories": 7,
+    "startedTasks": 16,
+    "acceptedTasks": 15,
+    "verifiedRequests": 361,
+    "transportEntries": 361,
+    "responses": 360,
+    "errors": 1,
+    "abortedLocally": 1,
+    "denials": 4,
+    "returnsToImplementAfterReview": 7,
+    "elapsedMs": 1528620,
+    "exactTokenCounts": false,
+    "observed": {
+      "input": 739430,
+      "output": 39521,
+      "cacheRead": 8530511,
+      "cacheWrite": 0,
+      "totalTokens": 9309462
+    },
+    "perAcceptedTask": {
+      "input": null,
+      "output": null,
+      "cacheRead": null,
+      "cacheWrite": null,
+      "totalTokens": null
+    },
+    "observedByModel": {
+      "gpt-6-luna": {
+        "requests": 284,
+        "input": 336719,
+        "output": 32868,
+        "cacheRead": 6635629,
+        "cacheWrite": 0,
+        "totalTokens": 7005216
+      },
+      "gpt-6.3-astra": {
+        "requests": 77,
+        "input": 402711,
+        "output": 6653,
+        "cacheRead": 1894882,
+        "cacheWrite": 0,
+        "totalTokens": 2304246
+      }
+    }
+  },
+  "byVariant": {
+    "A": {
+      "histories": 4,
+      "acceptedHistories": 4,
+      "startedTasks": 8,
+      "acceptedTasks": 8,
+      "verifiedRequests": 201,
+      "transportEntries": 201,
+      "responses": 200,
+      "errors": 1,
+      "abortedLocally": 0,
+      "denials": 4,
+      "returnsToImplementAfterReview": 4,
+      "elapsedMs": 859849,
+      "exactTokenCounts": false,
+      "observed": {
+        "input": 382233,
+        "output": 23408,
+        "cacheRead": 4949270,
+        "cacheWrite": 0,
+        "totalTokens": 5354911
+      },
+      "perAcceptedTask": {
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "totalTokens": null
+      },
+      "observedByModel": {
+        "gpt-6-luna": {
+          "requests": 159,
+          "input": 175679,
+          "output": 19951,
+          "cacheRead": 3839171,
+          "cacheWrite": 0,
+          "totalTokens": 4034801
+        },
+        "gpt-6.3-astra": {
+          "requests": 42,
+          "input": 206554,
+          "output": 3457,
+          "cacheRead": 1110099,
+          "cacheWrite": 0,
+          "totalTokens": 1320110
+        }
+      }
+    },
+    "B": {
+      "histories": 4,
+      "acceptedHistories": 3,
+      "startedTasks": 8,
+      "acceptedTasks": 7,
+      "verifiedRequests": 160,
+      "transportEntries": 160,
+      "responses": 160,
+      "errors": 0,
+      "abortedLocally": 1,
+      "denials": 0,
+      "returnsToImplementAfterReview": 3,
+      "elapsedMs": 668771,
+      "exactTokenCounts": false,
+      "observed": {
+        "input": 357197,
+        "output": 16113,
+        "cacheRead": 3581241,
+        "cacheWrite": 0,
+        "totalTokens": 3954551
+      },
+      "perAcceptedTask": {
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "totalTokens": null
+      },
+      "observedByModel": {
+        "gpt-6-luna": {
+          "requests": 125,
+          "input": 161040,
+          "output": 12917,
+          "cacheRead": 2796458,
+          "cacheWrite": 0,
+          "totalTokens": 2970415
+        },
+        "gpt-6.3-astra": {
+          "requests": 35,
+          "input": 196157,
+          "output": 3196,
+          "cacheRead": 784783,
+          "cacheWrite": 0,
+          "totalTokens": 984136
+        }
+      }
+    }
+  },
+  "byScenario": {
+    "B11": {
+      "A": {
+        "histories": 2,
+        "acceptedHistories": 2,
+        "startedTasks": 4,
+        "acceptedTasks": 4,
+        "verifiedRequests": 116,
+        "transportEntries": 116,
+        "responses": 115,
+        "errors": 1,
+        "abortedLocally": 0,
+        "denials": 2,
+        "returnsToImplementAfterReview": 3,
+        "elapsedMs": 548260,
+        "exactTokenCounts": false,
+        "observed": {
+          "input": 217713,
+          "output": 15626,
+          "cacheRead": 3145497,
+          "cacheWrite": 0,
+          "totalTokens": 3378836
+        },
+        "perAcceptedTask": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "totalTokens": null
+        },
+        "observedByModel": {
+          "gpt-6-luna": {
+            "requests": 93,
+            "input": 94732,
+            "output": 13732,
+            "cacheRead": 2483368,
+            "cacheWrite": 0,
+            "totalTokens": 2591832
+          },
+          "gpt-6.3-astra": {
+            "requests": 23,
+            "input": 122981,
+            "output": 1894,
+            "cacheRead": 662129,
+            "cacheWrite": 0,
+            "totalTokens": 787004
+          }
+        }
+      },
+      "B": {
+        "histories": 2,
+        "acceptedHistories": 1,
+        "startedTasks": 4,
+        "acceptedTasks": 3,
+        "verifiedRequests": 95,
+        "transportEntries": 95,
+        "responses": 95,
+        "errors": 0,
+        "abortedLocally": 1,
+        "denials": 0,
+        "returnsToImplementAfterReview": 2,
+        "elapsedMs": 427231,
+        "exactTokenCounts": false,
+        "observed": {
+          "input": 181363,
+          "output": 10243,
+          "cacheRead": 2288370,
+          "cacheWrite": 0,
+          "totalTokens": 2479976
+        },
+        "perAcceptedTask": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "totalTokens": null
+        },
+        "observedByModel": {
+          "gpt-6-luna": {
+            "requests": 78,
+            "input": 89911,
+            "output": 8611,
+            "cacheRead": 1855485,
+            "cacheWrite": 0,
+            "totalTokens": 1954007
+          },
+          "gpt-6.3-astra": {
+            "requests": 17,
+            "input": 91452,
+            "output": 1632,
+            "cacheRead": 432885,
+            "cacheWrite": 0,
+            "totalTokens": 525969
+          }
+        }
+      }
+    },
+    "control": {
+      "A": {
+        "histories": 2,
+        "acceptedHistories": 2,
+        "startedTasks": 4,
+        "acceptedTasks": 4,
+        "verifiedRequests": 85,
+        "transportEntries": 85,
+        "responses": 85,
+        "errors": 0,
+        "abortedLocally": 0,
+        "denials": 2,
+        "returnsToImplementAfterReview": 1,
+        "elapsedMs": 311589,
+        "exactTokenCounts": true,
+        "observed": {
+          "input": 164520,
+          "output": 7782,
+          "cacheRead": 1803773,
+          "cacheWrite": 0,
+          "totalTokens": 1976075
+        },
+        "perAcceptedTask": {
+          "input": 41130.0,
+          "output": 1945.5,
+          "cacheRead": 450943.25,
+          "cacheWrite": 0.0,
+          "totalTokens": 494018.75
+        },
+        "observedByModel": {
+          "gpt-6-luna": {
+            "requests": 66,
+            "input": 80947,
+            "output": 6219,
+            "cacheRead": 1355803,
+            "cacheWrite": 0,
+            "totalTokens": 1442969
+          },
+          "gpt-6.3-astra": {
+            "requests": 19,
+            "input": 83573,
+            "output": 1563,
+            "cacheRead": 447970,
+            "cacheWrite": 0,
+            "totalTokens": 533106
+          }
+        }
+      },
+      "B": {
+        "histories": 2,
+        "acceptedHistories": 2,
+        "startedTasks": 4,
+        "acceptedTasks": 4,
+        "verifiedRequests": 65,
+        "transportEntries": 65,
+        "responses": 65,
+        "errors": 0,
+        "abortedLocally": 0,
+        "denials": 0,
+        "returnsToImplementAfterReview": 1,
+        "elapsedMs": 241540,
+        "exactTokenCounts": true,
+        "observed": {
+          "input": 175834,
+          "output": 5870,
+          "cacheRead": 1292871,
+          "cacheWrite": 0,
+          "totalTokens": 1474575
+        },
+        "perAcceptedTask": {
+          "input": 43958.5,
+          "output": 1467.5,
+          "cacheRead": 323217.75,
+          "cacheWrite": 0.0,
+          "totalTokens": 368643.75
+        },
+        "observedByModel": {
+          "gpt-6-luna": {
+            "requests": 47,
+            "input": 71129,
+            "output": 4306,
+            "cacheRead": 940973,
+            "cacheWrite": 0,
+            "totalTokens": 1016408
+          },
+          "gpt-6.3-astra": {
+            "requests": 18,
+            "input": 104705,
+            "output": 1564,
+            "cacheRead": 351898,
+            "cacheWrite": 0,
+            "totalTokens": 458167
+          }
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "id": "B11-AB-1",
+      "scenario": "B11",
+      "variant": "A",
+      "order": "AB",
+      "status": "completed",
+      "observed": {
+        "input": 119975,
+        "output": 6593,
+        "cacheRead": 1325980,
+        "cacheWrite": 0,
+        "totalTokens": 1452548
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "accepted": true,
+      "manualInterventions": 0,
+      "denials": 1,
+      "blocked": 1,
+      "returnsToImplementAfterReview": 1,
+      "continuedEscalations": 0,
+      "elapsedMs": 236508,
+      "refreshes": 0,
+      "reserveVerified": true,
+      "secondTaskHeadroom": 45,
+      "secondTaskRequired": 20,
+      "secondTaskTimeLeftMs": 356988,
+      "secondTaskBudgetReason": "ready",
+      "signals": {
+        "connectionClosed": 0,
+        "invalidPrompt": 0,
+        "otherErrors": 0,
+        "mixedFlowCalls": 0,
+        "quotaRefreshFailed": 0
+      },
+      "verifiedRequests": 54,
+      "transportEntries": 54,
+      "responses": 54,
+      "errors": 0,
+      "abortedLocally": 0,
+      "exactTokenCounts": true,
+      "modelsInOrderMatched": true,
+      "modeVerified": true,
+      "configurationUpdates": 0,
+      "reusedSecondary": true,
+      "maxAgeAtAdmissionMs": 113117,
+      "assignments": [
+        {
+          "task": 1,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 39,
+          "observed": {
+            "input": 68916,
+            "output": 5535,
+            "cacheRead": 774004,
+            "cacheWrite": 0,
+            "totalTokens": 848455
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              5,
+              10905,
+              363,
+              30375,
+              0,
+              41643
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              15,
+              16108,
+              3849,
+              296050,
+              0,
+              316007
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              12,
+              7008,
+              723,
+              283752,
+              0,
+              291483
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              7,
+              34895,
+              600,
+              163827,
+              0,
+              199322
+            ]
+          ],
+          "reviewAdmissions": 2,
+          "failedCheckAttempts": 1
+        },
+        {
+          "task": 2,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 15,
+          "observed": {
+            "input": 51059,
+            "output": 1058,
+            "cacheRead": 551976,
+            "cacheWrite": 0,
+            "totalTokens": 604093
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              4,
+              6093,
+              462,
+              136883,
+              0,
+              143438
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              4,
+              3267,
+              217,
+              156453,
+              0,
+              159937
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              4,
+              2061,
+              154,
+              166343,
+              0,
+              168558
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              3,
+              39638,
+              225,
+              92297,
+              0,
+              132160
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        }
+      ],
+      "ownerAfterClose": "completed",
+      "edits": 12,
+      "rejectedEdits": 5,
+      "earlyRoutine": 0,
+      "retainedObservationMaxAgeMs": 27808
+    },
+    {
+      "id": "B11-AB-2",
+      "scenario": "B11",
+      "variant": "B",
+      "order": "AB",
+      "status": "completed",
+      "observed": {
+        "input": 97173,
+        "output": 5368,
+        "cacheRead": 1291831,
+        "cacheWrite": 0,
+        "totalTokens": 1394372
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "accepted": true,
+      "manualInterventions": 0,
+      "denials": 0,
+      "blocked": 1,
+      "returnsToImplementAfterReview": 1,
+      "continuedEscalations": 0,
+      "elapsedMs": 216357,
+      "refreshes": 0,
+      "reserveVerified": true,
+      "secondTaskHeadroom": 48,
+      "secondTaskRequired": 18,
+      "secondTaskTimeLeftMs": 381423,
+      "secondTaskBudgetReason": "ready",
+      "signals": {
+        "connectionClosed": 0,
+        "invalidPrompt": 0,
+        "otherErrors": 0,
+        "mixedFlowCalls": 0,
+        "quotaRefreshFailed": 0
+      },
+      "verifiedRequests": 51,
+      "transportEntries": 51,
+      "responses": 51,
+      "errors": 0,
+      "abortedLocally": 0,
+      "exactTokenCounts": true,
+      "modelsInOrderMatched": true,
+      "modeVerified": true,
+      "configurationUpdates": 0,
+      "reusedSecondary": false,
+      "maxAgeAtAdmissionMs": 25142,
+      "assignments": [
+        {
+          "task": 1,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 36,
+          "observed": {
+            "input": 69857,
+            "output": 4263,
+            "cacheRead": 694973,
+            "cacheWrite": 0,
+            "totalTokens": 769093
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              5,
+              11142,
+              441,
+              30838,
+              0,
+              42421
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              16,
+              16386,
+              2712,
+              328766,
+              0,
+              347864
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              8,
+              6868,
+              505,
+              196070,
+              0,
+              203443
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              7,
+              35461,
+              605,
+              139299,
+              0,
+              175365
+            ]
+          ],
+          "reviewAdmissions": 2,
+          "failedCheckAttempts": 1
+        },
+        {
+          "task": 2,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 15,
+          "observed": {
+            "input": 27316,
+            "output": 1105,
+            "cacheRead": 596858,
+            "cacheWrite": 0,
+            "totalTokens": 625279
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              3,
+              6839,
+              204,
+              101389,
+              0,
+              108432
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              7,
+              5439,
+              445,
+              283324,
+              0,
+              289208
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              2,
+              2266,
+              162,
+              86270,
+              0,
+              88698
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              3,
+              12772,
+              294,
+              125875,
+              0,
+              138941
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        }
+      ],
+      "ownerAfterClose": "completed",
+      "edits": 12,
+      "rejectedEdits": 2,
+      "earlyRoutine": 0,
+      "retainedObservationMaxAgeMs": null
+    },
+    {
+      "id": "B11-BA-1",
+      "scenario": "B11",
+      "variant": "B",
+      "order": "BA",
+      "status": "incomplete",
+      "observed": {
+        "input": 84190,
+        "output": 4875,
+        "cacheRead": 996539,
+        "cacheWrite": 0,
+        "totalTokens": 1085604
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 1,
+      "accepted": false,
+      "manualInterventions": 0,
+      "denials": 0,
+      "blocked": 1,
+      "returnsToImplementAfterReview": 1,
+      "continuedEscalations": 0,
+      "elapsedMs": 210874,
+      "refreshes": 0,
+      "reserveVerified": true,
+      "secondTaskHeadroom": 41,
+      "secondTaskRequired": 22,
+      "secondTaskTimeLeftMs": 347921,
+      "secondTaskBudgetReason": "ready",
+      "signals": {
+        "connectionClosed": 0,
+        "invalidPrompt": 0,
+        "otherErrors": 0,
+        "mixedFlowCalls": 0,
+        "quotaRefreshFailed": 0
+      },
+      "verifiedRequests": 44,
+      "transportEntries": 44,
+      "responses": 44,
+      "errors": 0,
+      "abortedLocally": 1,
+      "exactTokenCounts": false,
+      "modelsInOrderMatched": true,
+      "modeVerified": true,
+      "configurationUpdates": 0,
+      "reusedSecondary": true,
+      "maxAgeAtAdmissionMs": 63221,
+      "assignments": [
+        {
+          "task": 1,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 43,
+          "observed": {
+            "input": 79695,
+            "output": 4857,
+            "cacheRead": 958120,
+            "cacheWrite": 0,
+            "totalTokens": 1042672
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              9,
+              6818,
+              466,
+              68310,
+              0,
+              75594
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              20,
+              20624,
+              2935,
+              517971,
+              0,
+              541530
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              7,
+              9034,
+              723,
+              204128,
+              0,
+              213885
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              7,
+              43219,
+              733,
+              167711,
+              0,
+              211663
+            ]
+          ],
+          "reviewAdmissions": 2,
+          "failedCheckAttempts": 1
+        },
+        {
+          "task": 2,
+          "projectAndExternalChecks": null,
+          "independentReview": false,
+          "requirements": null,
+          "requests": 1,
+          "observed": {
+            "input": 4495,
+            "output": 18,
+            "cacheRead": 38419,
+            "cacheWrite": 0,
+            "totalTokens": 42932
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              1,
+              4495,
+              18,
+              38419,
+              0,
+              42932
+            ]
+          ],
+          "reviewAdmissions": 0,
+          "failedCheckAttempts": 0
+        }
+      ],
+      "ownerAfterClose": "completed",
+      "edits": 11,
+      "rejectedEdits": 2,
+      "earlyRoutine": 0,
+      "retainedObservationMaxAgeMs": 27504,
+      "terminalDiagnostic": "preflight-timeout-before-activation"
+    },
+    {
+      "id": "B11-BA-2",
+      "scenario": "B11",
+      "variant": "A",
+      "order": "BA",
+      "status": "completed",
+      "observed": {
+        "input": 97738,
+        "output": 9033,
+        "cacheRead": 1819517,
+        "cacheWrite": 0,
+        "totalTokens": 1926288
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "accepted": true,
+      "manualInterventions": 0,
+      "denials": 1,
+      "blocked": 1,
+      "returnsToImplementAfterReview": 2,
+      "continuedEscalations": 0,
+      "elapsedMs": 311752,
+      "refreshes": 0,
+      "reserveVerified": true,
+      "secondTaskHeadroom": 41,
+      "secondTaskRequired": 22,
+      "secondTaskTimeLeftMs": 295633,
+      "secondTaskBudgetReason": "ready",
+      "signals": {
+        "connectionClosed": 1,
+        "invalidPrompt": 0,
+        "otherErrors": 0,
+        "mixedFlowCalls": 0,
+        "quotaRefreshFailed": 0
+      },
+      "verifiedRequests": 62,
+      "transportEntries": 62,
+      "responses": 61,
+      "errors": 1,
+      "abortedLocally": 0,
+      "exactTokenCounts": false,
+      "modelsInOrderMatched": true,
+      "modeVerified": true,
+      "configurationUpdates": 0,
+      "reusedSecondary": false,
+      "maxAgeAtAdmissionMs": 40004,
+      "assignments": [
+        {
+          "task": 1,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 43,
+          "observed": {
+            "input": 71235,
+            "output": 7841,
+            "cacheRead": 957406,
+            "cacheWrite": 0,
+            "totalTokens": 1036482
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              5,
+              6148,
+              353,
+              34908,
+              0,
+              41409
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              15,
+              22941,
+              6234,
+              307524,
+              0,
+              336699
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              13,
+              6413,
+              462,
+              351379,
+              0,
+              358254
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              10,
+              35733,
+              792,
+              263595,
+              0,
+              300120
+            ]
+          ],
+          "reviewAdmissions": 3,
+          "failedCheckAttempts": 0
+        },
+        {
+          "task": 2,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 19,
+          "observed": {
+            "input": 26503,
+            "output": 1192,
+            "cacheRead": 862111,
+            "cacheWrite": 0,
+            "totalTokens": 889806
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              5,
+              6155,
+              315,
+              200652,
+              0,
+              207122
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              7,
+              5329,
+              446,
+              321633,
+              0,
+              327408
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              4,
+              2304,
+              154,
+              197416,
+              0,
+              199874
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              3,
+              12715,
+              277,
+              142410,
+              0,
+              155402
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        }
+      ],
+      "ownerAfterClose": "completed",
+      "edits": 12,
+      "rejectedEdits": 5,
+      "earlyRoutine": 0,
+      "retainedObservationMaxAgeMs": null
+    },
+    {
+      "id": "control-AB-1",
+      "scenario": "control",
+      "variant": "A",
+      "order": "AB",
+      "status": "completed",
+      "observed": {
+        "input": 63922,
+        "output": 2912,
+        "cacheRead": 588335,
+        "cacheWrite": 0,
+        "totalTokens": 655169
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "accepted": true,
+      "manualInterventions": 0,
+      "denials": 1,
+      "blocked": 1,
+      "returnsToImplementAfterReview": 0,
+      "continuedEscalations": 0,
+      "elapsedMs": 122568,
+      "refreshes": 0,
+      "reserveVerified": true,
+      "secondTaskHeadroom": 64,
+      "secondTaskRequired": 30,
+      "secondTaskTimeLeftMs": 467400,
+      "secondTaskBudgetReason": "ready",
+      "signals": {
+        "connectionClosed": 0,
+        "invalidPrompt": 0,
+        "otherErrors": 0,
+        "mixedFlowCalls": 0,
+        "quotaRefreshFailed": 0
+      },
+      "verifiedRequests": 34,
+      "transportEntries": 34,
+      "responses": 34,
+      "errors": 0,
+      "abortedLocally": 0,
+      "exactTokenCounts": true,
+      "modelsInOrderMatched": true,
+      "modeVerified": true,
+      "configurationUpdates": 0,
+      "reusedSecondary": true,
+      "maxAgeAtAdmissionMs": 51909,
+      "assignments": [
+        {
+          "task": 1,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 20,
+          "observed": {
+            "input": 37272,
+            "output": 1726,
+            "cacheRead": 246805,
+            "cacheWrite": 0,
+            "totalTokens": 285803
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              3,
+              9702,
+              191,
+              14089,
+              0,
+              23982
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              7,
+              5128,
+              934,
+              80213,
+              0,
+              86275
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              4,
+              2604,
+              154,
+              61165,
+              0,
+              63923
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              6,
+              19838,
+              447,
+              91338,
+              0,
+              111623
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        },
+        {
+          "task": 2,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 14,
+          "observed": {
+            "input": 26650,
+            "output": 1186,
+            "cacheRead": 341530,
+            "cacheWrite": 0,
+            "totalTokens": 369366
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              4,
+              7005,
+              342,
+              76293,
+              0,
+              83640
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              3,
+              4003,
+              405,
+              72647,
+              0,
+              77055
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              4,
+              2726,
+              154,
+              111653,
+              0,
+              114533
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              3,
+              12916,
+              285,
+              80937,
+              0,
+              94138
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        }
+      ],
+      "ownerAfterClose": "completed",
+      "edits": 3,
+      "rejectedEdits": 0,
+      "earlyRoutine": 0,
+      "retainedObservationMaxAgeMs": 36808
+    },
+    {
+      "id": "control-AB-2",
+      "scenario": "control",
+      "variant": "B",
+      "order": "AB",
+      "status": "completed",
+      "observed": {
+        "input": 117507,
+        "output": 3394,
+        "cacheRead": 934057,
+        "cacheWrite": 0,
+        "totalTokens": 1054958
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "accepted": true,
+      "manualInterventions": 0,
+      "denials": 0,
+      "blocked": 0,
+      "returnsToImplementAfterReview": 1,
+      "continuedEscalations": 0,
+      "elapsedMs": 148036,
+      "refreshes": 0,
+      "reserveVerified": true,
+      "secondTaskHeadroom": 54,
+      "secondTaskRequired": 30,
+      "secondTaskTimeLeftMs": 438385,
+      "secondTaskBudgetReason": "ready",
+      "signals": {
+        "connectionClosed": 0,
+        "invalidPrompt": 0,
+        "otherErrors": 0,
+        "mixedFlowCalls": 0,
+        "quotaRefreshFailed": 0
+      },
+      "verifiedRequests": 42,
+      "transportEntries": 42,
+      "responses": 42,
+      "errors": 0,
+      "abortedLocally": 0,
+      "exactTokenCounts": true,
+      "modelsInOrderMatched": true,
+      "modeVerified": true,
+      "configurationUpdates": 0,
+      "reusedSecondary": false,
+      "maxAgeAtAdmissionMs": 55475,
+      "assignments": [
+        {
+          "task": 1,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 30,
+          "observed": {
+            "input": 62098,
+            "output": 2274,
+            "cacheRead": 535347,
+            "cacheWrite": 0,
+            "totalTokens": 599719
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              2,
+              9391,
+              222,
+              7098,
+              0,
+              16711
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              11,
+              12965,
+              1109,
+              192436,
+              0,
+              206510
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              10,
+              8136,
+              370,
+              208989,
+              0,
+              217495
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              7,
+              31606,
+              573,
+              126824,
+              0,
+              159003
+            ]
+          ],
+          "reviewAdmissions": 2,
+          "failedCheckAttempts": 1
+        },
+        {
+          "task": 2,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 12,
+          "observed": {
+            "input": 55409,
+            "output": 1120,
+            "cacheRead": 398710,
+            "cacheWrite": 0,
+            "totalTokens": 455239
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              2,
+              5563,
+              220,
+              58985,
+              0,
+              64768
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              3,
+              4249,
+              460,
+              103908,
+              0,
+              108617
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              4,
+              2706,
+              154,
+              153582,
+              0,
+              156442
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              3,
+              42891,
+              286,
+              82235,
+              0,
+              125412
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        }
+      ],
+      "ownerAfterClose": "completed",
+      "edits": 6,
+      "rejectedEdits": 0,
+      "earlyRoutine": 0,
+      "retainedObservationMaxAgeMs": null
+    },
+    {
+      "id": "control-BA-1",
+      "scenario": "control",
+      "variant": "B",
+      "order": "BA",
+      "status": "completed",
+      "observed": {
+        "input": 58327,
+        "output": 2476,
+        "cacheRead": 358814,
+        "cacheWrite": 0,
+        "totalTokens": 419617
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "accepted": true,
+      "manualInterventions": 0,
+      "denials": 0,
+      "blocked": 0,
+      "returnsToImplementAfterReview": 0,
+      "continuedEscalations": 0,
+      "elapsedMs": 93504,
+      "refreshes": 0,
+      "reserveVerified": true,
+      "secondTaskHeadroom": 70,
+      "secondTaskRequired": 30,
+      "secondTaskTimeLeftMs": 482355,
+      "secondTaskBudgetReason": "ready",
+      "signals": {
+        "connectionClosed": 0,
+        "invalidPrompt": 0,
+        "otherErrors": 0,
+        "mixedFlowCalls": 0,
+        "quotaRefreshFailed": 0
+      },
+      "verifiedRequests": 23,
+      "transportEntries": 23,
+      "responses": 23,
+      "errors": 0,
+      "abortedLocally": 0,
+      "exactTokenCounts": true,
+      "modelsInOrderMatched": true,
+      "modeVerified": true,
+      "configurationUpdates": 0,
+      "reusedSecondary": false,
+      "maxAgeAtAdmissionMs": 54707,
+      "assignments": [
+        {
+          "task": 1,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 14,
+          "observed": {
+            "input": 35781,
+            "output": 1529,
+            "cacheRead": 158473,
+            "cacheWrite": 0,
+            "totalTokens": 195783
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              2,
+              9288,
+              173,
+              7092,
+              0,
+              16553
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              5,
+              4759,
+              777,
+              54427,
+              0,
+              59963
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              2,
+              2624,
+              162,
+              27931,
+              0,
+              30717
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              5,
+              19110,
+              417,
+              69023,
+              0,
+              88550
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        },
+        {
+          "task": 2,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 9,
+          "observed": {
+            "input": 22546,
+            "output": 947,
+            "cacheRead": 200341,
+            "cacheWrite": 0,
+            "totalTokens": 223834
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              2,
+              5702,
+              186,
+              34547,
+              0,
+              40435
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              2,
+              3081,
+              311,
+              43452,
+              0,
+              46844
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              2,
+              2665,
+              162,
+              48526,
+              0,
+              51353
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              3,
+              11098,
+              288,
+              73816,
+              0,
+              85202
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        }
+      ],
+      "ownerAfterClose": "completed",
+      "edits": 2,
+      "rejectedEdits": 0,
+      "earlyRoutine": 0,
+      "retainedObservationMaxAgeMs": null
+    },
+    {
+      "id": "control-BA-2",
+      "scenario": "control",
+      "variant": "A",
+      "order": "BA",
+      "status": "completed",
+      "observed": {
+        "input": 100598,
+        "output": 4870,
+        "cacheRead": 1215438,
+        "cacheWrite": 0,
+        "totalTokens": 1320906
+      },
+      "startedTasks": 2,
+      "acceptedTasks": 2,
+      "accepted": true,
+      "manualInterventions": 0,
+      "denials": 1,
+      "blocked": 1,
+      "returnsToImplementAfterReview": 1,
+      "continuedEscalations": 0,
+      "elapsedMs": 189021,
+      "refreshes": 0,
+      "reserveVerified": true,
+      "secondTaskHeadroom": 47,
+      "secondTaskRequired": 30,
+      "secondTaskTimeLeftMs": 415292,
+      "secondTaskBudgetReason": "ready",
+      "signals": {
+        "connectionClosed": 0,
+        "invalidPrompt": 0,
+        "otherErrors": 0,
+        "mixedFlowCalls": 0,
+        "quotaRefreshFailed": 0
+      },
+      "verifiedRequests": 51,
+      "transportEntries": 51,
+      "responses": 51,
+      "errors": 0,
+      "abortedLocally": 0,
+      "exactTokenCounts": true,
+      "modelsInOrderMatched": true,
+      "modeVerified": true,
+      "configurationUpdates": 0,
+      "reusedSecondary": true,
+      "maxAgeAtAdmissionMs": 56362,
+      "assignments": [
+        {
+          "task": 1,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 37,
+          "observed": {
+            "input": 70660,
+            "output": 2907,
+            "cacheRead": 652129,
+            "cacheWrite": 0,
+            "totalTokens": 725696
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              7,
+              10494,
+              298,
+              44911,
+              0,
+              55703
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              17,
+              15794,
+              1521,
+              320517,
+              0,
+              337832
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              6,
+              8410,
+              518,
+              142586,
+              0,
+              151514
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              7,
+              35962,
+              570,
+              144115,
+              0,
+              180647
+            ]
+          ],
+          "reviewAdmissions": 2,
+          "failedCheckAttempts": 1
+        },
+        {
+          "task": 2,
+          "projectAndExternalChecks": true,
+          "independentReview": true,
+          "requirements": true,
+          "requests": 14,
+          "observed": {
+            "input": 29938,
+            "output": 1963,
+            "cacheRead": 563309,
+            "cacheWrite": 0,
+            "totalTokens": 595210
+          },
+          "byStageAndModel": [
+            [
+              "plan",
+              "gpt-6-luna",
+              4,
+              6990,
+              348,
+              139777,
+              0,
+              147115
+            ],
+            [
+              "implement",
+              "gpt-6-luna",
+              5,
+              5041,
+              1192,
+              204061,
+              0,
+              210294
+            ],
+            [
+              "verify",
+              "gpt-6-luna",
+              2,
+              3050,
+              162,
+              87891,
+              0,
+              91103
+            ],
+            [
+              "review",
+              "gpt-6.3-astra",
+              3,
+              14857,
+              261,
+              131580,
+              0,
+              146698
+            ]
+          ],
+          "reviewAdmissions": 1,
+          "failedCheckAttempts": 0
+        }
+      ],
+      "ownerAfterClose": "completed",
+      "edits": 11,
+      "rejectedEdits": 2,
+      "earlyRoutine": 0,
+      "retainedObservationMaxAgeMs": 46382
+    }
+  ],
+  "completePairsByVariant": {
+    "A": {
+      "histories": 3,
+      "acceptedHistories": 3,
+      "startedTasks": 6,
+      "acceptedTasks": 6,
+      "verifiedRequests": 139,
+      "transportEntries": 139,
+      "responses": 139,
+      "errors": 0,
+      "abortedLocally": 0,
+      "denials": 3,
+      "returnsToImplementAfterReview": 2,
+      "elapsedMs": 548097,
+      "exactTokenCounts": true,
+      "observed": {
+        "input": 284495,
+        "output": 14375,
+        "cacheRead": 3129753,
+        "cacheWrite": 0,
+        "totalTokens": 3428623
+      },
+      "perAcceptedTask": {
+        "input": 47415.83,
+        "output": 2395.83,
+        "cacheRead": 521625.5,
+        "cacheWrite": 0.0,
+        "totalTokens": 571437.17
+      },
+      "observedByModel": {
+        "gpt-6-luna": {
+          "requests": 110,
+          "input": 126389,
+          "output": 11987,
+          "cacheRead": 2425659,
+          "cacheWrite": 0,
+          "totalTokens": 2564035
+        },
+        "gpt-6.3-astra": {
+          "requests": 29,
+          "input": 158106,
+          "output": 2388,
+          "cacheRead": 704094,
+          "cacheWrite": 0,
+          "totalTokens": 864588
+        }
+      }
+    },
+    "B": {
+      "histories": 3,
+      "acceptedHistories": 3,
+      "startedTasks": 6,
+      "acceptedTasks": 6,
+      "verifiedRequests": 116,
+      "transportEntries": 116,
+      "responses": 116,
+      "errors": 0,
+      "abortedLocally": 0,
+      "denials": 0,
+      "returnsToImplementAfterReview": 2,
+      "elapsedMs": 457897,
+      "exactTokenCounts": true,
+      "observed": {
+        "input": 273007,
+        "output": 11238,
+        "cacheRead": 2584702,
+        "cacheWrite": 0,
+        "totalTokens": 2868947
+      },
+      "perAcceptedTask": {
+        "input": 45501.17,
+        "output": 1873.0,
+        "cacheRead": 430783.67,
+        "cacheWrite": 0.0,
+        "totalTokens": 478157.83
+      },
+      "observedByModel": {
+        "gpt-6-luna": {
+          "requests": 88,
+          "input": 120069,
+          "output": 8775,
+          "cacheRead": 1967630,
+          "cacheWrite": 0,
+          "totalTokens": 2096474
+        },
+        "gpt-6.3-astra": {
+          "requests": 28,
+          "input": 152938,
+          "output": 2463,
+          "cacheRead": 617072,
+          "cacheWrite": 0,
+          "totalTokens": 772473
+        }
+      }
+    }
+  },
+  "supplementalRpc": {
+    "includedInPairedTotals": false,
+    "tarballSha256": "63d37fb653e2e4207fb8ba5993fb5a3b1b67b56fa9ae9575665f3f9f51859b63",
+    "model": "gpt-6-luna",
+    "observedTokens": 57049,
+    "requests": 12,
+    "trials": [
+      {
+        "attempt": 1,
+        "outcome": "missing-wait",
+        "sends": 4,
+        "writes": 1,
+        "observedTokens": 19188,
+        "drainedQuotaWaitObserved": false,
+        "resumed": false,
+        "fileUnchangedAfterWait": null
+      },
+      {
+        "attempt": 2,
+        "outcome": "missing-wait",
+        "sends": 0,
+        "writes": 0,
+        "observedTokens": 0,
+        "drainedQuotaWaitObserved": false,
+        "resumed": false,
+        "fileUnchangedAfterWait": null
+      },
+      {
+        "attempt": 3,
+        "outcome": "refresh-error",
+        "sends": 2,
+        "writes": 1,
+        "observedTokens": 9290,
+        "drainedQuotaWaitObserved": true,
+        "resumed": false,
+        "fileUnchangedAfterWait": true
+      },
+      {
+        "attempt": 4,
+        "outcome": "not-fresh",
+        "sends": 2,
+        "writes": 1,
+        "observedTokens": 9281,
+        "drainedQuotaWaitObserved": true,
+        "resumed": false,
+        "fileUnchangedAfterWait": true
+      },
+      {
+        "attempt": 5,
+        "outcome": "completed",
+        "sends": 4,
+        "writes": 1,
+        "observedTokens": 19290,
+        "drainedQuotaWaitObserved": true,
+        "resumed": true,
+        "fileUnchangedAfterWait": true
+      }
+    ],
+    "controlledMissingSecondary": {
+      "attempt": 5,
+      "suppressedScopedRefresh": true,
+      "sameOwner": true,
+      "sameSession": true,
+      "sameStage": true,
+      "listWithoutAdditionalUsagePoll": true,
+      "finalReadMatched": true,
+      "writeCalls": 1
+    }
+  }
+}

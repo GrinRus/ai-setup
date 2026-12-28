@@ -16,6 +16,60 @@ const state = new URL('../src/state.mjs', import.meta.url).href;
 const write = (path, id = 'new-call') => ({ toolName: 'write', toolCallId: id, input: { path, content: '55' } });
 const worker = { actor: 'worker' };
 
+test('live RPC receipts cover only confirmed effects in the same process and task', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'rpc-receipts-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const details = { root, ownerId: 'live', taskId: 'T-1', stage: 'implement', policyRevision: 'p',
+    sessionPath: join(root, 'session.jsonl'), context: { taskRevision: 't' } };
+  const log = new OperationJournal(undefined, { liveRpc: true });
+  const input = write('confirmed.txt');
+  const actor = 'coordinator';
+  log.admit(details);
+  assert.equal(log.canPreserveWaiting, false);
+  await log.begin(input, { actor });
+  await assert.rejects(log.verifyLiveFiles(), /unsettled RPC effects/u);
+  await writeFile(join(root, input.input.path), input.input.content);
+  await log.settle({ ...input, isError: false }, actor);
+  await log.verifyLiveFiles();
+  const rejected = write('confirmed.txt', 'rejected');
+  await log.begin(rejected, { actor });
+  await log.settle({ ...rejected, isError: true }, actor);
+  await log.verifyLiveFiles();
+  log.admit(details, { waiting: true });
+  assert.equal(log.canPreserveWaiting, false);
+  await writeFile(join(root, input.input.path), 'changed while waiting');
+  await assert.rejects(log.verifyLiveFiles(), /confirmed RPC file changed/u);
+  log.releaseTask();
+  log.admit({ ...details, taskId: 'T-2' });
+  await log.verifyLiveFiles();
+  await log.begin(input, { actor });
+  await writeFile(join(root, input.input.path), 'partial');
+  await log.settle({ ...input, isError: true }, actor);
+  assert.equal(log.canContinueLive, false);
+  const diskless = new OperationJournal();
+  diskless.admit(details);
+  assert.equal(diskless.canContinueLive, false);
+});
+
+test('live inspection accepts only known Git commands and fully verified foreground checks', async () => {
+  const actor = 'coordinator';
+  const inspect = async command => {
+    const journal = new OperationJournal(undefined, { liveRpc: true });
+    journal.admit({ root: '/fixture', sessionPath: '/session', context: {} });
+    await journal.begin({ toolName: 'bash', toolCallId: 'inspect', input: { command } }, { actor });
+    return journal;
+  };
+  const log = await inspect('git status --short; git diff HEAD -- src/a.js');
+  assert.equal(log.canContinueLive, true);
+  await log.begin({ toolName: 'bash', toolCallId: 'check', input: { command: 'node --test' } }, { actor, check: true });
+  assert.equal(log.canContinueLive, false);
+  log.verifiedChecks();
+  assert.equal(log.canContinueLive, true);
+  for (const command of ['git diff; write-file', 'git diff;git status > file', 'git diff && echo x', 'custom']) {
+    assert.equal((await inspect(command)).canContinueLive, false);
+  }
+});
+
 async function fixture(t, scenario = 'done') {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'journal-test-')));
   const root = join(base, 'project');

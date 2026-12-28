@@ -17,7 +17,7 @@ const booleanOptions = new Map([
   ['-p', '--print'],
 ]);
 const valueOptions = new Set([
-  '--mode', '--config', '--tools', '--thinking', '--session-dir', '--append-system-prompt',
+  '--mode', '--config', '--tools', '--thinking', '--service-tier', '--session-dir', '--append-system-prompt',
 ]);
 const sessionOptions = new Set(['--resume', '--session', '-r']);
 const repeatableOptions = new Set(['--config']);

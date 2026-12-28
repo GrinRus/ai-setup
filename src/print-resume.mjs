@@ -13,6 +13,7 @@ const optionalSessionOptions = new Set(['--resume', '--session', '-r']);
 const protocolModes = new Set(['rpc', 'rpc-ui', 'acp']);
 
 function inspect(args) {
+  const pins = {};
   let resume = false, print = false, mode, prompt = false, help = false, ambiguous = false;
   for (let index = 0; index < args.length; index++) {
     const token = args[index];
@@ -42,10 +43,18 @@ function inspect(args) {
     } else if (valueOptions.has(option)) {
       const value = inline === undefined ? args[++index] : inline;
       if (option === '--mode') mode = value;
+      if (option === '--thinking' || option === '--service-tier') {
+        const key = option === '--thinking' ? 'reasoningEffort' : 'serviceTier';
+        if (!value || Object.hasOwn(pins, key)) throw new Error(`Supply ${option} exactly once with its value.`);
+        pins[key] = value;
+      }
     }
   }
-  return { resume, print, mode, prompt, help, ambiguous };
+  return { resume, print, mode, prompt, help, ambiguous, pins };
 }
+
+export const launchRequestMode = args => inspect(args).pins;
+export const isRpcLaunch = args => inspect(args).mode === 'rpc';
 
 /**
  * Whether an explicitly resumed, single-shot run needs its stdin checked.

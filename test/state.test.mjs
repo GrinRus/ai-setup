@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readState, updateState, claimProject, transitionProject, beginStopProject, finishStopProject, resumeProject,
   markCompletionConflict, confirmReconciledCompletion, settleWaitingProject, recoveryCandidates, setPriority, orderedWaitingProjects,
-  markInterruptedRecovery } from '../src/state.mjs';
+  markInterruptedRecovery, continueWaitingProject } from '../src/state.mjs';
 
 async function directory(t) {
   const path = await realpath(await mkdtemp(join(tmpdir(), 'ai-state-')));
@@ -662,6 +662,26 @@ test('quota wake rejects unauthorised waits and stop or cancellation fences', as
       expectedRevision: current.state.revision, reconciled: true, quotaWake: true, isAlive: () => false }),
     /same active session/u);
   }
+});
+
+test('only the live RPC owner can continue a confirmed quota wait at the inspected revision', async t => {
+  const base = { directory: await directory(t), project: await directory(t), taskId: 'P-1', policyRevision: 'r',
+    ownerId: 'session', stage: 'implement', sessionPath: '/saved.jsonl' };
+  await claimProject(base);
+  const wait = await transitionProject({ ...base, status: 'waiting', quotaWait: true });
+  await assert.rejects(continueWaitingProject({ ...base, expectedRevision: wait.state.revision }));
+  const ready = await settleWaitingProject(base);
+  const expectedRevision = ready.state.revision;
+  for (const change of [{ expectedRevision: expectedRevision - 1 }, { ownerId: 'other' }, { stage: 'review' },
+    { sessionPath: '/other.jsonl' }, { policyRevision: 'other' }, { pid: process.pid + 1 }]) {
+    await assert.rejects(continueWaitingProject({ ...base, expectedRevision, ...change }));
+  }
+  await assert.rejects(resumeProject({ ...base, expectedRevision }), /already active/u);
+  const claimed = await continueWaitingProject({ ...base, expectedRevision });
+  assert.equal(claimed.result.status, 'running');
+  assert.equal(claimed.result.drained, false);
+  assert.equal(claimed.result.quotaWait, undefined);
+  await assert.rejects(continueWaitingProject({ ...base, expectedRevision: claimed.state.revision }));
 });
 
 test('only an explicitly marked quota wait retains a wake flag', async t => {

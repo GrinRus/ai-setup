@@ -7,6 +7,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { registerFlowExtension } from '../src/omp-adapter.mjs';
+import { guardedOptions } from '../src/request-policy.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { attachProject, loadProjectContext } from '../src/project.mjs';
 import { listProjectTasks, saveProjectTask } from '../src/task-store.mjs';
@@ -23,7 +24,7 @@ const model = (id, tier, extra = {}) => ({
 // journal. registerFlowExtension reads its defaults synchronously, so restore
 // the caller's environment immediately after constructing the fixture.
 function registerFixture(pi, dependencies) {
-  const keys = ['AI_SETUP_STAGE', 'AI_SETUP_WORK_ASSESSMENT', 'AI_SETUP_WORK_HINTS', 'AI_SETUP_CONNECT_ONLY', 'AI_SETUP_JOURNAL', 'AI_SETUP_RECOVERY'];
+  const keys = ['AI_SETUP_STAGE', 'AI_SETUP_WORK_ASSESSMENT', 'AI_SETUP_WORK_HINTS', 'AI_SETUP_CONNECT_ONLY', 'AI_SETUP_JOURNAL', 'AI_SETUP_RECOVERY', 'AI_SETUP_LIVE_RPC'];
   const saved = new Map(keys.map(key => [key, process.env[key]]));
   try {
     for (const key of keys) delete process.env[key];
@@ -147,6 +148,7 @@ function host(options = {}) {
     },
   };
   const pi = {
+    ...options.modeApi,
     zod: { object: value => ({ shape: value }), enum: value => ({ values: value, optional() { return this; } }),
       string: () => ({ optional() { return this; } }), boolean: () => ({ optional() { return this; } }),
       array: () => ({ optional() { return this; } }) },
@@ -167,6 +169,9 @@ function host(options = {}) {
   const register = options.captureLaunchEnvironment ? registerFlowExtension : registerFixture;
   const adapter = register(pi, {
     lookup, getSettingsScope: () => scope, now: () => clock,
+    launchMode: options.launchMode,
+    liveRpc: options.liveRpc,
+    guardedProviders: options.guardedProviders,
     initialStage: options.captureLaunchEnvironment ? options.initialStage : options.initialStage ?? 'plan',
     initialWork: options.initialWork,
     workHints: options.captureLaunchEnvironment ? options.workHints : options.workHints ?? false,
@@ -178,6 +183,7 @@ function host(options = {}) {
     preflightTimeoutMs: options.preflightTimeoutMs ?? 10_000,
     loadConfig: async () => { configReads++; await options.beforeLoadConfig?.(); return config; },
     loadContext: options.loadContext ?? (async () => ({ root: '/project', active: activeId ? { id: activeId } : null,
+      tasks: inventory().tasks,
       context: options.contextText ?? 'ACTIVE BACKLOG APPROACH',
       taskRevision: inventory().revision,
       requiredChecks: options.requiredChecks ?? [],
@@ -233,8 +239,18 @@ function host(options = {}) {
           throw new Error('The saved quota wait changed before native work was drained');
         }
         record.drained = true;
+        record.updatedAt = new Date(clock).toISOString();
         runtimeState.revision++;
         transitions.push({ ...details, status: 'waiting', drained: true });
+      },
+      continueWaiting: async (_ctx, details) => {
+        if (details.expectedRevision !== runtimeState.revision) throw new Error('State revision changed');
+        const record = runtimeState.projects['/project'];
+        if (record.status !== 'waiting' || !record.drained || !record.quotaWait || record.ownerId !== details.ownerId) throw new Error('Owner changed');
+        record.status = 'running';
+        record.drained = false;
+        delete record.quotaWait;
+        runtimeState.revision++;
       },
       beginStop: async (_ctx, details) => {
         const record = { ...details, status: 'stopping', stopIntent: details.targetStatus, drained: false };
@@ -476,26 +492,154 @@ async function retryHost(extra = {}) {
   const admission = await h.adapter.applyStage(h.ctx, 'implement');
   assert.equal(admission.selected, 'subscription/first');
   h.setClock(instant + 100);
-  const request = id => h.events.get('before_provider_request')({}, {
+  const request = (id, payload = { model: id }) => h.events.get('before_provider_request')({ payload }, {
     ...h.ctx, model: h.ctx.models.resolve('subscription/' + id),
   });
   const error = () => h.events.get('message_end')({ message: { role: 'assistant', stopReason: 'error' } }, h.ctx);
   return { ...h, request, error };
 }
 
-test('native fallback rechecks the actual request without selecting a new model or polling every turn', async () => {
+test('every prepared request rechecks quota without selecting another model', async () => {
   let reads = 0;
   const h = await retryHost({ beforeReadUsage: () => { reads++; } });
   await h.request('first');
-  assert.equal(reads, 1);
+  assert.equal(reads, 2);
   h.setQuotas([headroom('first', 0, 100), headroom('reserve', 0.6, 100)]);
   await h.request('reserve');
   await h.request('reserve');
-  assert.equal(reads, 2);
+  assert.equal(reads, 4);
   assert.equal(h.aborted(), 0);
   assert.equal(h.switched.length, 1);
   assert.equal(h.adapter.status(h.ctx).selected, 'subscription/reserve');
   assert.ok(h.entries.at(-1).data.quotas.some(q => q.poolId === 'first' && q.windows[0].remainingFraction === 0));
+});
+
+test('a same-model continuation needs a fresh subscription, quota, ownership and matching model', async () => {
+  for (const change of ['quota', 'secondary', 'auth', 'billing', 'owner', 'stage', 'payload', 'missing', 'response']) {
+    const h = await retryHost();
+    assert.equal(await h.request('first'), undefined);
+    const answer = { role: 'assistant', provider: 'subscription', model: change === 'response' ? 'reserve' : 'first', stopReason: 'stop' };
+    h.events.get('message_end')({ message: answer }, h.ctx);
+    if (change === 'response') { assert.equal(h.aborted(), 1); continue; }
+    if (change === 'quota') h.setQuotas([headroom('first', 0, 100), headroom('reserve', 0.8, 100)]);
+    if (change === 'secondary') {
+      const report = headroom('first', 0.8, 100);
+      report.windows.push({ ...report.windows[0], id: 'weekly', remainingFraction: 0 });
+      h.setQuotas([report, headroom('reserve', 0.8, 100)]);
+    }
+    if (change === 'auth') h.ctx.modelRegistry.authStorage.credentials.hasSubscription = () => false;
+    if (change === 'billing') h.setBillingEvidence([{ poolId: 'first', subscription: false,
+      source: 'omp:openai-codex', observedAt: new Date(instant + 100).toISOString() }]);
+    if (change === 'owner') h.runtimeState.projects['/project'].ownerId = 'other';
+    if (change === 'stage') h.runtimeState.projects['/project'].stage = 'review';
+    const rejection = await h.request('first', change === 'missing' ? {} : { model: change === 'payload' ? 'reserve' : 'first' });
+    assert.equal(h.aborted(), 1, change);
+    assert.throws(() => JSON.stringify(rejection), /stopped before dispatch/u, change);
+    assert.equal(h.switched.length, 1, change);
+  }
+});
+
+test('a missing admission or timed-out request hook cannot return a dispatchable payload', async () => {
+  const cleared = await retryHost({ guardedProviders: new Set(['subscription']) });
+  const unguarded = await cleared.request('first');
+  assert.throws(() => JSON.stringify(unguarded), /stopped before dispatch/u);
+  assert.match(cleared.adapter.status(cleared.ctx).reason, /managed transport/u);
+  const idle = host();
+  const rejected = await idle.events.get('before_provider_request')({ payload: { model: 'cheap' } }, idle.ctx);
+  assert.throws(() => JSON.stringify(rejected), /stopped before dispatch/u);
+  assert.equal(idle.aborted(), 1);
+  let reads = 0;
+  const pending = Promise.withResolvers();
+  const h = await retryHost({ preflightTimeoutMs: 40, beforeReadUsage: () => ++reads === 2 ? pending.promise : undefined });
+  const late = await h.request('first');
+  pending.resolve();
+  assert.throws(() => JSON.stringify(late), /stopped before dispatch/u);
+  assert.equal(h.adapter.status(h.ctx).status, 'blocked');
+  assert.equal(h.switched.length, 1);
+});
+
+test('model-backed search and X reads cannot invoke a second, unadmitted provider through the tool API', async () => {
+  for (const options of [{}, { noActive: true }]) {
+    const h = host(options);
+    await h.adapter.applyStage(h.ctx, 'plan');
+    const call = (toolName, input) => h.events.get('tool_call')({ toolName, input }, h.ctx);
+    assert.equal(h.lookup('web_search.enabled').get(h.scope), false);
+    assert.equal((await call('web_search', { query: 'fixture' })).block, true);
+    assert.equal((await call('read', { path: 'https://x.com/user' })).block, true);
+    assert.equal((await call('fetch', { url: 'https://www.twitter.com/user' })).block, true);
+    assert.equal(await call('read', { path: 'https://example.org/article' }), undefined);
+    assert.equal(await call('read', { path: 'https://project-x.com/article' }), undefined);
+  }
+});
+
+test('fallback inherits the explicit mode and cannot silently switch effort or priority', async () => {
+  for (const change of ['allowed', 'effort', 'tier']) {
+    let thinking = 'high', service = 'priority';
+    const order = [];
+    const h = await retryHost({
+      config: { routing: { allowUnknown: false }, omp: { serviceTier: 'none' } },
+      launchMode: { reasoningEffort: 'low' },
+      beforeModelChange: () => { order.push('model'); thinking = 'high'; },
+      modeApi: {
+        setThinkingLevel: value => { order.push('thinking'); thinking = value; }, getThinkingLevel: () => thinking,
+        setServiceTier: (_, value) => { service = value; }, getServiceTiers: () => ({ openai: service }),
+      },
+    });
+    assert.deepEqual(order, ['model', 'thinking']);
+    assert.equal(service, undefined);
+    assert.equal(thinking, 'low');
+    assert.deepEqual(h.adapter.status(h.ctx).admittedRouting.requestMode, { reasoningEffort: 'low', serviceTier: 'none' });
+    await h.request('reserve', { model: 'reserve', reasoning: { effort: change === 'effort' ? 'high' : 'low' },
+      ...(change === 'tier' && { service_tier: 'priority' }) });
+    assert.equal(h.aborted(), Number(change !== 'allowed'));
+    assert.equal(h.switched.length, 1);
+  }
+});
+
+test('a restored worker rechecks mode and live parent ownership before each send', async () => {
+  for (const change of ['tier', 'owner', 'waiting', 'valid']) {
+    let effort = 'high';
+    const h = host({ agent: { kind: 'sub', id: 'fixture-child' }, current: 'worker',
+      models: [model('worker', 'standard')], config: { omp: { serviceTier: 'none', reasoningEffort: 'low' } },
+      modeApi: { getThinkingLevel: () => effort, setThinkingLevel: value => { effort = value; } },
+    });
+    const route = await h.adapter.applyStage(h.ctx, 'implement');
+    assert.equal(route.selected, 'subscription/worker');
+    assert.equal(effort, 'low');
+    const ctx = { ...h.ctx, model: h.ctx.models.current() };
+    const send = tier => h.events.get('before_provider_request')({
+      payload: { model: 'worker', reasoning: { effort: 'low' }, service_tier: tier },
+    }, ctx);
+    assert.equal(await send(), undefined);
+    if (change === 'owner') h.runtimeState.projects['/project'].ownerId = 'different';
+    if (change === 'waiting') h.runtimeState.projects['/project'].status = 'waiting';
+    await send(change === 'tier' ? 'priority' : undefined);
+    assert.equal(h.aborted(), Number(change !== 'valid'));
+  }
+});
+
+test('a concurrent worker refresh only revokes the prepared parent send if its admission changed', async () => {
+  for (const revoked of [false, true]) {
+    const h = await retryHost({ guardedProviders: new Set(['subscription']) });
+    h.setIdle(false);
+    const model = h.ctx.models.current();
+    let sent = 0;
+    const options = guardedOptions(model, { onPayload: value => h.request(model.id, value), fetch: () => sent++ });
+    await options.onPayload({ model: model.id }, model);
+    if (revoked) h.setQuotas([headroom('first', 0, 100), headroom('reserve', 0.6, 100)]);
+    const event = { parentToolCallId: 'concurrent-' + revoked, index: 0, id: 'child-' + revoked,
+      sessionFile: '/local/concurrent-' + revoked + '.jsonl' };
+    const spawn = await h.events.get('before_subagent_spawn')(event, h.ctx);
+    assert.equal(spawn.block, undefined);
+    if (revoked) assert.throws(() => options.fetch(), /fresh admission/u);
+    else options.fetch();
+    assert.equal(sent, Number(!revoked));
+    assert.throws(() => options.fetch(), /fresh admission/u);
+    h.bus.get('task:subagent:lifecycle')({ ...event, status: 'started' });
+    h.bus.get('task:subagent:lifecycle')({ ...event, status: 'completed' });
+    h.setIdle(true);
+    await h.events.get('session_shutdown')({}, h.ctx);
+  }
 });
 
 test('exhaustion during native fallback commits the quota wait before aborting', async () => {
@@ -1737,6 +1881,154 @@ test('discussion history changes and explicit pause/resume preserve resources wi
   assert.equal(h.claims(), 0);
 });
 
+test('listing a local task board skips another usage poll but retains policy checks and the next request gate', async () => {
+  let polls = 0, unavailable = false;
+  const h = host({ noActive: true, beforeReadUsage: () => {
+    polls++;
+    if (unavailable) throw new Error('Usage unavailable');
+  } });
+  await h.adapter.applyStage(h.ctx, 'plan');
+  const before = polls;
+  unavailable = true;
+  const list = await taskCall(h, { action: 'list' });
+  assert.equal(list.isError, false);
+  assert.equal(list.details.activeTaskId, null);
+  assert.equal(polls, before);
+  const current = h.ctx.models.current();
+  const blocked = await h.events.get('before_provider_request')({ payload: { model: current.id } }, { ...h.ctx, model: current });
+  assert.throws(() => JSON.stringify(blocked), /stopped/u);
+  assert.equal(polls, before + 1);
+  const changed = host({ noActive: true });
+  await changed.adapter.applyStage(changed.ctx, 'plan');
+  changed.config.revision = 'different';
+  const stale = await taskCall(changed, { action: 'list' });
+  assert.equal(stale.isError, true);
+  assert.match(stale.details.reason, /policy changed/u);
+});
+
+test('list uses one fresh project snapshot for both the completed owner and the second assignment', async () => {
+  const runtimeState = { revision: 1, projects: { '/project': { status: 'completed', taskId: 'TASK-1', drained: true } } };
+  let extraReads = 0, reads = 0;
+  const snapshots = [];
+  const h = host({ noActive: true, runtimeState,
+    loadContext: async () => ({ root: '/project', active: null, taskRevision: String(++reads).padStart(64, '0'),
+      taskSource: { kind: 'board', path: 'BACKLOG.md' },
+      tasks: [{ id: 'TASK-1', title: 'Done', section: 'Готово', path: 'tasks/TASK-1.md', body: 'private notes' }] }),
+    listTasks: async () => { extraReads++; return h.taskInventory(); },
+    onEvent: (name, data) => { if (name === 'ai-setup:task-list') snapshots.push(data); },
+  });
+  await h.adapter.applyStage(h.ctx, 'plan');
+  const before = reads;
+  extraReads = 0;
+  for (const n of [1, 2]) {
+    const result = await taskCall(h, { action: 'list' });
+    assert.equal(result.isError, false);
+    assert.equal(Number(result.details.revision), before + n);
+    assert.equal(result.details.tasks[0].section, 'Готово');
+    assert.equal('body' in result.details.tasks[0], false);
+  }
+  assert.equal(extraReads, 0);
+  assert.equal(runtimeState.revision, 1);
+  assert.deepEqual(snapshots.map(x => [x.outcome, x.attempts, x.pending]), [['ok', 1, []], ['ok', 1, []]]);
+  assert.doesNotMatch(JSON.stringify(snapshots), /private notes|TASK-1|project\//u);
+});
+
+test('one stalled list read retries inside the original deadline and a late conflicting snapshot has no effects', async () => {
+  const first = Promise.withResolvers();
+  const observations = [];
+  let reads = 0, usage = 0;
+  const runtimeState = { revision: 1, projects: { '/project': { status: 'completed', taskId: 'TASK-1', drained: true } } };
+  const h = host({ noActive: true, runtimeState, preflightTimeoutMs: 200,
+    beforeReadUsage: () => { usage++; },
+    loadContext: async () => ++reads === 2 ? first.promise : { root: '/project', active: null,
+      taskRevision: 'c'.repeat(64), tasks: [{ id: 'TASK-1', section: 'Готово' }] },
+    onEvent: (name, row) => { if (name === 'ai-setup:task-list') observations.push(row); },
+  });
+  await h.adapter.applyStage(h.ctx, 'plan');
+  const polls = usage;
+  const result = await taskCall(h, { action: 'list' });
+  assert.equal(result.isError, false);
+  assert.equal(result.details.revision, 'c'.repeat(64));
+  first.resolve({ root: '/project', active: null, tasks: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 3);
+  assert.equal(usage, polls);
+  assert.equal(h.aborted(), 0);
+  assert.equal(h.additionalContexts.length, 1);
+  assert.equal(runtimeState.revision, 1);
+  assert.deepEqual(observations.map(x => [x.attempts, x.outcome]), [[2, 'ok']]);
+});
+
+test('a permanently stalled task list stops at its deadline and reports which read remained pending', async () => {
+  const observations = [];
+  let reads = 0;
+  const h = host({ noActive: true, preflightTimeoutMs: 100,
+    beforeLoadConfig: () => [2, 3].includes(++reads) ? new Promise(() => {}) : undefined,
+    onEvent: (name, row) => { if (name === 'ai-setup:task-list') observations.push(row); },
+  });
+  await h.adapter.applyStage(h.ctx, 'plan');
+  const result = await taskCall(h, { action: 'list' });
+  assert.match(result.details.reason, /preflight timed out after 100ms/);
+  assert.equal(h.aborted(), 1);
+  assert.equal(h.additionalContexts.length, 0);
+  assert.deepEqual(observations.map(x => [x.attempts, x.outcome, x.pending]), [[2, 'timeout', ['policy']]]);
+  assert.equal((await h.events.get('tool_call')({ toolName: 'flow_task' }, h.ctx)).block, true);
+  // Abandoned reads cannot keep an explicit, fresh preflight queued forever.
+  assert.equal((await h.adapter.applyStage(h.ctx, 'plan')).status, 'selected');
+  assert.equal(reads, 4);
+});
+
+test('the replacement snapshot rechecks the policy and ignores the earlier response after a session change', async () => {
+  for (const change of ['policy', 'session']) {
+    const first = Promise.withResolvers();
+    const stalled = Promise.withResolvers();
+    let reads = 0;
+    const h = host({ noActive: true, preflightTimeoutMs: 160, loadContext: async () => {
+      if (++reads === 2) { stalled.resolve(); return first.promise; }
+      return { root: '/project', active: null, tasks: [] };
+    } });
+    await h.adapter.applyStage(h.ctx, 'plan');
+    const result = taskCall(h, { action: 'list' });
+    await stalled.promise;
+    if (change === 'policy') h.config.revision = 'different';
+    else h.setSession('replacement', '/another/session.jsonl');
+    const blocked = await result;
+    first.reject(new Error('Abandoned snapshot'));
+    assert.equal(blocked.isError, true);
+    assert.match(blocked.details.reason, change === 'policy' ? /policy changed/u : /Flow changed/u);
+    assert.equal(reads, change === 'policy' ? 3 : 2);
+    assert.equal(h.additionalContexts.length, 0);
+    assert.equal(h.runtimeState.revision, 0);
+  }
+});
+
+test('list cancellation, changed policy and completion conflicts never retry or publish a stale handoff', async () => {
+  const started = Promise.withResolvers();
+  const cancel = new AbortController();
+  const attempts = [];
+  const h = host({ noActive: true, beforeLoadConfig: () => {
+    if (h.configReads() === 2) { started.resolve(); return new Promise(() => {}); }
+  }, onEvent: (name, row) => { if (name === 'ai-setup:task-list') attempts.push(row.attempts); } });
+  await h.adapter.applyStage(h.ctx, 'plan');
+  const listing = h.tools.get('flow_task').execute('cancel', { action: 'list' }, cancel.signal, undefined, h.ctx);
+  await started.promise;
+  cancel.abort(new Error('explicit cancellation'));
+  assert.match((await listing).details.reason, /explicit cancellation/);
+  assert.equal(h.additionalContexts.length, 0);
+  assert.equal(h.aborted(), 1);
+  for (const conflict of [false, true]) {
+    const other = host({ noActive: true, onEvent: (name, row) => { if (name === 'ai-setup:task-list') attempts.push(row.attempts); } });
+    await other.adapter.applyStage(other.ctx, 'plan');
+    if (conflict) other.runtimeState.projects['/project'] = { status: 'completed', taskId: 'TASK-1', drained: true };
+    else other.config.revision = 'different';
+    const blocked = await taskCall(other, { action: 'list' });
+    assert.match(blocked.details.reason, conflict ? /did not settle/ : /policy changed/);
+    assert.equal(other.runtimeState.revision, conflict ? 1 : 0);
+    assert.equal(other.additionalContexts.length, 0);
+  }
+  assert.deepEqual(attempts, [1, 1, 1]);
+});
+
 test('task transitions cannot share a model response with a write', async () => {
   const h = host({ noActive: true });
   await h.adapter.applyStage(h.ctx, 'plan');
@@ -2652,6 +2944,68 @@ test('explicit resume requires the inspected revision, clears the persisted stop
   assert.equal((await restored.adapter.applyStage(restored.ctx, 'implement')).status, 'selected');
 });
 
+test('a live RPC quota wait requires idle work and new, complete, same-plan admission before resuming', async () => {
+  for (const change of ['success', 'stale', 'plan', 'billing', 'missing', 'owner', 'process', 'job', 'opaque', 'cancel', 'revision']) {
+    const snapshot = (fraction, offset) => ({ ...headroom('worker', fraction, offset),
+      source: 'omp:openai-codex', planKey: 'a'.repeat(64) });
+    const h = host({ liveRpc: true, models: [model('worker', 'standard')], current: 'worker',
+      quotas: [snapshot(0.9, 0)], config: { routing: { allowUnknown: false },
+        omp: { usageBindings: [{ provider: 'subscription', poolId: 'worker', credentialId: 7 }] } },
+      inspectNativeProcesses: () => change === 'process' ? [123] : [] });
+    await h.adapter.applyStage(h.ctx, 'implement');
+    if (change === 'opaque') await h.events.get('tool_call')({ toolName: 'bash', toolCallId: 'opaque', input: { command: 'custom-step' } }, h.ctx);
+    h.setClock(instant + 200);
+    h.setQuotas([snapshot(0, 100)]);
+    const wait = await h.adapter.applyStage(h.ctx, 'implement');
+    assert.equal(wait.status, 'waiting', change);
+    const record = h.runtimeState.projects['/project'];
+    assert.equal(record.quotaWait, true);
+    if (change === 'job') h.setSnapshot({ running: [{ id: 'active', status: 'running' }], recent: [] });
+    if (change === 'cancel') record.interruptionSignal = 'SIGTERM';
+    await h.events.get('agent_end')({ messages: [] }, h.ctx);
+    if (['job', 'process', 'opaque', 'cancel'].includes(change)) {
+      assert.notEqual(record.drained, true, change);
+      assert.ok(!h.order.includes('cancel:active'));
+      continue;
+    }
+    assert.equal(record.drained, true, change + ' ' + h.notices.at(-1)?.message);
+    const revision = h.runtimeState.revision;
+    h.ctx.modelRegistry.authStorage.usage.invalidate = async () => {
+      const fresh = snapshot(0.75, change === 'stale' ? 100 : 400);
+      if (change === 'plan') fresh.planKey = 'b'.repeat(64);
+      if (change === 'owner') record.ownerId = 'other';
+      if (change === 'revision') h.runtimeState.revision++;
+      h.setClock(instant + 500);
+      h.setQuotas(change === 'missing' ? [] : [fresh]);
+      h.setBillingEvidence([{ source: fresh.source, subscription: change !== 'billing', poolId: 'worker', observedAt: fresh.observedAt }]);
+    };
+    const resume = () => h.commands.get('flow-resume').handler(`--revision ${revision} --refresh-usage`, h.ctx);
+    await resume();
+    assert.equal(record.status, change === 'success' ? 'running' : 'waiting', change + ' ' + h.notices.at(-1)?.message);
+    assert.equal(record.drained, change !== 'success');
+    assert.equal(h.switched.length, change === 'success' ? 2 : 1);
+    if (change === 'success') {
+      await resume();
+      assert.equal(h.switched.length, 2, 'a stale command cannot start another continuation');
+    }
+  }
+});
+
+test('invalid_prompt pauses the current task before fallback and never stores the provider text', async () => {
+  const h = await retryHost();
+  await h.request('first');
+  h.events.get('message_end')({ message: { role: 'assistant', stopReason: 'error', errorMessage: 'invalid_prompt: private detail' } }, h.ctx);
+  const prohibited = await h.request('reserve');
+  assert.throws(() => JSON.stringify(prohibited), /stopped/u);
+  await h.events.get('agent_end')({ messages: [] }, h.ctx);
+  const saved = h.runtimeState.projects['/project'];
+  assert.equal(saved.status, 'paused');
+  assert.equal(saved.drained, true);
+  assert.match(saved.reason, /invalid_prompt/u);
+  assert.doesNotMatch(JSON.stringify([saved, h.notices, h.entries]), /private detail/u);
+  assert.equal(h.switched.length, 1);
+});
+
 test('refresh on explicit resume checks the revision before asking OMP and retains strict admission', async () => {
   const calls = [];
   const h = host({ config: { routing: { allowUnknown: false },
@@ -2936,6 +3290,24 @@ test('native child dispatch preserves review semantics and the saved contract on
   await revived.events.get('before_agent_start')({ systemPrompt: [], reason: 'revive' }, revived.ctx);
   assert.equal(revived.switched.length, calls);
   assert.ok(revived.aborted() > 0);
+});
+
+test('one read-only mixed phase group is rejected as a unit and a second violation stops the session', async () => {
+  const h = host();
+  await h.adapter.applyStage(h.ctx, 'implement');
+  const mixed = () => h.events.get('assistant_message')({ message: { role: 'assistant', provider: 'subscription',
+    model: h.ctx.models.current().id, stopReason: 'toolUse', content: ['read', 'flow_stage', 'read'].map(name => ({
+      type: 'toolCall', id: 'duplicate', name, arguments: {} })) } }, h.ctx);
+  mixed();
+  for (const toolName of ['read', 'flow_stage', 'read']) {
+    const decision = h.events.get('tool_call')({ toolName }, h.ctx);
+    assert.equal(decision.block, true);
+    assert.match(decision.reason, /flow_stage alone/u);
+  }
+  assert.equal(h.aborted(), 0);
+  mixed();
+  assert.equal(h.aborted(), 1);
+  assert.equal(h.adapter.status(h.ctx).status, 'blocked');
 });
 
 test('a phase switch cannot share an assistant response with tools authored under the previous phase', async () => {

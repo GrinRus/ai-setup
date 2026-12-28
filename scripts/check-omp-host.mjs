@@ -60,6 +60,7 @@ if (!runtime || process.argv.length !== (diskChildren ? 4 : 3)) {
     await copyFile(join(root, 'scripts', 'omp-limit-smoke.ts'), join(temporary, 'limit-smoke.ts'));
     await copyFile(join(root, 'scripts', 'eval', 'native-recovery-smoke.ts'), join(temporary, 'recovery-smoke.ts'));
     await copyFile(join(root, 'scripts', 'omp-usage-smoke.ts'), join(temporary, 'usage-smoke.ts'));
+    await copyFile(join(root, 'scripts', 'omp-request-smoke.ts'), join(temporary, 'request-smoke.ts'));
     const inherited = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR'];
     const env = Object.fromEntries(inherited.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     Object.assign(env, { PI_CODING_AGENT_DIR: agentDirectory, AI_SETUP_REPO_ROOT: root, NO_COLOR: '1', TERM: 'dumb' });
@@ -98,6 +99,7 @@ if (!runtime || process.argv.length !== (diskChildren ? 4 : 3)) {
     await run([join(temporary, 'limit-smoke.ts')]);
     await run([join(temporary, 'recovery-smoke.ts')], { AI_SETUP_PROBE_ROOT: join(temporary, 'recovery') });
     await run([join(temporary, 'usage-smoke.ts')]);
+    await run([join(temporary, 'request-smoke.ts')]);
     await checkEvalBridge(runtime);
     // Exercise the real CLI's fail-closed path, not merely registration with a mock.
     const broken = join(temporary, 'broken-policy.ts');

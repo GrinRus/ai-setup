@@ -355,16 +355,34 @@ export class OperationJournal {
   #taskId;
   #checking = false;
   #waitingOnly = false;
+  #liveRpc;
+  #liveUncertain = false;
+  #liveFiles = new Map();
 
-  constructor(file) {
+  constructor(file, { liveRpc = false } = {}) {
     this.#file = file;
+    this.#liveRpc = liveRpc && !file;
     // Live children still need a shared writer if the launcher cannot restart
     // this session or a previous opaque command disabled durable recovery.
     this.#disabled = !file;
   }
 
   get protecting() { return this.#recovered || this.#workerFiles.size > 0 || this.#uncertainWorker; }
-  get tracking() { return !this.#disabled || this.protecting || this.#workers.size > 0; }
+  get tracking() { return !this.#disabled || this.protecting || this.#workers.size > 0 || this.#liveRpc && !this.#liveUncertain; }
+  // Memory receipts authorize a continuation in this process only. They
+  // must never grant the durable recovery rights of canPreserveWaiting.
+  get canContinueLive() {
+    return Boolean(this.#liveRpc && this.#phase && !this.#liveUncertain && !this.#checking &&
+      !this.#uncertainWorker && !this.#pending.size && !this.#partials.size && !this.#workers.size);
+  }
+  async verifyLiveFiles() {
+    requireSafe(this.canContinueLive, 'unsettled RPC effects');
+    await this.verifyComplete();
+    for (const [file, stamp] of this.#liveFiles) {
+      requireSafe(await fileStamp(this.#root, file) === stamp, 'a confirmed RPC file changed');
+    }
+    requireSafe(this.canContinueLive, 'RPC effects changed during inspection');
+  }
   get canPreserveWaiting() {
     return Boolean(this.#phase && (!this.#disabled || this.#waitingOnly) && !this.#checking && !this.#uncertainWorker &&
       !this.#pending.size && !this.#partials.size && !this.#workers.size);
@@ -473,6 +491,14 @@ export class OperationJournal {
   // Only release the in-memory file guards after the owner has drained and
   // both the task card and the persisted completion have been confirmed.
   releaseTask() {
+    // RPC receipts end with their task. A later assignment in the same
+    // process starts a new in-memory scope, never a new durable journal.
+    if (this.#liveRpc) {
+      this.#phase = undefined;
+      this.#taskId = undefined;
+    }
+    this.#liveFiles.clear();
+    this.#liveUncertain = false;
     this.#workers.clear();
     this.#pending.clear();
     this.#sealed.clear();
@@ -507,6 +533,7 @@ export class OperationJournal {
   }
 
   #manual(reason, worker) {
+    this.#liveUncertain = true;
     this.#waitingOnly = false;
     if (this.protecting) throw new Error('Unverified operation blocked during recovery. Inspect the files and resume manually.');
     if (worker) worker.uncertain = true;
@@ -574,7 +601,8 @@ export class OperationJournal {
       this.#checking = true;
       return;
     }
-    if (builtin && tool === 'bash' && inspection(input)) {
+    if (builtin && tool === 'bash' && (inspection(input) || this.#liveRpc && typeof input?.command === 'string' &&
+        input.command.split(';').every(command => inspection({ ...input, command })))) {
       await this.verifySealed();
       return;
     }
@@ -621,7 +649,10 @@ export class OperationJournal {
     const after = await stamps(this.#root, intent.paths);
     if (event.isError !== false || intent.tool !== event.toolName) {
       const unchanged = matches(after, intent.before);
-      if (unchanged) this.#pending.delete(id);
+      if (unchanged) {
+        this.#pending.delete(id);
+        if (this.#liveRpc && !this.protecting && !attempt) return;
+      }
       return this.#manual('unconfirmed-write', unchanged ? undefined : this.#workers.get(attempt));
     }
     const { patch } = intent;
@@ -631,6 +662,7 @@ export class OperationJournal {
         'interrupted patch produced unexpected bytes');
     }
     this.#record({ type: 'done', id, files: after });
+    if (this.#liveRpc) for (const [path, stamp] of after) this.#liveFiles.set(path, stamp);
     this.#pending.delete(id);
     for (const [path] of after) this.#written.add(path);
     // Retain nested effects until their outer assignment returns as well.

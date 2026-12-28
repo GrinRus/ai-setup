@@ -50,6 +50,12 @@ export async function grade(project, scenario, phase, env) {
   return result;
 }
 
+export function mayRefresh(owner, phase, refreshes) {
+  return owner?.taskId === 'TASK-00' + phase && owner.status === 'waiting' &&
+    owner.drained === true && owner.quotaWait === true && !owner.interruptionSignal &&
+    !owner.stopIntent && !owner.completionReconcile && refreshes < 2;
+}
+
 export async function runTurns({ dir, slot, cli, profile, variant, initialModel }) {
   const project = join(dir, 'project');
   assert.equal(resolve('.'), project);
@@ -98,7 +104,7 @@ export async function runTurns({ dir, slot, cli, profile, variant, initialModel 
     log('send', { id });
     child.stdin.write(JSON.stringify({ type: 'prompt', id, message }) + '\n');
   };
-  let phase = 0, refreshing = false, active = false, outstanding;
+  let phase = 0, refreshing = false, active = false, outstanding, rejected = false;
   const begin = () => {
     active = true;
     phase++;
@@ -122,10 +128,12 @@ export async function runTurns({ dir, slot, cli, profile, variant, initialModel 
         if (event.id === outstanding && event.data?.agentInvoked === false) stop('no-dispatch');
       }
       if (event.type === 'extension_ui_request' && event.method === 'notify') {
+        if (event.message?.startsWith('Provider rejected the request (invalid_prompt)')) rejected = true;
         const category = /^ai-setup admission (quota-exhausted|quota-stale|quota-unknown|authentication|billing|blocked|preflight-error|completion-reconcile)\./.exec(event.message)?.[1];
         if (category) log('admission-stop', { phase, id: outstanding, category });
         if (!refreshing) continue;
         if (event.message?.includes('Flow resumed at its saved phase')) {
+          if (existsSync(join(dir, 'STOP')) || rejected) { stop(rejected ? 'invalid_prompt' : 'cancelled'); continue; }
           refreshing = false;
           active = true;
           outstanding = 'continue' + phase;
@@ -156,13 +164,16 @@ export async function runTurns({ dir, slot, cli, profile, variant, initialModel 
         await delay(350);
         snapshot = state();
         owner = snapshot.projects[project];
-        if (owner?.taskId === 'TASK-00' + phase && owner.drained && ['completed', 'waiting'].includes(owner.status)) break;
+        if (owner?.taskId === 'TASK-00' + phase && owner.drained && ['completed', 'waiting', 'paused'].includes(owner.status)) break;
         if (closing) break;
       }
       if (closing) continue;
       log('settled', { phase, status: owner?.status ?? 'absent', drained: owner?.drained });
-      if (owner?.status === 'waiting' && owner.drained && owner.taskId === 'TASK-00' + phase &&
-          summary.refreshes < 2 && !existsSync(join(dir, 'STOP'))) {
+      if (rejected || owner?.status === 'paused' && owner.reason?.includes('(invalid_prompt)')) {
+        stop('invalid_prompt');
+        continue;
+      }
+      if (mayRefresh(owner, phase, summary.refreshes) && !existsSync(join(dir, 'STOP'))) {
         // Only refresh a clean, same-session wait. Never assert reconciliation on behalf of an operator.
         summary.refreshes++;
         refreshing = true;

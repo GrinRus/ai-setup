@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { usageBindingError } from './usage.mjs';
+import { requestMode } from './request-policy.mjs';
 
 const tiers = ['economy', 'standard', 'strong'];
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -71,6 +72,7 @@ export function validateConfig(input) {
   if (!Number.isFinite(config.routing.maxQuotaAgeMs) || config.routing.maxQuotaAgeMs < 0) throw new Error('maxQuotaAgeMs must be non-negative');
   if (typeof config.routing.allowUnknown !== 'boolean') throw new Error('allowUnknown must be a boolean');
   config.omp = { fallbackOn: 'any', trustedExtensions: [], ...config.omp };
+  requestMode(config.omp);
   if (!['any', 'usage-limit', 'except-usage-limit'].includes(config.omp.fallbackOn)) throw new Error('Invalid native fallbackOn policy');
   if (config.omp.waitForUsageReset !== undefined && typeof config.omp.waitForUsageReset !== 'boolean') throw new Error('waitForUsageReset must be a boolean');
   // An optional one-shot delegation contract, indexed like the native task

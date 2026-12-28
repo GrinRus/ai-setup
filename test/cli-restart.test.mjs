@@ -66,6 +66,7 @@ if (process.argv.includes('--version')) {
     for await (const chunk of process.stdin) piped += chunk;
   }
   fs.appendFileSync(process.env.TEST_TRACE, JSON.stringify({ pid:process.pid, args, recovery,
+    mode: JSON.parse(process.env.AI_SETUP_REQUEST_MODE), websockets: process.env.PI_CODEX_WEBSOCKET, rpc: process.env.AI_SETUP_LIVE_RPC,
     journal:process.env.AI_SETUP_JOURNAL ?? null, ...(piped === undefined ? {} : { piped }) }) + '\\n');
   if (recovery) {
     if (process.env.TEST_SCENARIO === 'twice') process.kill(process.pid, 'SIGKILL');
@@ -189,11 +190,19 @@ async function traceRows(file) {
 test('a crashed owned OMP restarts the same session once after journal inspection', { skip: process.platform === 'win32' }, async t => {
   const f = await fixture(t);
   const original = 'ORIGINAL REQUEST MUST NOT BE REPLAYED';
-  const result = await run([...f.args, '--', '--mode', 'json', '--print', '--', original], { ...f.env, TEST_SCENARIO: 'admitted' });
+  const result = await run([...f.args, '--', '--mode', 'json', '--print', '--thinking=low', '--service-tier', 'none', '--', original],
+    { ...f.env, TEST_SCENARIO: 'admitted', AI_SETUP_REQUEST_MODE: '{"reasoningEffort":"high"}', PI_CODEX_WEBSOCKET: '1' });
   assert.equal(result.code, 0, result.stderr);
   const [first, second, ...unexpected] = await traceRows(f.trace);
   assert.equal(unexpected.length, 0);
   assert.equal(first.recovery, '');
+  for (const attempt of [first, second]) {
+    assert.deepEqual(attempt.mode, { reasoningEffort: 'low', serviceTier: 'none' });
+    assert.equal(attempt.websockets, '0');
+    assert.equal(attempt.rpc, '0');
+    assert.ok(attempt.args.includes('--thinking=low'));
+    assert.equal(attempt.args[attempt.args.indexOf('--service-tier') + 1], 'none');
+  }
   assert.ok(path.isAbsolute(first.journal));
   assert.notEqual(first.journal, f.env.AI_SETUP_JOURNAL);
   assert.equal(second.journal, first.journal);
@@ -469,12 +478,14 @@ for (const [label, extra] of [
 ]) {
   test(`${label} leaves a crash to the caller and removes inherited recovery variables`, { skip: process.platform === 'win32' }, async t => {
     const f = await fixture(t);
-    const result = await run([...f.args, ...extra], { ...f.env, TEST_SCENARIO: 'unconfirmed' });
+    const result = await run([...f.args, ...extra], { ...f.env, TEST_SCENARIO: 'unconfirmed',
+      AI_SETUP_LIVE_RPC: label === 'RPC mode' ? '0' : '1' });
     assert.equal(result.code, 137, result.stderr);
     const [row, ...unexpected] = await traceRows(f.trace);
     assert.equal(unexpected.length, 0);
     assert.equal(row.journal, null);
     assert.equal(row.recovery, '');
+    assert.equal(row.rpc, label === 'RPC mode' ? '1' : '0');
     await assert.rejects(access(f.stateDir), { code: 'ENOENT' });
   });
 }

@@ -18,7 +18,8 @@ import { findExecutable, inspectInstallation, resolveProfilePath, runtimeInstall
 import { createJournal, inspectCrash, maxRestarts } from './operation-journal.mjs';
 import { confirmOmpDrain } from './omp-drain.mjs';
 import { restartArgs } from './restart-args.mjs';
-import { isHeadlessPrint, needsResumePrintInput } from './print-resume.mjs';
+import { isHeadlessPrint, needsResumePrintInput, launchRequestMode, isRpcLaunch } from './print-resume.mjs';
+import { requestMode } from './request-policy.mjs';
 import { admissionDiagnostic } from './admission-status.mjs';
 import { assertRestartAllowed, launchDigest, preventRestart, registerLaunch, stopWait, watchProject } from './supervisor.mjs';
 
@@ -347,6 +348,9 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
     delete childEnv.AI_SETUP_SUPERVISED;
     delete childEnv.AI_SETUP_JOURNAL;
     delete childEnv.AI_SETUP_RECOVERY;
+    childEnv.AI_SETUP_REQUEST_MODE = JSON.stringify(launchRequestMode(extraArguments));
+    childEnv.AI_SETUP_LIVE_RPC = !connectOnly && isRpcLaunch(extraArguments) ? '1' : '0';
+    if (!connectOnly) childEnv.PI_CODEX_WEBSOCKET = '0';
     Object.assign(childEnv, { AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0',
       AI_SETUP_WORK_ASSESSMENT: assessment ? JSON.stringify(assessment) : '', PI_SMOL_MODEL: 'default' });
     if (journal) childEnv.AI_SETUP_JOURNAL = journal;
@@ -676,6 +680,7 @@ async function main(argv) {
     const profile = configPath(flags);
     const config = await loadConfig(profile);
     const extensionArguments = await trustedExtensionArguments(config, passthrough);
+    requestMode(config.omp, launchRequestMode(passthrough));
     const stage = flags.stage ?? 'plan';
     if (!context.active && !['plan', 'research'].includes(stage)) {
       throw new Error('Without an active task, start with plan or research and describe your request in chat. The coordinator records and activates the task before implementation.');

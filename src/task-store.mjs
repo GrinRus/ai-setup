@@ -87,7 +87,8 @@ async function writeAtomic(root, relative, content, { createOnly = false, expect
   }
 }
 
-function summarize(loaded) {
+/** Present exactly the snapshot already checked by the coordinator. */
+export function summarizeProjectTasks(loaded) {
   const tasks = loaded.tasks.map(task => ({ id: task.id, title: task.title, section: task.section, path: task.path }));
   return {
     revision: loaded.taskRevision,
@@ -99,7 +100,7 @@ function summarize(loaded) {
 }
 
 export async function listProjectTasks(root) {
-  return summarize(await loadTaskContext(root));
+  return summarizeProjectTasks(await loadTaskContext(root));
 }
 
 function sectionRange(text, name) {
@@ -342,7 +343,7 @@ export async function saveProjectTask(root, input, { beforeWrite } = {}) {
         fail(`Planning file changed during task publication: ${write.path}.`, 'TASK_REVISION_CHANGED');
       }
     }
-    const result = summarize(await loadTaskContext(projectRoot));
+    const result = summarizeProjectTasks(await loadTaskContext(projectRoot));
     return { id, section, path: taskPath, ...result };
   } catch (error) {
     if (admissionStarted || writesStarted) {

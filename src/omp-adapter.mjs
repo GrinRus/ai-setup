@@ -1,10 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
 import { loadConfig as readConfig } from './config.mjs';
+import { applyRequestMode, approvePayload, blockedPayload, checkRequest, hasGuardedTransport, requestMode } from './request-policy.mjs';
 import { assessWorkChange, allowedWorkPresets, buildStageRequest, buildWorkRequest, deriveWorkPlan, mergeDiscussionAssessment, normalizeWorkAssessment,
   reserveIndependentReviewer, WORK_PRESETS } from './work-planning.mjs';
 import { selectModel as routeModel } from './routing.mjs';
 import { loadProjectContext } from './project.mjs';
 import { splitTaskContent } from './task-content.mjs';
-import { listProjectTasks, saveProjectTask } from './task-store.mjs';
+import { listProjectTasks, saveProjectTask, summarizeProjectTasks } from './task-store.mjs';
 import { fingerprintTaskInputs } from './evidence.mjs';
 import { Verification, validateChecks } from './verification.mjs';
 import { OperationJournal } from './operation-journal.mjs';
@@ -13,7 +15,7 @@ import { freshWakePools } from './wake-usage.mjs';
 import { invalidateNativeUsage, readAdmissionUsage, readNativeUsage, usageInventory } from './usage.mjs';
 import { admissionObservation, reportAdmissionFailure as reportAdmission } from './admission-status.mjs';
 import { claimProject, transitionProject, readState, resumeProject, beginStopProject, finishStopProject,
-  markCompletionConflict, confirmReconciledCompletion, settleWaitingProject } from './state.mjs';
+  markCompletionConflict, confirmReconciledCompletion, settleWaitingProject, continueWaitingProject } from './state.mjs';
 
 export const OMP_SOURCE_REVISION = 'f2e65d97be25c02762febca9e2cbbe760b2f5a24';
 // In the pinned host, the literal role value `default` resolves to no model
@@ -29,7 +31,10 @@ const ENTRY = 'ai-setup.flow.v1';
 const STAGES = ['plan', 'research', 'routine', 'implement', 'verify', 'review', 'escalate'];
 const AUTHOR_STAGES = new Set(['routine', 'implement', 'escalate']);
 const INTAKE_STAGES = new Set(['plan', 'research']);
-const INTAKE_READ_TOOLS = new Set(['read', 'grep', 'glob', 'ls', 'find', 'fetch', 'web_search', 'ask']);
+const MIXED_READS = new Set(['read', 'grep', 'glob', 'ls', 'find']);
+const separateStage = 'No tools from this group ran. Call flow_stage alone in the next response. Wait for its result before reading files.';
+const rejectedPrompt = 'Provider rejected the request (invalid_prompt). Review the prompt and context before explicitly resuming with revised instructions. No automatic retry or fallback.';
+const INTAKE_READ_TOOLS = new Set(['read', 'grep', 'glob', 'ls', 'find', 'fetch', 'ask']);
 // A premature phase is a recoverable model input error. It must not be
 // confused with failed policy checks or interrupted routing, which stop the run.
 class IntakeStageBeforeActivation extends Error {
@@ -116,9 +121,12 @@ export function registerFlowExtension(pi, dependencies = {}) {
     lifecycle = {},
     initialStage = process.env.AI_SETUP_STAGE ?? 'plan',
     initialWork = process.env.AI_SETUP_WORK_ASSESSMENT || undefined,
+    launchMode = {},
+    guardedProviders = new Set(),
     workHints = process.env.AI_SETUP_WORK_HINTS === '1',
     connectOnly = process.env.AI_SETUP_CONNECT_ONLY === '1',
     journalFile = process.env.AI_SETUP_JOURNAL,
+    liveRpc = process.env.AI_SETUP_LIVE_RPC === '1',
     recoveryTicket = process.env.AI_SETUP_RECOVERY,
     drainTimeoutMs = 5_000,
     preflightTimeoutMs = 10_000,
@@ -145,8 +153,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
   let sessionFile;
   let last;
   let admittedRouting;
-  let checkedRequestModel;
+  let pendingRequestModel;
   let waitingJournalStage;
+  let liveWait;
+  let terminalPolicy;
+  let invalidPrompt = false;
+  let mixedStageUsed = false;
+  let rejectMixedGroup = false;
   let authors = new Set();
   let authorProvenanceUnknown = false;
   let policyRevision;
@@ -176,7 +189,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   const batchItems = new Set();
   let childOutcomes = { completed: 0, failed: 0, aborted: 0 };
   const ownerGroup = crypto.randomUUID();
-  const journal = connectOnly ? undefined : new OperationJournal(journalFile);
+  const journal = connectOnly ? undefined : new OperationJournal(journalFile, { liveRpc });
   const childFailures = [];
   let pendingRestart = recoveryTicket;
   const fileOperations = ctx => main(ctx) ? journal : binding?.coordinatorJournal;
@@ -264,7 +277,11 @@ export function registerFlowExtension(pi, dependencies = {}) {
       signal.addEventListener('abort', onAbort, { once: true });
       if (signal.aborted) onAbort();
     });
-    const timer = setTimeout(() => controller.abort(new Error(`Flow preflight timed out after ${preflightTimeoutMs}ms; the run was blocked.`)), preflightTimeoutMs);
+    const timer = setTimeout(() => {
+      const error = new Error(`Flow preflight timed out after ${preflightTimeoutMs}ms; the run was blocked.`);
+      error.code = 'AI_SETUP_PREFLIGHT_TIMEOUT';
+      controller.abort(error);
+    }, preflightTimeoutMs);
     // Keep the underlying operation on the serial chain after the caller's
     // deadline. A native setModel/state commit already sent has no cancellation
     // API: quarantine it until it settles instead of allowing a new session or
@@ -421,6 +438,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
     // routing/configuration failure cannot prevent their auxiliary inference.
     override(ctx, 'prewalk.auto', 'off');
     override(ctx, 'task.autoParallel', 'off');
+    // OMP 19.3.0's search provider can send directly to a different
+    // inference model without emitting before_provider_request.
+    override(ctx, 'web_search.enabled', false);
     // The connect launcher starts with no skills and no eval tool, so no hint
     // work is queued during construction. Keep namespace hints off thereafter.
     if (connectOnly) override(ctx, 'mcp.evalNamespaces', false);
@@ -459,6 +479,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
     generation++;
     if (!sameSession(ctx) || currentTaskId !== taskId) {
       batchUsed = false;
+      mixedStageUsed = false;
+      invalidPrompt = false;
       batchCall = undefined;
       batchItems.clear();
       childAssignments.clear();
@@ -483,7 +505,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
     stopStatus = undefined;
     last = undefined;
     admittedRouting = undefined;
+    pendingRequestModel = undefined;
     waitingJournalStage = undefined;
+    liveWait = undefined;
+    rejectMixedGroup = false;
     blockedReason = undefined;
     historyReconcile = false;
     pendingCompletion = undefined;
@@ -494,6 +519,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       if (entry.type !== 'custom' || entry.customType !== ENTRY || entry.data?.taskId !== taskId) continue;
       const data = entry.data;
       if (main(ctx) && data.batchUsed === true) batchUsed = true;
+      if (main(ctx) && data.mixedStageUsed === true) mixedStageUsed = true;
       if (Array.isArray(data.checkRequirements)) requirements = data.checkRequirements;
       if (Object.hasOwn(data, 'workAssessment')) workAssessment = data.workAssessment === null ? undefined : normalizeWorkAssessment(data.workAssessment);
       if (Object.hasOwn(data, 'workReason')) workReason = typeof data.workReason === 'string' ? data.workReason : undefined;
@@ -589,6 +615,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       completionPending: Boolean(pendingCompletion),
       checkRequirements: verification.requirements,
       ...(batchUsed ? { batchUsed: true } : {}),
+      ...(mixedStageUsed ? { mixedStageUsed: true } : {}),
       ...(completionEvidence ? { completionEvidence: clone(completionEvidence) } : {}),
       workAssessment: workAssessment ? clone(workAssessment) : null, workReason: workReason ?? null,
       ...(childContract ? { childContract: clone(childContract) } : {}),
@@ -660,14 +687,58 @@ export function registerFlowExtension(pi, dependencies = {}) {
     ].join(' ');
   }
 
-  async function evaluate(ctx, requestedStage, signal, { persistUsage = false, workChange, wakeAfter } = {}) {
+  // Only these three reads can be abandoned. Keep recovery, conflict marking
+  // and publication on the serial chain, outside both attempts. A late read
+  // cannot supply part of a newer snapshot or change the coordinator.
+  async function readListSnapshot(ctx, signal, trace) {
+    const token = generation;
+    const read = () => {
+      signal.throwIfAborted();
+      if (!sameSession(ctx) || generation !== token || stopped || blockedReason || historyReconcile) {
+        throw new Error('Flow changed while reading the task list.');
+      }
+      trace.attempts++;
+      const pending = trace.pending = new Set(['policy', 'project', 'state']);
+      const track = async (name, value) => {
+        const result = await value;
+        pending.delete(name);
+        return result;
+      };
+      return Promise.all([track('policy', loadConfig()), track('project', loadContext(ctx.cwd)), track('state', runtimeState(ctx))]);
+    };
+    const started = performance.now();
+    trace.queueMs = Math.round(started - trace.start);
+    let timer, onAbort;
+    try {
+      const stalled = new Promise(resolve => { timer = setTimeout(resolve, Math.ceil(preflightTimeoutMs / 2)); });
+      const aborted = new Promise((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      const first = await Promise.race([read(), stalled, aborted]);
+      return first ?? await Promise.race([read(), aborted]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      trace.readMs = Math.round(performance.now() - started);
+    }
+  }
+
+  async function loadFlowContext(ctx, requestedStage, signal, { dispatch = false, listing } = {}) {
     signal?.throwIfAborted();
     const startGeneration = generation;
-    const [config, context] = await Promise.all([loadConfig(), loadContext(ctx.cwd)]);
+    const [config, context, state] = listing ? await readListSnapshot(ctx, signal, listing)
+      : await Promise.all([loadConfig(), loadContext(ctx.cwd)]);
     signal?.throwIfAborted();
-    if (generation !== startGeneration) throw new Error('Flow changed while loading its policy or task.');
+    if (generation !== startGeneration || listing && !sameSession(ctx)) throw new Error('Flow changed while loading its policy or task.');
+    const inventory = listing ? summarizeProjectTasks(context) : undefined;
     if (main(ctx)) {
-      const completion = await inspectCompletionConflict(ctx, context, signal);
+      const completion = await inspectCompletionConflict(ctx, context, signal, state, inventory);
+      if (dispatch && context.active) {
+        const owner = completion.state.projects[context.root];
+        if (!owner || owner.status !== 'running' || owner.pid !== process.pid || owner.ownerId !== sessionId ||
+            owner.taskId !== taskId || owner.stage !== stage) throw new Error('Coordinator lost its active task or phase before dispatch.');
+      }
       if (completion.conflict) {
         const error = new Error(completion.reason);
         error.code = 'AI_SETUP_COMPLETION_RECONCILE';
@@ -685,6 +756,11 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (intake && !INTAKE_STAGES.has(effectiveStage)) {
       throw new IntakeStageBeforeActivation();
     }
+    return { config, context, intake, effectiveStage, inventory };
+  }
+
+  async function evaluate(ctx, requestedStage, signal, { persistUsage = false, workChange, wakeAfter, dispatch = false } = {}) {
+    const { config, context, intake, effectiveStage } = await loadFlowContext(ctx, requestedStage, signal, { dispatch });
     const prospective = prospectiveWork(ctx, workChange);
     const workPlan = prospective.assessment ? deriveWorkPlan(prospective.assessment) : undefined;
     const token = generation;
@@ -703,8 +779,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
       signal?.throwIfAborted();
       if (generation !== token || !sameSession(ctx)) throw new Error('Child session changed while checking its coordinator.');
       const owner = state.projects[context.root];
+      // A child may inspect an existing assignment while the owner waits.
+      // Starting another request requires an actively running coordinator.
       if (!owner || owner.taskId !== taskId || owner.ownerId !== childContract.ownerId || owner.pid !== process.pid
-        || !['running', 'waiting'].includes(owner.status)) {
+        || (owner.status !== 'running' && (dispatch || owner.status !== 'waiting'))) {
         throw new Error('The child assignment no longer has its live coordinator owner; reconcile through the coordinator.');
       }
       if (owner.stage !== childContract.stage) {
@@ -799,6 +877,15 @@ export function registerFlowExtension(pi, dependencies = {}) {
       policyRevision: config.revision, context, workAssessment };
   }
 
+  function requireFreshWake(ready) {
+    if (ready.decision.status !== 'selected' || ready.mutatingToolsBlocked ||
+        ready.decision.candidates.some(c => c.quotaStatus !== 'known' || !ready.observedPools.has(c.model.poolId)) ||
+        ready.reviewReserve && (ready.reviewReserve.availability !== 'selected' || ready.reviewReserve.quotaStatus !== 'known') ||
+        ready.diagnostics.some(d => d.code === 'usage-fetch-failed' || d.code === 'usage-api-unavailable' || d.code?.endsWith('-refresh-failed'))) {
+      throw new Error('Quota wake requires fresh subscription admission for the saved phase.');
+    }
+  }
+
   async function restartCoordinator(ctx, signal) {
     const [context, config] = await Promise.all([loadContext(ctx.cwd), loadConfig()]);
     signal.throwIfAborted();
@@ -820,12 +907,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         throw new Error('The saved quota wait changed before native admission.');
       }
       ready = await evaluate(ctx, stage, signal, { wakeAfter: Date.parse(saved.updatedAt) });
-      if (ready.decision.status !== 'selected' || ready.mutatingToolsBlocked ||
-          ready.decision.candidates.some(c => c.quotaStatus !== 'known' || !ready.observedPools.has(c.model.poolId)) ||
-          ready.reviewReserve && (ready.reviewReserve.availability !== 'selected' || ready.reviewReserve.quotaStatus !== 'known') ||
-          ready.diagnostics.some(d => d.code === 'usage-fetch-failed' || d.code === 'usage-api-unavailable' || d.code?.endsWith('-refresh-failed'))) {
-        throw new Error('Quota wake requires fresh subscription admission for the saved phase.');
-      }
+      requireFreshWake(ready);
     }
     const details = { project: context.root, taskId, ownerId: sessionId, pid: process.pid,
       policyRevision, expectedRevision: ticket.revision, reconciled: true, operationJournal: journalFile,
@@ -1135,6 +1217,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         ctx.abort();
         throw new Error('OMP did not apply the requested model; routing was not committed.');
       }
+      applyRequestMode(pi, requestMode(config.omp, launchMode), { child: !main(ctx) });
       if (main(ctx) && evaluation.requestedStage === 'review') await verification.enterReview(signal);
       signal?.throwIfAborted();
       if (generation !== token || !sameSession(ctx)) throw new Error('Session changed while checking the review inputs.');
@@ -1160,14 +1243,20 @@ export function registerFlowExtension(pi, dependencies = {}) {
     }
   }
 
-  function recordAdmission(evaluation, ids, escalationDeclined = false) {
-    checkedRequestModel = ids[0];
-    admittedRouting = { stage: evaluation.requestedStage, modelIds: [...ids],
+  function recordAdmission(evaluation, ids, escalationDeclined = false, { childRefresh = false } = {}) {
+    const next = { stage: evaluation.requestedStage, modelIds: [...ids],
+      requestMode: requestMode(evaluation.config.omp, launchMode),
       ...(escalationDeclined && { escalationDeclined: true }),
       workAssessment: clone(evaluation.workPlan?.assessment ?? null),
       reviewReserve: clone(evaluation.reviewReserve ?? null),
       mutatingToolsBlocked: !ids.length || evaluation.mutatingToolsBlocked === true,
     };
+    // OMP may launch a background child after the parent's onPayload but
+    // before fetch. Keep an unchanged parent admission stable across that
+    // refresh. Any change to its chain, mode or review rights revokes it.
+    if (childRefresh && isDeepStrictEqual(admittedRouting, next)) return;
+    pendingRequestModel = undefined;
+    admittedRouting = next;
   }
 
   function recordPotentialAuthors(ctx, evaluation) {
@@ -1215,17 +1304,16 @@ export function registerFlowExtension(pi, dependencies = {}) {
   }
   const resourcesToRetain = () => ({ quotas: clone(quotaHistory), billingEvidence: clone([...billingEvidence.values()]) });
   const runtimeState = ctx => lifecycle.readState ? lifecycle.readState(ctx) : readState();
-  async function inspectCompletionConflict(ctx, context, signal, inspected) {
+  async function inspectCompletionConflict(ctx, context, signal, inspected, inventory) {
     let state = inspected ?? await runtimeState(ctx);
     signal?.throwIfAborted();
     let record = state.projects[context.root];
     if (!record) return { state, conflict: false };
     const pending = record.status === 'stopping' && record.stopIntent === 'completed';
     const uncertain = record.status === 'needs_reconcile' && record.completionReconcile === true;
-    let inventory;
     let inconsistent = false;
     if (record.status === 'completed') {
-      inventory = await listTasks(context.root);
+      inventory ??= await listTasks(context.root);
       signal?.throwIfAborted();
       const completed = inventory.tasks.find(item => item.id === record.taskId);
       // Single-card sources archive their earlier occupant into history, so a
@@ -1259,6 +1347,50 @@ export function registerFlowExtension(pi, dependencies = {}) {
     return dispatches.size > 0 || [...liveBindings].some(item => !item.coordinator && item !== binding
       && item.group === group && item.project === root && item.taskId === taskId && !item.isStopped() && item.isActive());
   };
+
+  // A live quota wait must not cancel work to manufacture a quiescent
+  // session. Check the same native scopes as drain(), without stopping them.
+  async function inspectLiveWait(ctx, token, signal) {
+    const valid = () => liveRpc && !journalFile && sameSession(ctx) && token === generation && sessionFile &&
+      ownedProject && taskId && waitingJournalStage === stage && !admittedRouting?.modelIds.length &&
+      !stopped && !blockedReason && !preflightInterrupted && !historyReconcile && !pendingCompletion &&
+      !changingPhase && !liveChildren(ownedProject) && !drainPending.size && journal?.canContinueLive;
+    if (!valid()) throw new Error('Live quota continuation cannot confirm session ownership or effects.');
+    const scopes = new Set([ctx, ...[...liveBindings].filter(item => item.group === ownerGroup &&
+      item.project === ownedProject && item.taskId === taskId).map(item => item.ctx)]);
+    const idle = current => {
+      const jobs = current.getAsyncJobSnapshot?.();
+      return current.isIdle?.() === true && (jobs === null || Array.isArray(jobs?.running) && !jobs.running.length &&
+        Array.isArray(jobs.recent) && jobs.recent.every(job => job.status !== 'running' && Number.isFinite(job.endTime)));
+    };
+    for (const current of scopes) {
+      const id = current.sessionManager?.getSessionId?.();
+      if (!id || !idle(current)) throw new Error('Live quota wait still has native work.');
+      const processes = await inspectNativeProcesses?.(id);
+      if (!Array.isArray(processes) || processes.length) throw new Error('Cannot confirm an idle native session.');
+    }
+    await journal.verifyLiveFiles();
+    signal.throwIfAborted();
+    if (!valid() || ![...scopes].every(idle)) throw new Error('Live quota wait changed during inspection.');
+  }
+
+  async function settleLiveWait(ctx, signal) {
+    const token = generation;
+    const state = await runtimeState(ctx);
+    const saved = state.projects[ownedProject];
+    if (!ownerMatches(saved) || !saved.quotaWait || saved.status !== 'waiting' || saved.drained ||
+        saved.stage !== stage || saved.sessionPath !== sessionFile || saved.policyRevision !== policyRevision ||
+        saved.interruptionSignal || saved.stopIntent || saved.operationJournal || saved.supervisor) return;
+    const taskRevision = last.context.taskRevision;
+    await inspectLiveWait(ctx, token, signal);
+    const details = { project: ownedProject, taskId, ownerId: sessionId, pid: process.pid,
+      stage, sessionPath: sessionFile, policyRevision, expectedRevision: state.revision };
+    if (lifecycle.settleWaiting) await lifecycle.settleWaiting(ctx, details);
+    else await settleWaitingProject(details);
+    signal.throwIfAborted();
+    liveWait = { token, taskRevision };
+    notify(ctx, 'Quota wait confirmed in the current RPC session. Inspect /flow-resume and refresh usage before continuing.');
+  }
   const progressJournal = (task, progress) => {
     if (splitTaskContent(task?.body ?? '').openFence) throw new Error('The task body has an unclosed code fence. Correct that task formatting in planning before appending progress.');
     // Every append re-enters the journal after any later acceptance section.
@@ -1289,15 +1421,21 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (!activating && metadata.nextActiveTaskId !== taskId) throw new Error('A task update cannot release or replace active work; use the controlled activation or completion path.');
   }
 
-  async function taskOperation(ctx, params, signal, finishCall) {
+  async function taskOperation(ctx, params, signal, finishCall, listing) {
     requireWorkMode(ctx);
     if (!main(ctx)) throw new Error('Only the coordinator manages the backlog; report task updates to it.');
     if (stopped || historyReconcile || preflightInterrupted) throw new Error('Resume or reconcile the stopped flow before updating its task.');
+    // Reading the local board grants no new inference or write rights.
+    // In particular, do not wait on another provider poll between turns.
+    if (listing) {
+      const { inventory } = await loadFlowContext(ctx, undefined, signal, { listing });
+      signal.throwIfAborted();
+      return taskResult(inventory);
+    }
     const evaluation = await evaluate(ctx, undefined, signal, { persistUsage: true });
     const root = evaluation.context.root;
     const inventory = await listTasks(root);
     signal?.throwIfAborted();
-    if (params.action === 'list') return taskResult(inventory);
     if (pendingCompletion) throw new Error('Completion is pending. Return the checked diff and report without further task or code changes.');
     if (!admittedRouting?.modelIds.includes(selector(ctx.models.current()))) throw new Error('Apply the current phase before updating the backlog from this model.');
     if (params.expectedRevision !== undefined && params.expectedRevision !== inventory.revision) throw new Error('The backlog revision changed; read it again before updating the task.');
@@ -1508,13 +1646,27 @@ export function registerFlowExtension(pi, dependencies = {}) {
     async execute(id, params, signal, _onUpdate, ctx) {
       const finishCall = reviewerCall?.id === id ? reviewerCall : undefined;
       reviewerCall = undefined;
+      const listing = params.action === 'list' ? { start: performance.now(), attempts: 0 } : undefined;
+      let outcome = 'blocked';
       try {
-        const result = await bounded(ctx, scopedSignal => taskOperation(ctx, params, scopedSignal, finishCall), signal);
+        const result = await bounded(ctx, scopedSignal => taskOperation(ctx, params, scopedSignal, finishCall, listing), signal);
         publishRuntimeHandoff(ctx, result.details.revision);
+        outcome = 'ok';
         return result;
       }
       catch (error) {
+        if (error?.code === 'AI_SETUP_PREFLIGHT_TIMEOUT') outcome = 'timeout';
         return { content: [{ type: 'text', text: reason(error) }], details: { status: 'blocked', reason: reason(error) }, isError: true };
+      }
+      finally {
+        if (listing) {
+          const { start, attempts, queueMs, readMs, pending } = listing;
+          const elapsedMs = Math.round(performance.now() - start);
+          try {
+            pi.events?.emit?.('ai-setup:task-list', { outcome, attempts, elapsedMs, queueMs: queueMs ?? elapsedMs,
+              readMs: readMs ?? elapsedMs - (queueMs ?? elapsedMs), pending: [...(pending ?? [])] });
+          } catch { /* Diagnostics cannot affect tool execution. */ }
+        }
       }
     },
   });
@@ -1705,6 +1857,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
             stopped = false;
             stopStatus = undefined;
             blockedReason = undefined;
+            invalidPrompt = false;
             preflightInterrupted = false;
             historyReconcile = false;
             stage = INTAKE_STAGES.has(stage) ? stage : 'plan';
@@ -1732,14 +1885,34 @@ export function registerFlowExtension(pi, dependencies = {}) {
             throw new Error('Policy or session history changed; inspect effects and use --reconciled explicitly.');
           }
           const details = { project: context.root, taskId, ownerId: sessionId, pid: process.pid, policyRevision: config.revision, expectedRevision, reconciled };
+          let ready;
           if (match[3]) {
             if (state.revision !== expectedRevision) throw new Error('State revision changed. Inspect /flow-resume again.');
             if (saved.status !== 'waiting' || !saved.drained) throw new Error('Usage refresh requires a drained waiting task.');
             // Do this before claiming the task. A failed refresh leaves it waiting.
             // resumeProject checks the revision again after this asynchronous step.
+            if (liveWait) {
+              if (!ownerMatches(saved) || !saved.quotaWait || saved.interruptionSignal || saved.stage !== stage ||
+                  saved.sessionPath !== sessionFile || saved.policyRevision !== policyRevision || config.revision !== policyRevision ||
+                  context.taskRevision !== liveWait.taskRevision || !Number.isFinite(Date.parse(saved.updatedAt))) {
+                throw new Error('Live quota wait identity changed. Inspect the saved task and session.');
+              }
+              await inspectLiveWait(ctx, liveWait.token, signal);
+            }
             await invalidateNativeUsage(ctx, config, signal);
+            if (liveWait) {
+              ready = await evaluate(ctx, stage, signal, { wakeAfter: Date.parse(saved.updatedAt) });
+              requireFreshWake(ready);
+              if (ready.context.taskRevision !== liveWait.taskRevision) throw new Error('Task changed during usage refresh.');
+              await inspectLiveWait(ctx, liveWait.token, signal);
+            }
           }
-          if (lifecycle.resume) await lifecycle.resume(ctx, details);
+          if (ready) {
+            const claim = { ...details, stage, sessionPath: sessionFile };
+            if (lifecycle.continueWaiting) await lifecycle.continueWaiting(ctx, claim);
+            else await continueWaitingProject(claim);
+            liveWait = undefined;
+          } else if (lifecycle.resume) await lifecycle.resume(ctx, details);
           else await resumeProject(details);
           ownedProject = context.root;
           signal.throwIfAborted();
@@ -1751,12 +1924,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
           stopped = false;
           stopStatus = undefined;
           blockedReason = undefined;
+          invalidPrompt = false;
           historyReconcile = false;
           policyRevision = config.revision;
           if (STAGES.includes(saved.stage)) stage = saved.stage;
           if (saved.workAssessment) workAssessment = normalizeWorkAssessment(saved.workAssessment);
           checkpoint(ctx, config);
-          const route = await applyStage(ctx, stage, signal);
+          const route = await applyStage(ctx, stage, signal, ready);
           if (route.status !== 'selected') {
             notify(ctx, `Phase ${stage} remains ${route.status}. ${route.reason}`, route.status === 'waiting' ? 'warning' : 'error');
             return;
@@ -1829,53 +2003,76 @@ export function registerFlowExtension(pi, dependencies = {}) {
     }
   });
 
-  // OMP can walk the native chain within a single turn, without starting a
-  // new agent or stage. Recheck a switch (or retry after a failed response)
-  // against the original admission AND the latest applicable quota windows.
+  // Associate a completed response with the request, including a native
+  // fallback that never changed the session's default model.
   pi.on('message_end', (event, ctx) => {
-    // OMP can also retry a response aborted without an operator stop. This
-    // invalidates the previous check only. It never schedules a retry.
-    if (sameSession(ctx) && event.message?.role === 'assistant' && ['error', 'aborted'].includes(event.message.stopReason)) {
-      checkedRequestModel = undefined;
+    if (!sameSession(ctx) || event.message?.role !== 'assistant') return;
+    const expected = pendingRequestModel;
+    pendingRequestModel = undefined;
+    if (event.message.stopReason === 'error' && (event.message.errorCode === 'invalid_prompt' ||
+        /\binvalid_prompt\b/iu.test(event.message.errorMessage ?? ''))) {
+      invalidPrompt = true;
+      pendingCompletion = undefined;
+      reviewerCall = undefined;
+      if (last) installChain(ctx, [], last.config);
+      failClosed(ctx, new Error(rejectedPrompt));
+      notify(ctx, rejectedPrompt, 'error');
+      return;
+    }
+    if (expected && !['error', 'aborted'].includes(event.message.stopReason) &&
+        expected !== `${event.message.provider}/${event.message.model}`) {
+      failClosed(ctx, new Error('OMP response model does not match the admitted request.'));
     }
   });
 
-  pi.on('before_provider_request', async (_event, ctx) => {
+  pi.on('before_provider_request', async (event, ctx) => {
     const admission = admittedRouting;
-    if (!admission) return;
     const id = selector(ctx.model);
-    if (stopped || blockedReason || preflightInterrupted || !sameSession(ctx) || !admission.modelIds.length) {
+    if (connectOnly || stopped || blockedReason || preflightInterrupted || !sameSession(ctx) || !admission?.modelIds.length) {
       ctx.abort();
-      return;
+      return blockedPayload();
     }
-    if (id && id === checkedRequestModel) return;
     const streaming = !ctx.isIdle();
+    const token = generation;
+    const current = () => token === generation && admission === admittedRouting && stage === admission.stage &&
+      !stopped && !blockedReason && !preflightInterrupted && sameSession(ctx) && (!streaming || !ctx.isIdle());
     try {
-      await bounded(ctx, async signal => {
-        if (admission !== admittedRouting || !admission.modelIds.includes(id)) {
+      const allowed = await bounded(ctx, async signal => {
+        if (!current() || !admission.modelIds.includes(id)) {
           throw new Error('The requested model is outside the admitted phase. Recheck /flow-stage before retrying.');
         }
-        const fresh = await evaluate(ctx, stage, signal, { persistUsage: true });
-        if (admission !== admittedRouting || (streaming && ctx.isIdle())) {
-          throw new Error('Flow changed during fallback preflight.');
+        // A child load may clear a provider registration. Never approve
+        // the unwrapped native path while a guarded provider is expected.
+        if (guardedProviders.has(ctx.model.provider) && !hasGuardedTransport(event.payload, ctx.model)) {
+          throw new Error('The managed transport is unavailable for this request. Restart the session.');
         }
+        const fresh = await evaluate(ctx, stage, signal, { persistUsage: true, dispatch: true });
+        if (!current()) throw new Error('Flow changed during fallback preflight.');
         if (fresh.decision.status === 'waiting') {
           // A fallback already owns this stage. Never claim it again here.
           await commitPolicyStop(ctx, fresh, signal);
           notify(ctx, fresh.decision.reason, 'warning');
-          return;
+          return false;
         }
         if (fresh.decision.status !== 'selected') throw new Error(fresh.decision.reason);
         if (!fresh.decision.candidates.some(candidate => candidate.model.id === id)) {
           throw new Error('The requested fallback is no longer eligible. Recheck /flow-stage before retrying.');
         }
-        // Never setModel here. The host already prepared a specific request.
-        checkedRequestModel = id;
+        if (!admission.mutatingToolsBlocked && fresh.mutatingToolsBlocked) throw new Error('The independent review reserve changed before dispatch.');
+        // A prepared request cannot be rerouted. Validate the actual target
+        // and the effective mode, then bind a single native transport attempt.
+        checkRequest(ctx.model, fresh.config.models.find(m => m.id === id), event.payload, admission.requestMode);
+        pendingRequestModel = id;
+        approvePayload(event.payload, ctx.model, current, model => pi.events?.emit?.('ai-setup:dispatch', { model }));
+        return true;
       });
+      if (!allowed) return blockedPayload();
     } catch (error) {
-      if (stopped) return;
-      failClosed(ctx, error);
-      notify(ctx, reason(error), 'error');
+      if (!stopped) {
+        failClosed(ctx, error);
+        notify(ctx, reason(error), 'error');
+      }
+      return blockedPayload();
     }
   });
 
@@ -1910,6 +2107,17 @@ export function registerFlowExtension(pi, dependencies = {}) {
   pi.on('agent_start', (_event, ctx) => { if (!main(ctx)) activeChildTurn = true; });
   pi.on('agent_end', async (event, ctx) => {
     if (!main(ctx)) { activeChildTurn = false; return; }
+    if (!terminalPolicy && !stopped && sameSession(ctx) && ownedProject && (invalidPrompt ||
+        liveRpc && !journalFile && !liveWait && waitingJournalStage === stage && last?.decision.status === 'waiting' &&
+        !event.willContinue && !event.awaitingAsyncWork)) {
+      terminalPolicy = bounded(ctx, signal => invalidPrompt
+        ? stopFlow(ctx, 'paused', rejectedPrompt, signal)
+        : settleLiveWait(ctx, signal));
+      try { await terminalPolicy; }
+      catch (error) { notify(ctx, reason(error), 'error'); }
+      finally { terminalPolicy = undefined; }
+      return;
+    }
     if (!pendingCompletion || committingReport || event.willContinue || event.awaitingAsyncWork || stopped || !sameSession(ctx)) return;
     const answer = [...(event.messages ?? [])].reverse().find(message => message.role === 'assistant');
     const hasReport = answer?.stopReason === 'stop' && Array.isArray(answer.content)
@@ -1962,7 +2170,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       if (!models.length) return { block: true, reason: 'The configured worker model is not eligible for this assignment.' };
       installChain(ctx, eligible, evaluation.config);
       // Dispatch refreshes this phase's admission without starting a new phase.
-      recordAdmission(evaluation, eligible, admittedRouting?.escalationDeclined);
+      recordAdmission(evaluation, eligible, admittedRouting?.escalationDeclined, { childRefresh: true });
       recordPotentialAuthors(ctx, evaluation);
       if (dispatches.has(key)) throw new Error('A child dispatch with this native identity is already pending.');
       const group = childContract?.ownerGroup ?? ownerGroup;
@@ -2006,26 +2214,56 @@ export function registerFlowExtension(pi, dependencies = {}) {
     // flag across a phase change, session restore, or another model response.
     reviewerCall = undefined;
     const [call] = calls;
+    if (rejectMixedGroup) {
+      rejectMixedGroup = false;
+      if (calls.length !== 1 || call.name !== 'flow_stage') {
+        failClosed(ctx, new Error('Expected flow_stage alone after the rejected group. Inspect this turn before retrying.'));
+        return;
+      }
+    }
     if (main(ctx) && stage === 'review' && calls.length === 1 && call.name === 'flow_task'
       && call.arguments?.action === 'finish' && typeof call.id === 'string' && call.id
       && event.message.role === 'assistant' && event.message.stopReason === 'toolUse') {
       reviewerCall = { id: call.id, admission: admittedRouting, modelId: `${event.message.provider}/${event.message.model}` };
     }
     if (calls.length > 1 && calls.some(call => ['flow_stage', 'flow_task'].includes(call.name))) {
-      // Native tool_call hooks run during argument preparation. The finalized
-      // message hook is still before dispatch, so it can fence the whole batch.
+      // The pinned host finalizes the message before tool authorization.
+      // It can rewrite duplicate call IDs, so fence the entire group rather
+      // than keying the rejections by a provider-supplied call ID.
+      if (!mixedStageUsed && main(ctx) && sameSession(ctx) && !stopped && !blockedReason && !preflightInterrupted &&
+          !historyReconcile && !pendingCompletion && !changingPhase && !liveChildren(ownedProject) &&
+          event.message.role === 'assistant' && event.message.stopReason === 'toolUse' &&
+          admittedRouting?.modelIds.includes(`${event.message.provider}/${event.message.model}`) &&
+          calls.filter(c => c.name === 'flow_stage').length === 1 &&
+          calls.every(c => c.name === 'flow_stage' || MIXED_READS.has(c.name))) {
+        rejectMixedGroup = true;
+        mixedStageUsed = true;
+        checkpoint(ctx, last.config);
+        return;
+      }
       failClosed(ctx, new Error('Call flow_stage or flow_task alone before other tools; retry the transition in its own response.'));
     }
   });
 
   pi.on('tool_call', (event, ctx) => {
     if (connectOnly) return { block: true, reason: connectReason };
+    if (rejectMixedGroup) return { block: true, reason: separateStage };
     if (!sameSession(ctx) || stopped || blockedReason || preflightInterrupted || historyReconcile) {
       return { block: true, reason: blockedReason ?? 'The flow is stopped or its session changed; resume it at a controlled boundary.' };
     }
     const allowed = childContract?.allowedTools;
     if (allowed && !allowed.includes(event.toolName)) {
       return { block: true, reason: 'This tool is outside the worker assignment. Return the result with your allowed tools.' };
+    }
+    if (event.toolName === 'web_search') {
+      return { block: true, reason: 'Native web search can bypass subscription admission. Read a known source directly instead.' };
+    }
+    // The pinned URL reader can silently select a Grok model for these
+    // sites, even when the active provider is unrelated to xAI.
+    if (['read', 'fetch'].includes(event.toolName) &&
+        /https?:\/{1,2}(?:[^\s/@]*@)?(?:(?:www|mobile)\.)?(?:x|twitter)\.com(?=[/:?#\s]|$)/iu.test(
+          event.input?.path ?? event.input?.url ?? '')) {
+      return { block: true, reason: 'The X URL reader can invoke a model outside the admitted chain.' };
     }
     const agentMessage = event.toolName === 'write' && typeof event.input?.path === 'string' && /^agent:\/\//iu.test(event.input.path.trim());
     if ((batchUsed && event.toolName === 'task') || ((allowed || last?.config.omp?.singleTaskBatch) && agentMessage)) {
@@ -2176,6 +2414,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     // running. Only join an admitted report. A finish request on its own
     // cannot authorize completion. The agent_end handler owns error handling.
     if (committingReport && sameSession(ctx)) await committingReport.catch(() => {});
+    if (terminalPolicy && sameSession(ctx)) await terminalPolicy.catch(() => {});
     generation++;
     ctx.abort();
     try {

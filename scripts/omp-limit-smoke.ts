@@ -20,6 +20,7 @@ const { listLeftoverProcesses } = await import('@oh-my-pi/pi-coding-agent/exec/s
 const { ModelRegistry } = await import('@oh-my-pi/pi-coding-agent/config/model-registry');
 const local = (file: string) => import(pathToFileURL(join(process.env.AI_SETUP_REPO_ROOT!, 'src', file)).href);
 const { registerFlowExtension, NATIVE_HINT_QUARANTINE } = await local('omp-adapter.mjs');
+const { guardedOptions } = await local('request-policy.mjs');
 const { validateConfig } = await local('config.mjs');
 const { attachProject } = await local('project.mjs');
 const { saveProjectTask, listProjectTasks } = await local('task-store.mjs');
@@ -52,10 +53,13 @@ const cases = [
   { scenario: 'throttle-retry', error: 'rate', policy: 'any', expected: 'same-model', single: true },
   { scenario: 'throttle-persistent', error: 'rate', policy: 'any', expected: 'both-errors', single: true },
   { scenario: 'cancel-wait', error: 'window', policy: 'any', expected: 'cancel-retry', single: true },
+  { scenario: 'revoked-retry', error: 'rate', policy: 'any', expected: 'revoked', single: true },
+  { scenario: 'revoked-fallback', error: 'quota', policy: 'any', expected: 'revoked' },
   { scenario: 'auth', error: 'auth', policy: 'any', expected: 'both-errors' },
   { scenario: 'auth-usage-only', error: 'auth', policy: 'usage-limit', expected: 'stop-error' },
   { scenario: 'server', error: 'service', policy: 'any', expected: 'fallback' },
   { scenario: 'interrupt', error: 'stream', policy: 'any', expected: 'stop-error' },
+  { scenario: 'invalid_prompt', error: 'invalid', policy: 'any', expected: 'invalid-prompt' },
 ] as const;
 const failuresByKind = {
   window: [429, 'usage_limit_reached', 'You have hit your usage limit. Try again in 1 second.'],
@@ -63,6 +67,7 @@ const failuresByKind = {
   rate: [429, 'rate_limit_exceeded', 'Rate limit reached for requests per minute'],
   auth: [401, 'invalid_api_key', 'Invalid fixture authentication'],
   service: [503, 'server_error', 'Fixture service unavailable'],
+  invalid: [400, 'invalid_prompt', 'invalid_prompt: fixture prompt is invalid'],
 } as const;
 try {
   for (const item of cases) {
@@ -79,6 +84,8 @@ try {
     const task = await saveProjectTask(cwd, { title: 'Limit fixture', body: 'Agreed scope: one controlled offline request.', section: 'Сейчас' });
     const baseline = await listProjectTasks(cwd);
     const attempts: string[] = [];
+    const dispatches: string[] = [];
+    let fetches = 0;
     const sentAt: number[] = [];
     let clock = Date.now();
     let exhausted = false;
@@ -90,6 +97,7 @@ try {
         remainingFraction: blocked(i) ? 0 : i === 0 ? 0.9 : 0.8 }],
     })) });
     const events: any[] = [];
+    const modelsAfterFirstSend: Array<string | undefined> = [];
     const runtimeErrors: unknown[] = [];
     let interruptedStream: ReadableStreamDefaultController<Uint8Array> | undefined;
     let partialSeen = false;
@@ -101,6 +109,7 @@ try {
     lookup('retry.fallbackChains')!.override(settings, NATIVE_HINT_QUARANTINE.retry.fallbackChains);
     const registry = new ModelRegistry(auth, join(base, `models-${scenario}.yml`), { settings, ignoreLocalModelConfig: true });
     const fakeFetch: typeof fetch = async (input, init) => {
+      fetches++;
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
       assert.equal(url.protocol, 'https:');
       assert.equal(url.hostname, 'fixture.invalid');
@@ -111,6 +120,12 @@ try {
       attempts.push(body.model);
       sentAt.push(performance.now());
       assert.ok(attempts.length <= 8, 'Native retries must remain bounded');
+      if (expected === 'revoked' && attempts.length === 1) {
+        // A fresh quota report will disqualify even the reserve between
+        // the first 429 and the next native request, inside this prompt.
+        clock++;
+        exhausted = true;
+      }
       if (error === 'stream') {
         const first = `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', choices: [{ index: 0,
           delta: { role: 'assistant', content: 'partial fixture output' }, finish_reason: null }] })}\n\n`;
@@ -141,13 +156,15 @@ try {
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 1024 }],
         // Use OMP's actual OpenAI HTTP parser while bounding transport retries.
         streamSimple: (model, context, options) => streamOpenAICompletions(model, context,
-          { ...options, maxHttpAttempts: 1, fetch: fakeFetch }),
+          guardedOptions(model, { ...options, fetch: fakeFetch })),
       });
     }
     let adapter: any, context: any;
     const factory = (pi: any) => {
+      pi.events.on('ai-setup:dispatch', ({ model }: { model: string }) => dispatches.push(model));
       pi.on('before_agent_start', (_event: any, ctx: any) => { if (ctx.agent.kind === 'main') context = ctx; });
       adapter = registerFlowExtension(pi, { lookup, getSettingsScope: () => findScopedSettings(),
+        guardedProviders: new Set(providers),
         inspectNativeProcesses: (id: string) => listLeftoverProcesses(id, heldShellProcesses(id), []),
         loadConfig: async () => scenarioConfig, now: () => clock, readUsage,
         lifecycle: {
@@ -167,6 +184,7 @@ try {
       cacheWarming: 'off', deferHintCompression: true, autoTitle: false });
     session.subscribe(event => {
       events.push(event);
+      if (event.type === 'model_changed' && attempts.length) modelsAfterFirstSend.push(session.model?.id);
       if (scenario === 'cancel-wait' && event.type === 'auto_retry_start') {
         // Abort only retry sleep, once the native session owns its timer.
         setTimeout(() => session.abortRetry(), 5);
@@ -185,20 +203,60 @@ try {
       const messages = session.messages.filter(message => message.role === 'assistant');
       const last = messages.at(-1);
       const status = adapter.status(context);
-      assert.equal(status.status, 'selected');
+      if (expected !== 'invalid-prompt') assert.equal(status.status, expected === 'revoked' ? 'waiting' : 'selected', scenario);
       const tasks = await listProjectTasks(cwd);
       assert.equal(tasks.activeTaskId, task.id);
       assert.deepEqual(tasks.activeTask, baseline.activeTask, 'The same task contract survives recovery');
       assert.equal(status.completionPending, false);
-      const owner = (await state.readState(directory)).projects[cwd];
+      let owner = (await state.readState(directory)).projects[cwd];
+      if (expected === 'invalid-prompt') {
+        // agent_end maintenance runs asynchronously after the native event.
+        // Observe the state transition itself, not just the error response.
+        const deadline = Date.now() + 5000;
+        while ((!owner || owner.status !== 'paused' || owner.drained !== true) && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          owner = (await state.readState(directory)).projects[cwd];
+        }
+      }
       assert.equal(owner.taskId, task.id);
       assert.equal(owner.ownerId, session.sessionManager.getSessionId());
-      assert.equal(owner.status, 'running');
+      assert.equal(owner.status, expected === 'revoked' ? 'waiting' : expected === 'invalid-prompt' ? 'paused' : 'running');
       assert.equal(owner.stage, 'plan');
       const failures = events.filter(event => event.type === 'message_end' && event.message?.role === 'assistant'
         && event.message.stopReason === 'error').map(event => event.message);
       const retries = events.filter(event => event.type === 'auto_retry_start');
       const endRetry = events.find(event => event.type === 'auto_retry_end');
+      assert.equal(fetches, attempts.length);
+      assert.deepEqual(dispatches, attempts);
+      if (expected === 'invalid-prompt') {
+        assert.deepEqual(scenarioConfig.models.filter(model => model.tier === 'strong').map(model => model.modelId),
+          ['primary', 'fallback']);
+        assert.equal(scenarioConfig.omp.fallbackOn, 'any');
+        assert.ok(events.some(event => event.type === 'agent_end'), 'The owner stop follows the native agent_end');
+        assert.equal(owner.drained, true);
+        assert.match(owner.reason ?? '', /invalid_prompt/u);
+        assert.deepEqual(attempts, ['primary'], 'Malformed prompt never reaches the reserve');
+        assert.deepEqual(modelsAfterFirstSend.filter(model => model === 'fallback'), [], 'No switch to the reserve');
+        assert.equal(session.model?.id, 'primary');
+        assert.equal(failures.length, 1);
+        assert.equal(failures[0]?.errorStatus, 400);
+        assert.match(failures[0]?.errorMessage ?? '', /invalid_prompt/u);
+        assert.deepEqual(runtimeErrors, []);
+        results[scenario] = { attempts: [...attempts], observedErrorStatuses: [400], terminal: owner.status,
+          category: 'invalid_prompt', drained: true, fallbackSwitches: 0, retryEvents: retries.length,
+          activeTaskAndOwner: 'preserved' };
+        continue;
+      }
+      if (expected === 'revoked') {
+        assert.deepEqual(attempts, ['primary']);
+        assert.equal(retries.length, 1);
+        assert.equal(failures[0]?.errorStatus, 429);
+        assert.equal(owner.quotaWait, true);
+        assert.deepEqual(status.admittedRouting.modelIds, []);
+        assert.deepEqual(runtimeErrors, []);
+        results[scenario] = { attempts, retryEvents: retries.length, terminal: owner.status, callsAfterRevocation: 0 };
+        continue;
+      }
       const cancelled = expected === 'cancel-retry';
       const expectedAttempts = expected === 'stop-error' || cancelled ? ['primary'] : ['primary', single ? 'primary' : 'fallback'];
       assert.deepEqual(attempts, expectedAttempts, scenario);
@@ -259,7 +317,11 @@ try {
         results.afterExhaustion = { afterHttp: owner.status, withZeroUsage: 'waiting',
           callsWhileWaiting: 0, afterFreshUsage: resumed.status, recoveredModel: attempts.at(-1) };
       }
-    } finally { await session.dispose(); auth.close(); }
+    } finally {
+      await session.dispose();
+      auth.close();
+      if (expected === 'invalid-prompt') assert.deepEqual(runtimeErrors, []);
+    }
     assert.deepEqual(runtimeErrors, []);
   }
 } finally { await rm(base, { recursive: true, force: true }); }

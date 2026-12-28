@@ -6,6 +6,18 @@ import { tmpdir } from 'node:os';
 import { comparePairs, digest, fingerprint, here, nextSlot, plan, promptFile, secondTaskBudget, slots } from '../scripts/eval/paired-plan.mjs';
 import { phaseChecks, report, reviewedTasks, summarizeByVariant, verdict } from '../scripts/eval/paired-report.mjs';
 import { inputSnapshot, phaseEvidence, quotaEvidence, retainedRequirements } from '../scripts/eval/paired-evidence.mjs';
+import { mayRefresh } from '../scripts/eval/paired-turns.mjs';
+
+test('the paired runner only refreshes a drained quota wait in its own phase and budget', () => {
+  const owner = { taskId: 'TASK-001', status: 'waiting', drained: true, quotaWait: true };
+  assert.equal(mayRefresh(owner, 1, 0), true);
+  assert.equal(mayRefresh(owner, 1, 2), false);
+  assert.equal(mayRefresh(owner, 2, 0), false);
+  for (const change of [{ drained: false }, { status: 'paused' }, { quotaWait: false }, { interruptionSignal: 'SIGTERM' },
+    { completionReconcile: true }, { stopIntent: 'cancelled' }]) {
+    assert.equal(mayRefresh({ ...owner, ...change }, 1, 0), false);
+  }
+});
 import { checkPreflight } from '../scripts/eval/paired-herdr.mjs';
 
 const complete = () => slots.map(slot => ({

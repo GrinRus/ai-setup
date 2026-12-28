@@ -91,6 +91,27 @@ test('one permit grants one send, and the snapshot is detached from mutable exte
   assert.equal(dispatches, 1);
 });
 
+test('a queued send observes owner loss, the session signal and the HTTP signal before using its only permit', async () => {
+  for (const reason of ['owner', 'session', 'http']) {
+    let active = true, sent = 0, dispatches = 0;
+    const session = new AbortController(), http = new AbortController();
+    const guarded = guardedOptions(model, { signal: session.signal, fetch: () => sent++, onPayload(value) {
+      approvePayload(value, model, () => active, () => dispatches++, async (send, signal) => {
+        await Promise.resolve();
+        if (reason === 'owner') active = false;
+        else (reason === 'session' ? session : http).abort();
+        assert.equal(signal.aborted, reason !== 'owner');
+        return send();
+      });
+    } });
+    await guarded.onPayload(payload(), model);
+    await assert.rejects(guarded.fetch('https://fixture.invalid', { signal: http.signal }), /fresh admission/);
+    assert.throws(() => guarded.fetch(), /fresh admission/);
+    assert.equal(sent, 0);
+    assert.equal(dispatches, 0);
+  }
+});
+
 test('replacements, mutation, replay, timeout, lost owner and cancellation stop before transport', async () => {
   let calls = 0;
   const fetch = () => { calls++; };

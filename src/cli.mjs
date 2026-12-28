@@ -7,13 +7,15 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
+import { inspectBuild } from './build-info.mjs';
 import { initProject, loadProjectContext, attachProject } from './project.mjs';
 import { runCheck, verifyEvidence } from './evidence.mjs';
 import { buildRequest, DEFAULT_STAGES, loadConfig } from './config.mjs';
 import { buildStageRequest, buildWorkRequest, deriveWorkPlan, normalizeWorkAssessment, WORK_PRESETS } from './work-planning.mjs';
 import { NATIVE_HINT_QUARANTINE } from './omp-adapter.mjs';
 import { selectModel } from './routing.mjs';
-import { markInterruptedRecovery, readState, recoveryCandidates } from './state.mjs';
+import { markInterruptedRecovery, readState, recoveryCandidates, setPriority } from './state.mjs';
+import { createDispatcher, inspectQueue } from './dispatch.mjs';
 import { findExecutable, inspectInstallation, resolveProfilePath, runtimeInstallAction, setupProfile } from './installation.mjs';
 import { createJournal, inspectCrash, maxRestarts } from './operation-journal.mjs';
 import { confirmOmpDrain } from './omp-drain.mjs';
@@ -43,6 +45,8 @@ const schemas = {
   check: { positionals: 1, flags: { task: 'value', timeout: 'value' }, passthrough: true },
   verify: { positionals: 1, flags: { evidence: 'value', task: 'value' } },
   state: { positionals: 0, flags: { directory: 'value' } },
+  queue: { positionals: 0, flags: { directory: 'value' } },
+  priority: { positionals: 1, flags: { value: 'value', directory: 'value' } },
   start: { positionals: 1, flags: { config: 'value', stage: 'value', work: 'value', assessment: 'value', 'dry-run': 'boolean', 'no-auto-recover': 'boolean', supervise: 'boolean', 'poll-seconds': 'value' }, passthrough: true },
   watch: { positionals: 1, flags: { config: 'value', 'poll-seconds': 'value', pause: 'boolean', cancel: 'boolean', revision: 'value' }, passthrough: true },
 };
@@ -50,7 +54,7 @@ const schemas = {
 const help = `ai-setup — local subscription workflow
 
 Usage:
-  ai-setup --version
+  ai-setup --version [--json]
   ai-setup setup [--config profile.json]
   ai-setup attach [project] [--require-check "npm test"] [--apply]
   ai-setup connect [project] [--config profile.json] [--dry-run]
@@ -64,6 +68,8 @@ Usage:
   ai-setup check [project] [--task ID] [--timeout milliseconds] -- <executable> [args...]
   ai-setup verify [project] --evidence report.json [--task ID]
   ai-setup state [--directory path]
+  ai-setup queue [--directory path]
+  ai-setup priority <project> --value 0..100 [--directory path]
   ai-setup start [project] [--config profile.json] [--stage plan] [--work preset | --assessment work.json] [--dry-run] [--no-auto-recover] [-- <omp args...>]
   ai-setup start [project] --supervise [--poll-seconds N] [--config profile.json] -- --print [options] -- <message>
   ai-setup watch [project] [--poll-seconds N] [--config profile.json] [-- --print <same options>]
@@ -97,7 +103,10 @@ check runs the executable you supply; its own behavior and external calls remain
 
 function parse(argv) {
   if (!argv.length || ['--help', '-h', 'help'].includes(argv[0])) return { help: true };
-  if (argv.length === 1 && ['--version', '-v', 'version'].includes(argv[0])) return { version: true };
+  if (['--version', '-v', 'version'].includes(argv[0])) {
+    if (argv.length === 1) return { version: true };
+    if (argv.length === 2 && argv[1] === '--json') return { version: true, versionJson: true };
+  }
   const command = argv[0];
   const schema = Object.hasOwn(schemas, command) ? schemas[command] : null;
   if (!schema) throw new Error(`Unknown command: ${command}. Use --help.`);
@@ -224,7 +233,10 @@ async function setup(flags) {
 }
 
 async function doctor(root, flags) {
-  const [installation, profile] = await Promise.all([inspectInstallation(), inspectProfile(configPath(flags))]);
+  const [installation, profile, build] = await Promise.all([
+    inspectInstallation(), inspectProfile(configPath(flags)), inspectBuild().catch(() => undefined),
+  ]);
+  installation.aiSetup = build ?? { build: null, issue: 'build_inspection_failed' };
   const result = {
     status: 'needs_setup', installation, profile, project: {}, task: {},
     nextActions: [],
@@ -543,7 +555,7 @@ async function monitor(root, flags, forwarded, original) {
     }
     return await watchProject({ root, config, journal, digest, ompPath, version: omp.packageVersion,
       pollMs: seconds * 1000, signal,
-      probe: async options => (await import('./wake-usage.mjs')).probeWake(options),
+      probe: async options => (await import('./wake-usage.mjs')).probeWake({ ...options, dispatcher: createDispatcher() }),
       launch: disk => launchOmp(root, profile, disk.saved.stage, extensions, args,
         { assessment: disk.saved.workAssessment, disk: { ...disk, signal, digest } }),
     });
@@ -565,7 +577,11 @@ function pollSeconds(flags) {
 async function main(argv) {
   const parsed = parse(argv);
   if (parsed.help) { process.stdout.write(help); return 0; }
-  if (parsed.version) { process.stdout.write(`ai-setup/${JSON.parse(await readFile(packageFile, 'utf8')).version}\n`); return 0; }
+  if (parsed.version) {
+    if (parsed.versionJson) print(await inspectBuild());
+    else process.stdout.write(`ai-setup/${JSON.parse(await readFile(packageFile, 'utf8')).version}\n`);
+    return 0;
+  }
   const { command, flags, positionals, passthrough } = parsed;
   const root = path.resolve(positionals[0] ?? '.');
   if (command === 'setup') return setup(flags);
@@ -657,6 +673,17 @@ async function main(argv) {
     const result = await verifyEvidence({ root: context.root, evidence, taskId: context.active.id });
     print(result);
     return result.valid ? 0 : 2;
+  }
+  if (command === 'queue') {
+    print(await inspectQueue(flags.directory ? path.resolve(flags.directory) : undefined));
+    return 0;
+  }
+  if (command === 'priority') {
+    if (!/^(?:0|[1-9]\d?|100)$/.test(flags.value ?? '')) throw new Error('Supply --value from 0 to 100.');
+    const { state, result } = await setPriority({ directory: flags.directory ? path.resolve(flags.directory) : undefined,
+      project: root, priority: Number(flags.value) });
+    print({ project: result.project, priority: result.priority, revision: state.revision });
+    return 0;
   }
   if (command === 'state') {
     const state = await readState(flags.directory ? path.resolve(flags.directory) : undefined);

@@ -74,8 +74,8 @@ export function hasGuardedTransport(payload, model) {
   return Boolean(expected && expected.id === model?.id && expected.provider === model?.provider);
 }
 const digest = value => createHash('sha256').update(value).digest('hex');
-export function approvePayload(payload, model, isCurrent, onDispatch) {
-  permits.set(payload, { id: model.id, provider: model.provider, isCurrent, onDispatch, hash: digest(JSON.stringify(payload)) });
+export function approvePayload(payload, model, isCurrent, onDispatch, withSlot) {
+  permits.set(payload, { id: model.id, provider: model.provider, isCurrent, onDispatch, withSlot, hash: digest(JSON.stringify(payload)) });
 }
 
 export function blockedPayload() {
@@ -110,9 +110,15 @@ export function guardedOptions(model, options = {}) {
     fetch(...args) {
       const permit = authorized;
       authorized = undefined;
-      if (!permit?.isCurrent() || options.signal?.aborted) throw new Error('Request requires a fresh admission.');
-      try { permit.onDispatch?.(permit.id); } catch { /* An observer cannot grant admission. */ }
-      return send(...args);
+      const signals = [options.signal, args[1]?.signal, args[0]?.signal].filter(Boolean);
+      const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+      if (!permit?.isCurrent() || signal?.aborted) throw new Error('Request requires a fresh admission.');
+      const dispatch = () => {
+        if (!permit.isCurrent() || signal?.aborted) throw new Error('Request requires a fresh admission.');
+        try { permit.onDispatch?.(permit.id); } catch { /* An observer cannot grant admission. */ }
+        return send(...args);
+      };
+      return permit.withSlot ? permit.withSlot(dispatch, signal) : dispatch();
     },
   };
 }

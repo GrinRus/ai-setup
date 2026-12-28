@@ -146,6 +146,7 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
     exhaustedWindows.push({ key, observed, expired, reset: reset !== undefined && reset > now ? reset : undefined,
       reason: `${label}: confirmed exhausted.` });
     if (expired) {
+      expiredWindow = true;
       expiredResets.push(reset);
       unknown = true;
       reasons.push(`${label}: reset time passed; a new observation is required.`);
@@ -217,6 +218,7 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
     }
     if (reset !== undefined && reset <= now) {
       unknown = true;
+      expiredWindow = true;
       if (validObservation && observed < reset) expiredResets.push(reset);
       reasons.push(`${window.id}: reset time passed; a new observation is required.`);
     }
@@ -252,10 +254,41 @@ function inspectSnapshot(snapshot, model, now, maxAge) {
   };
 }
 
+// Legacy plan keys include the plan catalog. Equal scope lets us identify a
+// changed account from those keys; a catalog expansion alone does not.
+function catalogScope(snapshot) {
+  const ids = new Set(['openai-codex:primary', 'openai-codex:secondary',
+    'openai-codex:meter:chat', 'openai-codex:subscription:chat']);
+  const scopes = unique((Array.isArray(snapshot.windows) ? snapshot.windows : [])
+    .filter(window => object(window) && ids.has(window.id) && window.catalogPlan !== false &&
+      strings(window.modelIds) && window.modelIds.length)
+    .map(window => JSON.stringify(unique(window.modelIds).sort())));
+  return scopes.length === 1 ? scopes[0] : undefined;
+}
+
 export function quotaForModel(model, quotas, now, maxAge) {
   if (!Array.isArray(quotas)) return { state: 'unknown', reasons: ['Quota snapshot collection is malformed.'] };
   const matching = quotas.filter(snapshot => object(snapshot) && snapshot.poolId === model.poolId);
   if (!matching.length) return { state: 'unknown', reasons: ['No quota observation for this shared pool.'] };
+  // A pool name is a local credential slot, not proof that the underlying
+  // subscription stayed the same. A known identity change is a hard veto even
+  // when unknown usage is otherwise permitted.
+  const attributed = matching.filter(snapshot => {
+    const observed = instant(snapshot.observedAt);
+    return string(snapshot.source) && observed !== undefined && observed <= now;
+  });
+  const accounts = new Set(attributed.filter(snapshot => string(snapshot.planAccountKey)).map(snapshot => snapshot.planAccountKey));
+  const plansByScope = new Map();
+  for (const snapshot of attributed) {
+    const scope = catalogScope(snapshot);
+    if (!scope || !string(snapshot.planKey)) continue;
+    if (!plansByScope.has(scope)) plansByScope.set(scope, new Set());
+    plansByScope.get(scope).add(snapshot.planKey);
+  }
+  if (attributed.some(snapshot => snapshot.planIdentityConflict === true) || accounts.size > 1 ||
+      [...plansByScope.values()].some(plans => plans.size > 1)) {
+    return { state: 'blocked', reasons: ['Quota plan identity changed within this shared pool; attribution must be resolved.'] };
+  }
   const reports = matching.map(snapshot => inspectSnapshot(snapshot, model, now, maxAge));
   const valid = reports.filter(report => report.observed !== undefined && report.observed <= now);
   if (!valid.length) return { state: 'unknown', reasons: unique(reports.flatMap(report => report.reasons)) };
@@ -323,7 +356,7 @@ export function quotaForModel(model, quotas, now, maxAge) {
  * Returns eligible fallback candidates in that order; shared pools are never
  * added together. Exhausted models are rejected even when observations are old.
  */
-export function selectModel({ models, quotas = [], request = {}, policy = {}, now = Date.now() } = {}) {
+export function selectModel({ models, quotas = [], request = {}, policy = {}, now = Date.now(), sharedBlocked = [] } = {}) {
   const fail = reason => ({ status: 'blocked', selected: null, candidates: [], rejected: [], reason });
   const error = requestError(request, policy, now);
   if (error) return fail(error);
@@ -347,7 +380,10 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
       rejected.push({ modelId: string(model?.id) ? model.id : '<invalid-model>', reasons: errors });
       continue;
     }
-    const quota = quotaForModel(model, quotas, now, maxAge);
+    const local = quotaForModel(model, quotas, now, maxAge);
+    const quota = sharedBlocked.includes(model.id) && local.state !== 'blocked'
+      ? { state: 'blocked', reasons: ['Another session observed an unresolved limit for this subscription.'] }
+      : local;
     if (quota.state === 'blocked' || (quota.state === 'unknown' && policy.allowUnknown === false)) {
       const reasons = [...quota.reasons];
       if (quota.state === 'unknown') reasons.push('Policy disallows running with unknown quota.');

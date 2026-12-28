@@ -65,14 +65,27 @@ function identityMatches(report, binding) {
 // Only an unambiguous native plan may share recent observations between two
 // partial reads. A pool name can survive a change of login or configuration.
 function planIdentity(report, binding, models) {
-  if (binding.provider !== 'openai-codex' || binding.windows) return;
+  const nativePlan = binding.provider === 'openai-codex' && !binding.windows;
+  // Explicit account bindings can establish an identity for other providers
+  // too. identityMatches has already required that the report confirms it.
+  if (!nativePlan && !text(binding.accountId)) return;
   const credentials = credentialIds(report);
   if (credentials.length > 1) return;
   const account = report.metadata?.accountId ?? report.limits.find(l => l?.scope?.accountId)?.scope.accountId;
   const plan = models.filter(m => m.quotaScope === 'plan').map(m => m.id).sort();
-  if (!plan.length || !account && !credentials.length) return;
-  return createHash('sha256').update(JSON.stringify([binding.poolId, binding.accountId, binding.credentialId,
-    binding.source, credentials, account, models[0].accountId, plan])).digest('hex');
+  if (nativePlan && (!plan.length || !account && !credentials.length)) return;
+  const identity = [binding.poolId, binding.accountId, binding.credentialId,
+    binding.source, credentials, account, models[0].accountId];
+  // Keep the catalog-bound key for combining complementary windows. A second
+  // digest establishes account continuity even when the catalog grows. With
+  // a pinned account, optional extra credential metadata may appear or vanish;
+  // only an explicitly pinned credential identifies a slot in that case.
+  const accountIdentity = [binding.provider, binding.poolId, binding.accountId, binding.credentialId,
+    binding.source, binding.accountId ? [] : credentials, account, models[0].accountId];
+  return {
+    ...(nativePlan ? { planKey: createHash('sha256').update(JSON.stringify([...identity, plan])).digest('hex') } : {}),
+    planAccountKey: createHash('sha256').update(JSON.stringify(accountIdentity)).digest('hex'),
+  };
 }
 
 function mappingFor(limit, binding, poolModels, report) {
@@ -291,6 +304,12 @@ export function normalizeUsageReports(reports, { models = [], bindings = [] } = 
       diagnostics.push({ poolId, code: 'no-attributed-report' });
       continue;
     }
+    // A single credential slot can return separately attributed accounts in
+    // one batch. That is proof of an identity conflict, not an anonymous set
+    // of positive windows that may collectively clear a prior veto.
+    const accounts = new Set(matching.flatMap(report => [report.metadata?.accountId,
+      ...report.limits.map(limit => limit?.scope?.accountId)]).filter(text));
+    const planIdentityConflict = accounts.size > 1;
     for (const report of matching) {
       const observedAt = instant(report.fetchedAt);
       if (!observedAt) {
@@ -350,9 +369,9 @@ export function normalizeUsageReports(reports, { models = [], bindings = [] } = 
       const nativeSource = report.metadata?.source;
       const validSource = nativeSource === undefined || text(nativeSource) && /^[a-z0-9-]+$/.test(nativeSource);
       if (!validSource) diagnostics.push({ poolId, code: 'invalid-report-source' });
-      const planKey = validSource && matching.length === 1 && planIdentity(report, binding, poolModels);
+      const planIdentityKeys = validSource && matching.length === 1 && planIdentity(report, binding, poolModels);
       quotas.push({ poolId, observedAt, source: validSource ? `omp:${binding.provider}${nativeSource ? `:${nativeSource}` : ''}` : '',
-        ...(planKey ? { planKey } : {}), windows });
+        ...(planIdentityKeys || {}), ...(planIdentityConflict ? { planIdentityConflict: true } : {}), windows });
     }
   }
   return { quotas, diagnostics, billingEvidence };

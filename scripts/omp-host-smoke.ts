@@ -291,7 +291,7 @@ try {
   const state = await local('state.mjs');
   const base = await realpath(await mkdtemp(join(tmpdir(), 'omp-live-quota-')));
   try {
-    for (const scenario of ['exhausted', 'missing-secondary']) {
+    for (const scenario of ['exhausted', 'missing-secondary', 'missing-subscription-chat', 'expired-secondary']) {
       const cwd = join(base, scenario), directory = join(base, scenario + '-state'), sessions = join(base, scenario + '-sessions');
       await mkdir(cwd);
       await mkdir(sessions);
@@ -326,29 +326,34 @@ try {
         quotaScope: 'plan', tier: 'standard', capabilities: ['code', 'tools'],
       }], routing: { allowUnknown: false }, omp: { usageBindings: [{ provider: 'mock', poolId: 'plan', accountId: 'fixture' }] } });
       const planKey = '1'.repeat(64), modelIds = ['mock/worker'];
-      let fraction = 0.9, observed = Date.now() - 3_000, reads = 0, missing = false, unboundRefreshes = 0;
+      let clock = Date.now();
+      const initialClock = clock;
+      let fraction = 0.9, observed = clock - 3_000, reads = 0, missing = false,
+        missingSubscription = false, unboundRefreshes = 0;
       const readUsage = async (_ctx: any, options: any) => {
         reads++;
         // Simulate an unattributable provider refresh after the secondary window
         // disappears. No other plan or unbound observation may clear the wait.
-        if (missing && options?.provider) {
+        if ((missing || missingSubscription) && options?.provider) {
           unboundRefreshes++;
           return { quotas: [], billingEvidence: [], diagnostics: [{ code: 'usage-unavailable' }] };
         }
         const observedAt = new Date(observed).toISOString();
         return { quotas: [{ poolId: 'plan', source: 'omp:openai-codex', observedAt, planKey, windows: [
           { id: 'openai-codex:primary', modelIds, catalogPlan: true, remainingFraction: fraction,
-            resetAt: new Date(Date.now() + 60_000).toISOString() },
+            resetAt: new Date(clock + 60_000).toISOString() },
           ...(!missing ? [{ id: 'openai-codex:secondary', modelIds, catalogPlan: true, remainingFraction: 0.9,
-            resetAt: new Date(Date.now() + 120_000).toISOString() }] : []),
+            resetAt: new Date(scenario === 'expired-secondary' && clock === initialClock
+              ? initialClock + 1000 : clock + 120_000).toISOString() }] : []),
           { id: 'openai-codex:meter:chat', modelIds, catalogPlan: true, exhausted: false },
+          ...(!missingSubscription ? [{ id: 'openai-codex:subscription:chat', modelIds, catalogPlan: true, exhausted: false }] : []),
         ] }], billingEvidence: [{ poolId: 'plan', source: 'omp:openai-codex', observedAt, subscription: true }],
         diagnostics: missing ? [{ poolId: 'plan', code: 'missing-expected-window' }] : [] };
       };
       const ends: any[] = [], runtimeErrors: unknown[] = [], receipts: any[] = [];
       const factory = (pi: any) => {
         registerFlowExtension(pi, {
-          liveRpc: true, initialStage: 'implement', initialWork: 'quick', lookup,
+          liveRpc: true, initialStage: 'implement', initialWork: 'quick', lookup, now: () => clock,
           getSettingsScope: () => findScopedSettings(), loadConfig: async () => config, readUsage,
           inspectNativeProcesses: (id: string) => listLeftoverProcesses(id, heldShellProcesses(id), []),
           lifecycle: {
@@ -371,8 +376,10 @@ try {
         arguments: { path: receipt, content: 'Applied once\n' } }] });
       worker.push(() => {
         fraction = scenario === 'exhausted' ? 0 : 0.9;
-        missing = scenario === 'missing-secondary';
-        observed = Date.now() - 1_000;
+        missing = scenario === 'missing-secondary' || scenario === 'expired-secondary';
+        missingSubscription = scenario === 'missing-subscription-chat';
+        if (scenario === 'expired-secondary') clock += 2_000;
+        observed = clock - 1_000;
         return { content: [{ type: 'toolCall', id: 'wait-verify', name: 'flow_stage',
           arguments: { stage: 'verify', checks: ['node --test check.mjs'] } }] };
       });
@@ -402,14 +409,16 @@ try {
         assert.equal(waiting.ownerId, manager.getSessionId());
         assert.equal(waiting.sessionPath, manager.getSessionFile());
         assert.deepEqual(receipts, [{ id: 'receipt-once', isError: false }]);
-        if (scenario === 'missing-secondary') assert.ok(unboundRefreshes > 0, 'Fixture refresh must be unattributable');
+        if (scenario !== 'exhausted') assert.ok(unboundRefreshes > 0, 'Fixture refresh must be unattributable');
         assert.equal(await readFile(receipt, 'utf8'), 'Applied once\n');
         const before = await stat(receipt, { bigint: true });
         const oldCalls = worker.calls.length, oldOwner = waiting.ownerId, oldTask = waiting.taskId;
         await new Promise(resolve => setTimeout(resolve, 25));
         fraction = 0.9;
         missing = false;
-        observed = Date.now();
+        missingSubscription = false;
+        clock = Math.max(clock, Date.now()) + 1000;
+        observed = clock;
         await session.prompt('/flow-resume --revision ' + snapshot.revision + ' --refresh-usage');
         const resumed = (await state.readState(directory)).projects[cwd];
         assert.equal(resumed.status, 'running', JSON.stringify({ resumed, ends, runtimeErrors: runtimeErrors.map(String) }));

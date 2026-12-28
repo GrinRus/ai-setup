@@ -4,6 +4,7 @@ import { findScopedSettings } from '@oh-my-pi/pi-coding-agent/config/settings';
 import { heldShellProcesses } from '@oh-my-pi/pi-coding-agent/exec/bash-executor';
 import { listLeftoverProcesses } from '@oh-my-pi/pi-coding-agent/exec/session-processes';
 import { registerFlowExtension } from '../../src/omp-adapter.mjs';
+import { createDispatcher } from '../../src/dispatch.mjs';
 import { guardedOptions } from '../../src/request-policy.mjs';
 
 const completionsProviders = ['zai', 'alibaba-token-plan', 'kimi-code', 'kimi-code-global'];
@@ -53,6 +54,7 @@ export default function aiSetup(pi: ExtensionAPI) {
   }
   registerFlowExtension(pi, {
     lookup,
+    dispatcher: managed ? createDispatcher() : undefined,
     guardedProviders: managed ? new Set(['openai-codex', ...completionsProviders]) : new Set(),
     launchMode: JSON.parse(process.env.AI_SETUP_REQUEST_MODE || '{}'),
     // OMP wraps event, command and tool execution in the owning session's async scope.

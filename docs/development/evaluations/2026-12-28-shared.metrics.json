@@ -1,0 +1,420 @@
+{
+  "date": "2026-12-28",
+  "installation": {
+    "name": "ai-setup",
+    "version": "0.5.0",
+    "build": {
+      "algorithm": "sha256",
+      "digest": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432"
+    }
+  },
+  "omp": "19.3.0",
+  "provider": "openai-codex",
+  "billing": "subscription",
+  "models": [
+    "gpt-6-luna",
+    "gpt-6.3-astra"
+  ],
+  "effort": "low",
+  "serviceTier": "none",
+  "allowUnknown": false,
+  "gates": [
+    {
+      "id": "X02",
+      "mode": "veto",
+      "herdrSessions": 2,
+      "parallelLimit": 1,
+      "maxOccupied": 1,
+      "remaining": 0,
+      "order": [
+        "old"
+      ],
+      "requests": [
+        {
+          "role": "old",
+          "model": "gpt-6.3-astra",
+          "waitMs": 19,
+          "http": 200,
+          "answerCorrect": true,
+          "totalTokens": 4194
+        }
+      ],
+      "injected": "primary=0",
+      "cacheOlderByMs": 8616,
+      "blockedBeforeRefresh": true,
+      "drainedBoth": true,
+      "resumedOriginalSession": true
+    },
+    {
+      "id": "X03",
+      "mode": "kill",
+      "herdrSessions": 2,
+      "parallelLimit": 1,
+      "maxOccupied": 1,
+      "remaining": 0,
+      "order": [
+        "victim",
+        "early"
+      ],
+      "requests": [
+        {
+          "role": "victim",
+          "model": "gpt-6-luna",
+          "waitMs": 15,
+          "http": 200,
+          "answerCorrect": null,
+          "totalTokens": null
+        },
+        {
+          "role": "early",
+          "model": "gpt-6.3-astra",
+          "waitMs": 2977,
+          "http": 200,
+          "answerCorrect": true,
+          "totalTokens": 4191
+        }
+      ],
+      "signal": "SIGKILL",
+      "ownerExit": 137,
+      "detectionMs": 864,
+      "reportAfterDetectionMs": 41,
+      "dispatchAfterDeathMs": 1646
+    },
+    {
+      "id": "X04",
+      "mode": "priority",
+      "herdrSessions": 3,
+      "parallelLimit": 1,
+      "maxOccupied": 1,
+      "remaining": 0,
+      "order": [
+        "holder",
+        "late",
+        "early"
+      ],
+      "requests": [
+        {
+          "role": "holder",
+          "model": "gpt-6-luna",
+          "waitMs": 14,
+          "http": 200,
+          "answerCorrect": true,
+          "totalTokens": 4188
+        },
+        {
+          "role": "late",
+          "model": "gpt-6.3-astra",
+          "waitMs": 3427,
+          "http": 200,
+          "answerCorrect": true,
+          "totalTokens": 4190
+        },
+        {
+          "role": "early",
+          "model": "gpt-6-luna",
+          "waitMs": 6554,
+          "http": 200,
+          "answerCorrect": true,
+          "totalTokens": 4189
+        }
+      ],
+      "earlyPriority": 0,
+      "latePriority": 80
+    },
+    {
+      "id": "X04",
+      "mode": "fifo",
+      "herdrSessions": 3,
+      "parallelLimit": 1,
+      "maxOccupied": 1,
+      "remaining": 0,
+      "order": [
+        "holder",
+        "early",
+        "late"
+      ],
+      "requests": [
+        {
+          "role": "holder",
+          "model": "gpt-6-luna",
+          "waitMs": 12,
+          "http": 200,
+          "answerCorrect": true,
+          "totalTokens": 4191
+        },
+        {
+          "role": "early",
+          "model": "gpt-6-luna",
+          "waitMs": 6475,
+          "http": 200,
+          "answerCorrect": true,
+          "totalTokens": 4188
+        },
+        {
+          "role": "late",
+          "model": "gpt-6.3-astra",
+          "waitMs": 7594,
+          "http": 200,
+          "answerCorrect": true,
+          "totalTokens": 4189
+        }
+      ],
+      "earlyPriority": 0,
+      "latePriority": 0
+    }
+  ],
+  "rpc": [
+    {
+      "case": "expiry",
+      "requested": "individual-reset",
+      "selected": "openai-codex:primary",
+      "missing": "reset",
+      "confirmedWindows": [
+        "openai-codex:primary",
+        "openai-codex:meter:chat",
+        "openai-codex:subscription:chat"
+      ],
+      "previousAgeMs": 684,
+      "ttlMs": 300000,
+      "removed": 0,
+      "altered": 1,
+      "expired": true,
+      "waitConfirmed": true,
+      "dispatchesDuringWait": 0,
+      "sameSessionAndStage": true,
+      "restoredInOneReport": true,
+      "answerCorrect": true,
+      "receiptUnchanged": true,
+      "requests": 3,
+      "transports": 3,
+      "writes": 1,
+      "reads": 1,
+      "withheld": 1,
+      "models": [
+        "gpt-6-luna"
+      ]
+    },
+    {
+      "case": "subscription",
+      "requested": "openai-codex:subscription:chat",
+      "selected": "openai-codex:subscription:chat",
+      "subchatObserved": true,
+      "fallback": false,
+      "missing": "injected",
+      "confirmedWindows": [
+        "openai-codex:primary",
+        "openai-codex:meter:chat",
+        "openai-codex:subscription:chat"
+      ],
+      "previousAgeMs": 21912,
+      "ttlMs": 20000,
+      "removed": 1,
+      "waitConfirmed": true,
+      "dispatchesDuringWait": 0,
+      "sameSessionAndStage": true,
+      "restoredInOneReport": true,
+      "answerCorrect": true,
+      "receiptUnchanged": true,
+      "requests": 3,
+      "transports": 3,
+      "writes": 1,
+      "reads": 1,
+      "withheld": 1,
+      "models": [
+        "gpt-6-luna"
+      ]
+    },
+    {
+      "case": "prior",
+      "requested": "individual-reset",
+      "selected": "openai-codex:primary",
+      "missing": "reset",
+      "confirmedWindows": [
+        "openai-codex:primary",
+        "openai-codex:meter:chat",
+        "openai-codex:subscription:chat",
+        "openai-codex:secondary"
+      ],
+      "previousAgeMs": 1186,
+      "ttlMs": 300000,
+      "removed": 0,
+      "altered": 1,
+      "expired": true,
+      "waitConfirmed": true,
+      "dispatchesDuringWait": 0,
+      "sameSessionAndStage": true,
+      "restoredInOneReport": false,
+      "answerCorrect": true,
+      "receiptUnchanged": true,
+      "requests": 13,
+      "transports": 13,
+      "writes": 2,
+      "reads": 2,
+      "withheld": 1,
+      "firstTaskStillDone": true,
+      "secondTaskStillActive": true,
+      "priorFilesUnchanged": true,
+      "allWindowsVerified": true,
+      "windows": [
+        {
+          "id": "openai-codex:primary",
+          "positive": true,
+          "observedAfterWait": true,
+          "ageMs": 764,
+          "resetOk": true
+        },
+        {
+          "id": "openai-codex:meter:chat",
+          "positive": true,
+          "observedAfterWait": true,
+          "ageMs": 765,
+          "resetOk": true
+        },
+        {
+          "id": "openai-codex:subscription:chat",
+          "positive": true,
+          "observedAfterWait": true,
+          "ageMs": 765,
+          "resetOk": true
+        },
+        {
+          "id": "openai-codex:secondary",
+          "positive": true,
+          "observedAfterWait": false,
+          "ageMs": 33848,
+          "resetOk": true
+        }
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ]
+    }
+  ],
+  "supervised": [
+    {
+      "case": "R06",
+      "automatic": true,
+      "observers": 2,
+      "winningObservers": 1,
+      "crashes": 2,
+      "continuations": 2,
+      "diskHandoffs": 1,
+      "status": "completed",
+      "editsByFileCount": [
+        3,
+        2,
+        1
+      ],
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ]
+    },
+    {
+      "case": "Q09",
+      "automatic": true,
+      "observers": 2,
+      "winningObservers": 1,
+      "crashes": 0,
+      "continuations": 1,
+      "waitStage": "implement",
+      "resumeStage": "implement",
+      "status": "completed",
+      "editsByFileCount": [
+        3
+      ],
+      "uniqueWrites": 3,
+      "unchangedAfterWrite": true,
+      "originalDone": 1,
+      "checks": 6,
+      "models": [
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ]
+    }
+  ],
+  "usage": {
+    "scope": "Selected acceptance runs only. OMP totalTokens per completed response. Interrupted transport usage remains unknown.",
+    "byCase": [
+      {
+        "id": "X02.veto",
+        "transports": 1,
+        "knownTokens": 4194,
+        "missingUsage": 0
+      },
+      {
+        "id": "X03.kill",
+        "transports": 2,
+        "knownTokens": 4191,
+        "missingUsage": 1
+      },
+      {
+        "id": "X04.priority",
+        "transports": 3,
+        "knownTokens": 12567,
+        "missingUsage": 0
+      },
+      {
+        "id": "X04.fifo",
+        "transports": 3,
+        "knownTokens": 12568,
+        "missingUsage": 0
+      },
+      {
+        "id": "expiry",
+        "transports": 3,
+        "knownTokens": 13762,
+        "missingUsage": 0
+      },
+      {
+        "id": "subscription",
+        "transports": 3,
+        "knownTokens": 13767,
+        "missingUsage": 0
+      },
+      {
+        "id": "prior",
+        "transports": 13,
+        "knownTokens": 133405,
+        "missingUsage": 0
+      },
+      {
+        "id": "R06",
+        "transports": 15,
+        "knownTokens": 151218,
+        "missingUsage": 0
+      },
+      {
+        "id": "Q09",
+        "transports": 13,
+        "knownTokens": 138192,
+        "missingUsage": 0
+      }
+    ],
+    "transportsByModel": {
+      "gpt-6-luna": 45,
+      "gpt-6.3-astra": 11
+    },
+    "transports": 56,
+    "knownTokens": 483864,
+    "missingUsage": 1
+  },
+  "offline": {
+    "tests": 775,
+    "failed": 0,
+    "skipped": 0,
+    "packageFiles": 39
+  },
+  "limits": {
+    "liveIndependentPool": false,
+    "liveProvider429": false,
+    "naturalReset": false,
+    "kernelPidReuse": false,
+    "reboot": false
+  }
+}

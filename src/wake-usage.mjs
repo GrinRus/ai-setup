@@ -195,7 +195,7 @@ export function freshWakePools(config, result, history, billingHistory, cutoff, 
  * affirmative billing evidence available outside OMP's native auth storage.
  */
 export async function probeWake({ root, ompPath, config, saved, signal = AbortSignal.timeout(90_000),
-  now = Date.now, usageService } = {}) {
+  now = Date.now, usageService, dispatcher } = {}) {
   const fail = reason => ({ ready: false, reason });
   try {
     signal.throwIfAborted();
@@ -227,8 +227,13 @@ export async function probeWake({ root, ompPath, config, saved, signal = AbortSi
     signal.throwIfAborted();
     const at = now(), cutoff = time(saved.updatedAt);
     if (!Number.isFinite(at) || at < cutoff) return fail('invalid-clock');
+    const sharedBlocked = dispatcher ? await dispatcher.observe({ config: normalized, usage: result, signal }) : [];
+    signal.throwIfAborted();
+    if (!Array.isArray(sharedBlocked) || sharedBlocked.some(id => !okString(id))) return fail('unavailable');
+    const excluded = new Set(sharedBlocked);
     const pools = freshWakePools(normalized, result, checkpoint.quotas, checkpoint.billing, cutoff, at);
-    const catalog = normalized.models.filter(model => model.enabled && model.billing === 'subscription' && pools.has(model.poolId));
+    const catalog = normalized.models.filter(model => model.enabled && model.billing === 'subscription' &&
+      pools.has(model.poolId) && !excluded.has(model.id));
     if (!catalog.length) return fail('no-fresh-subscription');
     const quotas = [...checkpoint.quotas, ...(result.quotas ?? [])];
     const policy = { ...normalized.routing, allowUnknown: false };

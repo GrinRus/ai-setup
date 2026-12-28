@@ -117,6 +117,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     fingerprintInputs = fingerprintTaskInputs,
     selectModel = routeModel,
     readUsage = readNativeUsage,
+    dispatcher,
     now = Date.now,
     lifecycle = {},
     initialStage = process.env.AI_SETUP_STAGE ?? 'plan',
@@ -154,6 +155,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
   let last;
   let admittedRouting;
   let pendingRequestModel;
+  let activeSlot;
+  const requestUsage = new WeakMap();
   let waitingJournalStage;
   let liveWait;
   let terminalPolicy;
@@ -802,6 +805,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
     signal?.throwIfAborted();
     if (generation !== token || !sameSession(ctx)) throw new Error('Flow changed while reading quota evidence.');
     const quotas = usage.quotas ?? [];
+    const sharedBlocked = await dispatcher?.observe({ config, usage, signal });
+    signal?.throwIfAborted();
+    if (generation !== token || !sameSession(ctx)) throw new Error('Flow changed while checking shared quota.');
     const wakePools = wakeAfter === undefined ? undefined
       : freshWakePools(config, usage, quotaHistory, billingEvidence.values(), wakeAfter, now());
     quotaHistory.push(...clone(quotas));
@@ -825,7 +831,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const policy = wakePools ? { ...config.routing, allowUnknown: false } : config.routing;
     let decision = effectiveStage === 'review' && authorProvenanceUnknown
       ? { status: 'blocked', selected: null, candidates: [], rejected: [], reason: 'Author physical model identity is unknown; independent review cannot be established.' }
-      : selectModel({ models, quotas: quotaHistory, request, policy, now: now() });
+      : selectModel({ models, quotas: quotaHistory, request, policy, now: now(), sharedBlocked });
     let reviewReserve;
     let mutatingToolsBlocked = intake;
     let reservationReason;
@@ -833,7 +839,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const reviewRequest = buildWorkRequest(config, 'review', prospective.assessment, { excludePhysicalModels: [...authors] });
       const reservation = reserveIndependentReviewer({
         writeDecision: decision,
-        reviewDecision: selectModel({ models: reviewCatalog, quotas: quotaHistory, request: reviewRequest, policy, now: now() }),
+        reviewDecision: selectModel({ models: reviewCatalog, quotas: quotaHistory, request: reviewRequest, policy, now: now(), sharedBlocked }),
         reviewCapabilityDecision: selectModel({ models: reviewCatalog, quotas: [], request: reviewRequest,
           policy: { ...config.routing, allowUnknown: true }, now: now() }),
         authorPhysicalModels: [...authors], authorProvenanceUnknown,
@@ -856,6 +862,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       diagnostics: [...authCatalog.diagnostics, ...(usage.diagnostics ?? []), ...billingDiagnostics], requestedStage: effectiveStage, live };
     // A status-only poll may discover a billing disqualification too. Record
     // that evidence without claiming work, so a restart cannot erase it.
+    if (dispatcher && dispatch) requestUsage.set(last, { ...usage, history: quotaHistory });
     if (persistUsage || billingChanged) checkpoint(ctx, config, quotas);
     return last;
   }
@@ -1075,7 +1082,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         poolId, modelIds: evaluation.config.models.filter(model => model.poolId === poolId).map(model => model.id),
         quotaEvidence: !Number.isFinite(latestTime) || latestTime > now() ? 'unknown'
           : now() - latestTime > evaluation.config.routing.maxQuotaAgeMs ? 'stale' : 'fresh',
-        snapshots: clone(deduplicated.map(({ planKey, ...visible }) => visible)),
+        snapshots: clone(deduplicated.map(({ planKey, planAccountKey, ...visible }) => visible)),
       });
     }
     return {
@@ -1390,6 +1397,27 @@ export function registerFlowExtension(pi, dependencies = {}) {
     signal.throwIfAborted();
     liveWait = { token, taskRevision };
     notify(ctx, 'Quota wait confirmed in the current RPC session. Inspect /flow-resume and refresh usage before continuing.');
+  }
+
+  // An abort before OMP starts a turn may omit agent_end entirely. Recheck
+  // only this exact wait once the host is idle. No timer grants a drain.
+  function checkEarlyWait(ctx, evaluation) {
+    if (!liveRpc || journalFile || !main(ctx) || evaluation.decision.status !== 'waiting' || !ownedProject) return;
+    const token = generation;
+    const eligible = () => token === generation && last === evaluation && !liveWait && !stopped &&
+      sameSession(ctx) && !activeSlot && waitingJournalStage === stage;
+    const inspect = async attempts => {
+      if (!eligible() || terminalPolicy) return;
+      if (ctx.isIdle?.() !== true) {
+        if (attempts > 1) setTimeout(inspect, 50, attempts - 1).unref();
+        return;
+      }
+      terminalPolicy = bounded(ctx, signal => eligible() && settleLiveWait(ctx, signal));
+      try { await terminalPolicy; }
+      catch (error) { notify(ctx, reason(error), 'error'); }
+      finally { terminalPolicy = undefined; }
+    };
+    setTimeout(inspect, 25, 40).unref();
   }
   const progressJournal = (task, progress) => {
     if (splitTaskContent(task?.body ?? '').openFence) throw new Error('The task body has an unclosed code fence. Correct that task formatting in planning before appending progress.');
@@ -1955,6 +1983,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       }
       const initial = resumed ?? await evaluate(ctx, undefined, signal, { persistUsage: true });
       await applyStage(ctx, stage, signal, initial);
+      checkEarlyWait(ctx, initial);
       observeAdmission(ctx, admissionObservation(initial, quotaHistory, now()));
       if (!main(ctx) && initial.decision.status !== 'selected') activeChildTurn = false;
       turnSnapshotId = crypto.randomUUID();
@@ -2003,12 +2032,24 @@ export function registerFlowExtension(pi, dependencies = {}) {
     }
   });
 
+  // Hold through the streamed response, not just receipt of HTTP headers.
+  async function releaseSlot(slot, uncertain) {
+    if (!slot || slot !== activeSlot) return;
+    activeSlot = undefined;
+    await slot.release({ uncertain });
+  }
+
   // Associate a completed response with the request, including a native
   // fallback that never changed the session's default model.
-  pi.on('message_end', (event, ctx) => {
+  pi.on('message_end', async (event, ctx) => {
     if (!sameSession(ctx) || event.message?.role !== 'assistant') return;
+    // Successful guarded streams were already finalized synchronously with
+    // tool authorization. A delayed notification must not free a later slot.
+    if (dispatcher && guardedProviders.has(event.message.provider) &&
+        !['error', 'aborted'].includes(event.message.stopReason)) return;
     const expected = pendingRequestModel;
     pendingRequestModel = undefined;
+    if (activeSlot) await releaseSlot(activeSlot, event.message.stopReason === 'aborted');
     if (event.message.stopReason === 'error' && (event.message.errorCode === 'invalid_prompt' ||
         /\binvalid_prompt\b/iu.test(event.message.errorMessage ?? ''))) {
       invalidPrompt = true;
@@ -2037,17 +2078,21 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const current = () => token === generation && admission === admittedRouting && stage === admission.stage &&
       !stopped && !blockedReason && !preflightInterrupted && sameSession(ctx) && (!streaming || !ctx.isIdle());
     try {
-      const allowed = await bounded(ctx, async signal => {
+      const verifyTarget = async (signal, previous, forceRead) => {
         if (!current() || !admission.modelIds.includes(id)) {
           throw new Error('The requested model is outside the admitted phase. Recheck /flow-stage before retrying.');
         }
         // A child load may clear a provider registration. Never approve
         // the unwrapped native path while a guarded provider is expected.
-        if (guardedProviders.has(ctx.model.provider) && !hasGuardedTransport(event.payload, ctx.model)) {
+        if (!previous && guardedProviders.has(ctx.model.provider) && !hasGuardedTransport(event.payload, ctx.model)) {
           throw new Error('The managed transport is unavailable for this request. Restart the session.');
         }
+        if (forceRead) await invalidateNativeUsage(ctx, previous.config, signal);
         const fresh = await evaluate(ctx, stage, signal, { persistUsage: true, dispatch: true });
         if (!current()) throw new Error('Flow changed during fallback preflight.');
+        if (previous && (previous.config.revision !== fresh.config.revision || previous.context.root !== fresh.context.root)) {
+          throw new Error('Subscription policy changed while queued.');
+        }
         if (fresh.decision.status === 'waiting') {
           // A fallback already owns this stage. Never claim it again here.
           await commitPolicyStop(ctx, fresh, signal);
@@ -2062,11 +2107,40 @@ export function registerFlowExtension(pi, dependencies = {}) {
         // A prepared request cannot be rerouted. Validate the actual target
         // and the effective mode, then bind a single native transport attempt.
         checkRequest(ctx.model, fresh.config.models.find(m => m.id === id), event.payload, admission.requestMode);
-        pendingRequestModel = id;
-        approvePayload(event.payload, ctx.model, current, model => pi.events?.emit?.('ai-setup:dispatch', { model }));
-        return true;
-      });
-      if (!allowed) return blockedPayload();
+        return fresh;
+      };
+      const prepared = await bounded(ctx, verifyTarget);
+      if (!prepared) return blockedPayload();
+      pendingRequestModel = id;
+      // Queue after the native hook (which has its own short deadline), at
+      // the actual guarded fetch boundary. Waiting consumes no provider try.
+      const withSlot = dispatcher && guardedProviders.has(ctx.model.provider) ? async (send, signal) => {
+        let slot;
+        try {
+          if (activeSlot) throw new Error('An earlier provider response is still pending.');
+          slot = await dispatcher.acquire({ project: prepared.context.root, config: prepared.config,
+            model: prepared.config.models.find(m => m.id === id), usage: requestUsage.get(prepared), current, signal,
+            refresh: async force => {
+              const next = await bounded(ctx, scoped => verifyTarget(scoped, prepared, force), signal);
+              if (!next) throw new Error('Subscription quota is waiting.');
+              return requestUsage.get(next);
+            } });
+          if (!current() || signal?.aborted || activeSlot) {
+            await slot.release();
+            throw new Error('Flow changed before queued dispatch.');
+          }
+          activeSlot = slot;
+        } catch (error) {
+          if (current()) {
+            failClosed(ctx, error);
+            notify(ctx, reason(error), 'error');
+          }
+          throw error;
+        }
+        try { return await send(); }
+        catch (error) { await releaseSlot(slot, true); throw error; }
+      } : undefined;
+      approvePayload(event.payload, ctx.model, current, model => pi.events?.emit?.('ai-setup:dispatch', { model }), withSlot);
     } catch (error) {
       if (!stopped) {
         failClosed(ctx, error);
@@ -2208,7 +2282,25 @@ export function registerFlowExtension(pi, dependencies = {}) {
     } catch (error) { failClosed(ctx, error); return { block: true, reason: reason(error) }; }
   });
 
-  pi.on('assistant_message', (event, ctx) => {
+  pi.on('assistant_message', async (event, ctx) => {
+    // OMP can deliver message_end after a tool has already changed a file.
+    // This awaited hook runs after the provider stream settles and before
+    // tool dispatch. Durably release here so a crash inside an edit does not
+    // turn a completed response into unknown spending on the next launch.
+    if (activeSlot && sameSession(ctx) && event.message?.role === 'assistant' &&
+        !['aborted', 'error'].includes(event.message.stopReason)) {
+      const expected = pendingRequestModel;
+      pendingRequestModel = undefined;
+      try {
+        await releaseSlot(activeSlot, false);
+        if (expected !== `${event.message.provider}/${event.message.model}`) {
+          throw new Error('OMP response model does not match the admitted request.');
+        }
+      } catch (error) {
+        failClosed(ctx, error);
+        return;
+      }
+    }
     const calls = event.message?.content?.filter(item => item.type === 'toolCall') ?? [];
     // Bind only a single finalized reviewer request. Never carry an approval
     // flag across a phase change, session restore, or another model response.
@@ -2410,6 +2502,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   pi.on('session_clear', historyChanged);
 
   pi.on('session_shutdown', async (_event, ctx) => {
+    if (activeSlot) await releaseSlot(activeSlot, true);
     // OMP print mode can dispose while its agent_end notification is still
     // running. Only join an admitted report. A finish request on its own
     // cannot authorize completion. The agent_end handler owns error handling.
@@ -2432,7 +2525,12 @@ export function registerFlowExtension(pi, dependencies = {}) {
             }
             const details = { project: ownedProject, taskId, ownerId: sessionId, pid: process.pid,
               stage, sessionPath: sessionFile, policyRevision };
-            if (lifecycle.settleWaiting) await lifecycle.settleWaiting(ctx, details);
+            if (liveWait) {
+              const saved = (await runtimeState(ctx)).projects[ownedProject];
+              if (!ownerMatches(saved) || saved.status !== 'waiting' || !saved.quotaWait || !saved.drained ||
+                  saved.stage !== stage || saved.sessionPath !== sessionFile || saved.policyRevision !== policyRevision ||
+                  saved.stopIntent || saved.interruptionSignal) throw new Error('The saved quota wait changed during shutdown.');
+            } else if (lifecycle.settleWaiting) await lifecycle.settleWaiting(ctx, details);
             else await settleWaitingProject(details);
             keptWait = true;
           } catch {

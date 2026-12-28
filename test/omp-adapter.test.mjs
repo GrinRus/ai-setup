@@ -172,6 +172,7 @@ function host(options = {}) {
     launchMode: options.launchMode,
     liveRpc: options.liveRpc,
     guardedProviders: options.guardedProviders,
+    dispatcher: options.dispatcher,
     initialStage: options.captureLaunchEnvironment ? options.initialStage : options.initialStage ?? 'plan',
     initialWork: options.initialWork,
     workHints: options.captureLaunchEnvironment ? options.workHints : options.workHints ?? false,
@@ -615,6 +616,43 @@ test('a restored worker rechecks mode and live parent ownership before each send
     if (change === 'waiting') h.runtimeState.projects['/project'].status = 'waiting';
     await send(change === 'tier' ? 'priority' : undefined);
     assert.equal(h.aborted(), Number(change !== 'valid'));
+  }
+});
+
+test('guarded dispatch rechecks a queued target and holds a slot through the streamed response', async () => {
+  for (const revoked of [false, true]) {
+    let sent = 0, released = 0, reads = 0;
+    const dispatcher = {
+      observe: async () => { reads++; return []; },
+      acquire: async ({ refresh }) => {
+        if (revoked) h.setQuotas([headroom('first', 0, 100), headroom('reserve', 0.5, 100)]);
+        await refresh(false);
+        return { release: async () => { released++; } };
+      },
+    };
+    const h = await retryHost({ guardedProviders: new Set(['subscription']), dispatcher });
+    h.setIdle(false);
+    const model = h.ctx.models.current();
+    const options = guardedOptions(model, { onPayload: value => h.request(model.id, value), fetch: () => sent++ });
+    await options.onPayload({ model: model.id }, model);
+    if (revoked) await assert.rejects(options.fetch(), /no longer eligible/);
+    else await options.fetch();
+    assert.equal(reads, 3);
+    assert.equal(sent, Number(!revoked));
+    assert.equal(released, 0);
+    const event = { message: { role: 'assistant', stopReason: 'toolUse', ...model, model: model.id,
+      content: [{ type: 'toolCall', name: 'edit', id: 'edit-before-kill' }] } };
+    await h.events.get('assistant_message')(event, h.ctx);
+    assert.equal(released, Number(!revoked));
+    assert.throws(() => options.fetch(), /fresh admission/);
+    if (!revoked) {
+      await options.onPayload({ model: model.id }, model);
+      await options.fetch();
+      await h.events.get('message_end')(event, h.ctx);
+      assert.equal(released, 1, 'a late message_end cannot release the next request');
+      await h.events.get('assistant_message')(event, h.ctx);
+      assert.equal(released, 2);
+    }
   }
 });
 
@@ -2942,6 +2980,32 @@ test('explicit resume requires the inspected revision, clears the persisted stop
   assert.equal(h.entries.at(-1).data.stopped, false);
   const restored = host({ entries: h.entries });
   assert.equal((await restored.adapter.applyStage(restored.ctx, 'implement')).status, 'selected');
+});
+
+test('a pre-turn shared quota stop drains only the still-idle owner without requiring agent_end', async () => {
+  for (const change of ['idle', 'active', 'process', 'owner', 'duplicate']) {
+    const dispatcher = { observe: async () => ['subscription/worker'] };
+    const h = host({ dispatcher, liveRpc: true, models: [model('worker', 'standard')], current: 'worker',
+      initialStage: 'implement', quotas: [headroom('worker', 0.9)], inspectNativeProcesses: () => change === 'process' ? [123] : [] });
+    h.setIdle(false);
+    await h.events.get('before_agent_start')({ systemPrompt: [] }, h.ctx);
+    const saved = h.runtimeState.projects['/project'];
+    assert.equal(saved.status, 'waiting');
+    assert.ok(!saved.drained);
+    if (change === 'owner') saved.ownerId = 'somebody-else';
+    if (change !== 'active') h.setIdle(true);
+    if (change === 'duplicate') await h.events.get('agent_end')({ messages: [] }, h.ctx);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const allowed = ['idle', 'duplicate'].includes(change);
+    assert.equal(Boolean(saved.drained), allowed, change);
+    assert.equal(h.transitions.filter(t => t.drained).length, Number(allowed));
+    assert.equal(h.switched.length, 0);
+    if (allowed) {
+      await h.events.get('session_shutdown')({}, h.ctx);
+      assert.equal(saved.status, 'waiting');
+      assert.equal(h.transitions.filter(t => t.drained).length, 1);
+    }
+  }
 });
 
 test('a live RPC quota wait requires idle work and new, complete, same-plan admission before resuming', async () => {

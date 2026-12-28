@@ -176,6 +176,37 @@ test('an old healthy snapshot cannot reopen an active exhaustion observation', (
   assert.equal(route(models, [exhausted, healthy]).status, 'waiting');
 });
 
+test('a known plan change cannot reopen a shared pool, even when unknown quota is allowed', () => {
+  const models = [model('a')];
+  const scope = ['example/a'];
+  const planWindow = fraction => ({ ...window('openai-codex:primary', fraction), modelIds: scope, catalogPlan: true });
+  const old = quota('pool-a', [planWindow(0)], { observedAt: at(-2 * MINUTE), planKey: 'old', planAccountKey: 'account-a' });
+  const same = quota('pool-a', [planWindow(0.9)], { planKey: 'old', planAccountKey: 'account-a' });
+  const changed = { ...same, planKey: 'new', planAccountKey: 'account-b' };
+  assert.equal(route(models, [old, same], {}, { allowUnknown: false }).status, 'selected');
+  for (const allowUnknown of [false, true]) {
+    assert.equal(route(models, [old, changed], {}, { allowUnknown }).status, 'waiting');
+    assert.equal(route(models, [{ ...old, windows: [planWindow(0.5)] }, changed], {}, { allowUnknown }).status, 'waiting');
+    // An older session can still prove a change using equal catalog scopes.
+    const { planAccountKey: ignoredOld, ...oldSession } = old;
+    const { planAccountKey: ignoredNew, ...newSession } = changed;
+    assert.equal(route(models, [oldSession, newSession], {}, { allowUnknown }).status, 'waiting');
+    // A changed account is detected even if the catalog was also expanded.
+    const expanded = { ...changed, windows: [{ ...planWindow(0.9), modelIds: [...scope, 'example/b'] }] };
+    assert.equal(route(models, [old, expanded], {}, { allowUnknown }).status, 'waiting');
+  }
+});
+
+test('missing plan identities retain legacy behavior and another pool has its own identity', () => {
+  const models = [model('a'), model('b')];
+  const old = quota('pool-a', [window('5h', 0)], { observedAt: at(-2 * MINUTE) });
+  const recovered = quota('pool-a', [window('5h', 0.9)]);
+  assert.equal(route([models[0]], [old, recovered], {}, { allowUnknown: false }).status, 'selected');
+  assert.equal(route([models[0]], [{ ...old, planKey: 'legacy' }, recovered], {}, { allowUnknown: false }).status, 'selected');
+  const unaffected = quota('pool-b', [window('5h', 0.8)], { planAccountKey: 'another-pool' });
+  assert.equal(route(models, [{ ...old, planAccountKey: 'pool-a' }, unaffected], {}, { allowUnknown: false }).selected.id, 'example/b');
+});
+
 test('a historical reset needs an observation after the reset before claiming capacity', () => {
   const models = [model('a')];
   const exhausted = quota('pool-a', [window('month', 0, -MINUTE)], { observedAt: at(-4 * MINUTE) });

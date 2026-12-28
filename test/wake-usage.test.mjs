@@ -71,6 +71,47 @@ test('a fresh full subscription report can wake the same phase with an independe
   assert.deepEqual(f.counts, { invalidations: 1, reads: 1 });
 });
 
+test('a shared-pool dispatcher can veto either participant and errors fail closed', async t => {
+  const f = await fixture(t);
+  let observed = 0;
+  const makeDispatcher = blocked => ({ async observe({ config: current, usage, signal }) {
+    observed++;
+    assert.equal(current.revision, config.revision);
+    assert.ok(usage.quotas.length);
+    assert.equal(signal.aborted, false);
+    return blocked;
+  } });
+  assert.equal((await f.probe({ dispatcher: makeDispatcher([]) })).ready, true);
+  assert.equal((await f.probe({ dispatcher: makeDispatcher(models.map(model => model.id)) })).ready, false);
+  assert.equal((await f.probe({ dispatcher: makeDispatcher([models[1].id]) })).ready, false);
+  assert.deepEqual(await f.probe({ dispatcher: makeDispatcher(null) }), { ready: false, reason: 'unavailable' });
+  assert.deepEqual(await f.probe({ dispatcher: { async observe() { throw new Error('private'); } } }),
+    { ready: false, reason: 'unavailable' });
+  assert.equal(observed, 4);
+});
+
+test('a retained subscription or secondary window expires independently and full recovery preserves the checkpoint', async t => {
+  for (const [id, options] of [['subscription:chat', { omitRaw: true }], ['secondary', { omitSecondary: true }]]) {
+    await t.test(id, async t => {
+      const old = normalize(report(now - 20_000));
+      const cap = old.quotas[0].windows.find(item => item.id === `${provider}:${id}`);
+      cap.observedAt = new Date(now - 299_999).toISOString();
+      const f = await fixture(t, { checkpoint: { quotas: old.quotas, billingEvidence: old.billingEvidence } });
+      const before = await readFile(f.saved.sessionPath);
+      let reads = 0;
+      const usageService = {
+        async invalidate() {},
+        async reports() { return [report(now - (reads++ % 2 ? 1000 : 2000), options)]; },
+      };
+      assert.equal((await f.probe({ usageService })).ready, true, 'a retained window is usable until its own freshness expires');
+      assert.equal((await f.probe({ usageService, now: () => now + 2 })).ready, false, 'a new report must not renew an old window');
+      const recovered = await f.probe({ now: () => now + 2 });
+      assert.equal(recovered.ready, true, 'a fresh complete report restores every applicable window');
+      assert.deepEqual(await readFile(f.saved.sessionPath), before, 'probing never rewrites the saved checkpoint');
+    });
+  }
+});
+
 test('native preflight invalidates and reads usage through the pinned executable without inference', async t => {
   const f = await fixture(t);
   const executable = join(f.root, 'native-usage');

@@ -45,6 +45,70 @@ test('adding a Codex plan model keeps shared coverage without clearing an exhaus
   assert.equal(route(mapped([writer], time - 1000), after).status, 'waiting');
 });
 
+test('account identity distinguishes changed accounts and pinned credentials without depending on the catalog', () => {
+  const provider = 'openai-codex';
+  const writer = { ...model(provider), quotaScope: 'plan' };
+  const reviewer = { ...writer, id: `${provider}/review`, modelId: 'review' };
+  const nativeReport = accountId => report(provider, [limit(provider, '5h', 0.1, {
+    id: `${provider}:primary`, scope: { provider, accountId, windowId: '5h' },
+  })], { metadata: { credentialId: 7, accountId } });
+  const snapshot = (catalog, sample, binding) => normalizeUsageReports([sample], { models: catalog, bindings: [binding] }).quotas[0];
+  const credentialBinding = { poolId: 'plan', provider, credentialId: 7 };
+  const first = snapshot([writer], nativeReport('account-a'), credentialBinding);
+  const expanded = snapshot([writer, reviewer], nativeReport('account-a'), credentialBinding);
+  const changed = snapshot([writer, reviewer], nativeReport('account-b'), credentialBinding);
+  assert.match(first.planAccountKey, /^[a-f0-9]{64}$/);
+  assert.notEqual(first.planKey, expanded.planKey, 'planKey still binds the catalog');
+  assert.equal(first.planAccountKey, expanded.planAccountKey);
+  assert.notEqual(first.planAccountKey, changed.planAccountKey);
+  const spent = nativeReport('account-a');
+  spent.limits[0].amount.usedFraction = 1;
+  spent.fetchedAt = time - 2000;
+  for (const allowUnknown of [false, true]) {
+    assert.equal(selectModel({ models: [writer], now: time, policy: { allowUnknown },
+      quotas: [snapshot([writer], spent, credentialBinding), changed] }).status, 'waiting');
+  }
+
+  const explicit = { poolId: 'plan', provider, accountId: 'account-a', windows: [
+    { id: 'five-hours', limitId: `${provider}:primary` },
+  ] };
+  const withOptionalCredential = snapshot([writer], nativeReport('account-a'), explicit);
+  const withoutCredential = nativeReport('account-a');
+  delete withoutCredential.metadata.credentialId;
+  assert.equal(snapshot([writer], withoutCredential, explicit).planAccountKey, withOptionalCredential.planAccountKey);
+  assert.equal(withOptionalCredential.planKey, undefined, 'explicit mappings do not bridge plan windows');
+  const pinned = snapshot([writer], nativeReport('account-a'), { ...explicit, credentialId: 7 });
+  assert.notEqual(pinned.planAccountKey, withOptionalCredential.planAccountKey);
+  assert.equal(snapshot([writer], nativeReport('account-a'), { ...explicit, accountId: undefined, credentialId: 7 }).planAccountKey, undefined);
+
+  const otherProvider = 'kimi-code-global';
+  const otherModel = model(otherProvider);
+  const otherBinding = { poolId: 'plan', provider: otherProvider, accountId: 'account-a' };
+  const otherReport = report(otherProvider, [limit(otherProvider, '5h', 0.1)], { metadata: { accountId: 'account-a' } });
+  assert.match(snapshot([otherModel], otherReport, otherBinding).planAccountKey, /^[a-f0-9]{64}$/);
+  assert.equal(normalizeUsageReports([otherReport, otherReport], { models: [otherModel], bindings: [otherBinding] }).quotas[0].planAccountKey, undefined);
+});
+
+test('one batch with conflicting native accounts cannot clear a prior veto', () => {
+  const provider = 'openai-codex';
+  const writer = { ...model(provider), quotaScope: 'plan' };
+  const bindings = [{ poolId: 'plan', provider, credentialId: 7 }];
+  const snapshot = (accountId, used, age) => report(provider, [limit(provider, '5h', used, {
+    id: `${provider}:primary`, scope: { provider, accountId, windowId: '5h' },
+  })], { fetchedAt: time - age, metadata: { credentialId: 7, accountId } });
+  const normalize = samples => normalizeUsageReports(samples, { models: [writer], bindings }).quotas;
+  const old = normalize([snapshot('a', 1, 2000)]);
+  const conflicting = normalize([snapshot('a', 0.1, 1000), snapshot('b', 0.1, 1000)]);
+  assert.ok(conflicting.every(item => item.planIdentityConflict === true));
+  const duplicates = normalize([snapshot('a', 0.1, 1000), snapshot('a', 0.1, 1000)]);
+  assert.ok(duplicates.every(item => item.planIdentityConflict === undefined));
+  for (const allowUnknown of [false, true]) {
+    const decide = quotas => selectModel({ models: [writer], quotas, policy: { allowUnknown }, now: time }).status;
+    assert.equal(decide([...old, ...conflicting]), 'waiting');
+    assert.equal(decide([...old, ...duplicates]), 'selected');
+  }
+});
+
 test('native counters preserve the final available request and its reset tie', () => {
   const provider = 'kimi-code-global';
   const models = [model(provider)];
@@ -248,7 +312,7 @@ test('usage service errors are unknown and never leak credential-bearing error t
   assert.deepEqual(await readNativeUsage({}), { quotas: [], diagnostics: [{ code: 'usage-api-unavailable' }] });
 });
 
-function cachedHost({ age = 310000, spent = false, secondary = false, mode, chat, requireSecondary = false } = {}) {
+function cachedHost({ age = 310000, spent = false, secondary = false, mode, chat, requireSecondary = false, expired } = {}) {
   const provider = 'openai-codex';
   const writer = { ...model(provider), quotaScope: 'plan' };
   const models = [writer, { ...writer, id: provider + '/reviewer', modelId: 'reviewer' }];
@@ -260,6 +324,7 @@ function cachedHost({ age = 310000, spent = false, secondary = false, mode, chat
   const calls = [];
   const initial = report(provider, [limit(provider, 'primary', spent ? 1 : 0.1),
     ...(secondary ? [limit(provider, 'secondary', 0.2)] : [])], { fetchedAt: time - age });
+  if (expired) initial.limits.find(item => item.window.id === expired).window.resetsAt = time - 1000;
   const current = report(provider, [limit(provider, 'primary', 0.2),
     ...(mode === 'complete' ? [limit(provider, 'secondary', 0.3)] : [])]);
   for (const sample of [initial, current]) {
@@ -308,6 +373,21 @@ test('never refresh fresh or exhausted quota and never ignore a missing window a
     const host = cachedHost(options);
     assert.equal(host.decision(await host.read()), expected);
     assert.equal(host.calls.length, length);
+  }
+});
+
+test('a passed reset refreshes only once and still requires every applicable window', async () => {
+  for (const [options, expected] of [
+    [{ age: 2000, expired: 'primary', mode: 'complete' }, 'selected'],
+    [{ age: 2000, expired: 'primary', spent: true, mode: 'complete' }, 'selected'],
+    [{ age: 2000, expired: 'secondary', secondary: true, mode: 'complete' }, 'selected'],
+    [{ age: 2000, expired: 'secondary', secondary: true, mode: 'partial' }, 'waiting'],
+    [{ age: 2000, expired: 'secondary', secondary: true, mode: 'cached' }, 'waiting'],
+  ]) {
+    const host = cachedHost(options);
+    const result = await host.read();
+    assert.equal(host.calls.length, 3, JSON.stringify(options));
+    assert.equal(host.decision(result), expected, JSON.stringify(options));
   }
 });
 

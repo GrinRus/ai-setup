@@ -71,6 +71,10 @@ export function validateConfig(input) {
   config.routing = { maxQuotaAgeMs: 300_000, allowUnknown: true, ...config.routing };
   if (!Number.isFinite(config.routing.maxQuotaAgeMs) || config.routing.maxQuotaAgeMs < 0) throw new Error('maxQuotaAgeMs must be non-negative');
   if (typeof config.routing.allowUnknown !== 'boolean') throw new Error('allowUnknown must be a boolean');
+  const capacity = config.routing.maxConcurrentRequestsPerPool;
+  if (capacity !== undefined && (!Number.isSafeInteger(capacity) || capacity < 1)) {
+    throw new Error('maxConcurrentRequestsPerPool must be a positive integer');
+  }
   config.omp = { fallbackOn: 'any', trustedExtensions: [], ...config.omp };
   requestMode(config.omp);
   if (!['any', 'usage-limit', 'except-usage-limit'].includes(config.omp.fallbackOn)) throw new Error('Invalid native fallbackOn policy');

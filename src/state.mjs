@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, open, link, unlink, realpath, stat } from 'no
 import { join, resolve, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 import { normalizeWorkAssessment } from './work-planning.mjs';
 import { captureProcessIdentity, inspectProcessIdentity, isProcessIdentity } from './process-identity.mjs';
 
@@ -121,7 +122,7 @@ export async function readInspectedState(directory, revision) {
  * No stale lock stealing, and no partially written revision can become visible.
  * Local filesystems with atomic hard links are required (macOS APFS / Linux).
  */
-export async function updateState(directory, mutate, { expectedRevision, attempts = 100 } = {}) {
+export async function updateState(directory, mutate, { expectedRevision, attempts = 100, skipUnchanged = false } = {}) {
   if (expectedRevision !== undefined && !revisionValid(expectedRevision)) throw new Error('Expected revision must be a nonnegative integer');
   if (!Number.isSafeInteger(attempts) || attempts < 1) throw new Error('Update attempts must be a positive integer');
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -132,6 +133,7 @@ export async function updateState(directory, mutate, { expectedRevision, attempt
     const next = structuredClone(current);
     const result = mutate(next); // Must be synchronous and free of external side effects.
     if (result && typeof result.then === 'function') throw new Error('State mutation must be synchronous');
+    if (skipUnchanged && isDeepStrictEqual(current, next)) return { state: current, result };
     next.revision = current.revision + 1;
     validateState(next);
     const temporary = join(directory, `.pending-${randomUUID()}`);

@@ -315,7 +315,7 @@ async function snapshotLaunchFiles(root, profile, extensionArguments, extraArgum
   return JSON.stringify(snapshots);
 }
 
-async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false, assessment, autoRecover = true, initialInput, disk } = {}) {
+async function launchOmp(root, profile, stage, extensionArguments, extraArguments, { connectOnly = false, config, assessment, autoRecover = true, initialInput, disk } = {}) {
   const headlessPrint = !connectOnly && isHeadlessPrint(extraArguments, process.stdin.isTTY === true);
   const ompPath = await findExecutable('omp');
   if (!ompPath) throw new Error('omp is not installed or is not on PATH. Install the pinned executor before live start.');
@@ -361,6 +361,7 @@ async function launchOmp(root, profile, stage, extensionArguments, extraArgument
     delete childEnv.AI_SETUP_JOURNAL;
     delete childEnv.AI_SETUP_RECOVERY;
     childEnv.AI_SETUP_REQUEST_MODE = JSON.stringify(launchRequestMode(extraArguments));
+    childEnv.AI_SETUP_TRANSPORTS = JSON.stringify([...new Set((config?.models ?? []).filter(m => m.enabled).map(m => m.provider))]);
     childEnv.AI_SETUP_LIVE_RPC = !connectOnly && isRpcLaunch(extraArguments) ? '1' : '0';
     if (!connectOnly) childEnv.PI_CODEX_WEBSOCKET = '0';
     Object.assign(childEnv, { AI_SETUP_CONFIG: profile, AI_SETUP_STAGE: stage, AI_SETUP_CONNECT_ONLY: connectOnly ? '1' : '0',
@@ -557,7 +558,7 @@ async function monitor(root, flags, forwarded, original) {
       pollMs: seconds * 1000, signal,
       probe: async options => (await import('./wake-usage.mjs')).probeWake({ ...options, dispatcher: createDispatcher() }),
       launch: disk => launchOmp(root, profile, disk.saved.stage, extensions, args,
-        { assessment: disk.saved.workAssessment, disk: { ...disk, signal, digest } }),
+        { config, assessment: disk.saved.workAssessment, disk: { ...disk, signal, digest } }),
     });
   } catch (error) {
     if (interruption) return 128 + os.constants.signals[interruption];
@@ -758,7 +759,7 @@ async function main(argv) {
         throw new Error(`The resumed print session has no continuation message. ${status}${owner} Inspect ai-setup state, then provide a message or use an interactive session.`);
       }
     }
-    return launchOmp(context.root, profile, stage, extensionArguments, passthrough, { assessment, autoRecover: !flags['no-auto-recover'], initialInput });
+    return launchOmp(context.root, profile, stage, extensionArguments, passthrough, { config, assessment, autoRecover: !flags['no-auto-recover'], initialInput });
   }
   throw new Error(`Command not implemented: ${command}.`);
 }

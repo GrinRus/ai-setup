@@ -21,6 +21,19 @@ const higher = (a, b) => TIERS[Math.max(TIERS.indexOf(a), TIERS.indexOf(b))];
 const lower = (a, b) => TIERS[Math.min(TIERS.indexOf(a), TIERS.indexOf(b))];
 const unique = values => [...new Set(values)];
 
+// Review reservation may only remove writers. Keep the proposed pre-reserve
+// ordering for diagnostics, while reporting the actual chain and physical
+// choice count after the exclusion (including an empty blocked result).
+function restrictedStrategy(decision, candidates) {
+  if (!object(decision?.strategy)) return {};
+  const knownPhysical = candidates.map(candidate => candidate.model.physicalModel)
+    .filter(value => typeof value === 'string' && value.trim());
+  return { strategy: {
+    ...structuredClone(decision.strategy), chain: candidates.map(candidate => candidate.model.id),
+    physicalVariants: new Set(knownPhysical).size, unknownPhysicalCandidates: candidates.length - knownPhysical.length,
+  } };
+}
+
 /** Missing assessments never silently become a low-risk task. */
 export function normalizeWorkAssessment(input) {
   if (typeof input === 'string') {
@@ -274,7 +287,8 @@ export function reserveIndependentReviewer({
   const fail = (reason, status = 'blocked', source = writeDecision) => ({
     status,
     writeDecision: { ...(object(source) ? structuredClone(source) : {}), status, selected: null, candidates: [],
-      rejected: Array.isArray(source?.rejected) ? structuredClone(source.rejected) : [], reason },
+      rejected: Array.isArray(source?.rejected) ? structuredClone(source.rejected) : [], reason,
+      ...restrictedStrategy(source, []) },
     reviewReserve: null, excludedWriteCandidates: [], reason,
   });
   if (decisions.some(decision => !valid(decision))) return fail('Independent review reservation needs valid routing decisions.');
@@ -335,6 +349,7 @@ export function reserveIndependentReviewer({
       ...structuredClone(writeDecision), status: 'selected', selected: retained[0].model, candidates: retained,
       rejected: [...structuredClone(writeDecision.rejected ?? []), ...structuredClone(excludedWriteCandidates)],
       reason: `${writeDecision.reason ?? 'Selected a capable writing model.'} ${reason}`,
+      ...restrictedStrategy(writeDecision, retained),
     },
     reviewReserve, excludedWriteCandidates, reason,
   };

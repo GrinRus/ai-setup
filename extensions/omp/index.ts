@@ -15,7 +15,7 @@ const completionsProviders = ['zai', 'alibaba-token-plan', 'kimi-code', 'kimi-co
  * session_start preserves it and fences later role edits; loading this extension
  * in an arbitrary SDK session is not a protected replacement for that launch.
  */
-export default function aiSetup(pi: ExtensionAPI) {
+export default async function aiSetup(pi: ExtensionAPI) {
   // OMP 19.3.0 has a separate six-attempt SSE loop below retry.enabled.
   // The host clears a source's provider hooks when it loads that extension
   // for another session, including a child. Rebind in every managed session.
@@ -28,8 +28,7 @@ export default function aiSetup(pi: ExtensionAPI) {
       ctx.ui.notify('ai-setup blocked unguarded compaction. Save progress and start a fresh session.', 'warning');
       return { cancel: true };
     });
-    pi.on('session_start', async (_event, ctx) => {
-      const providers = new Set(ctx.models.list().map(model => model.provider));
+    const bind = async (providers: Set<string>) => {
       for (const name of completionsProviders) {
         if (!providers.has(name)) continue;
         const { streamOpenAICompletions } = await import('@oh-my-pi/pi-ai/providers/openai-completions');
@@ -50,6 +49,14 @@ export default function aiSetup(pi: ExtensionAPI) {
             context, guardedOptions(model, options));
         },
       });
+    };
+    // OMP 19.3.0 clears hooks and applies pending registrations synchronously.
+    // Waiting for session_start alone leaves a gap for a parallel sibling.
+    // Only the launcher's enabled providers are queued. Registry visibility,
+    // authentication and the actual payload are still checked per request.
+    await bind(new Set<string>(JSON.parse(process.env.AI_SETUP_TRANSPORTS ?? '[]')));
+    pi.on('session_start', async (_event, ctx) => {
+      await bind(new Set(ctx.models.list().map(model => model.provider)));
     });
   }
   registerFlowExtension(pi, {

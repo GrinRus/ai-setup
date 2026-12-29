@@ -3900,3 +3900,205 @@ test('implementation in an unconfigured project cannot finish on Git inspection 
     assert.equal((await taskCall(h, { action: 'finish', progress: 'All passed.' })).isError, false);
   }
 });
+
+const profileModels = [
+  model('basic', 'standard', { poolId: 'plan', contextTokens: 32_000 }),
+  model('expert', 'strong', { poolId: 'plan', contextTokens: 128_000, capabilities: ['code', 'tools', 'vision'] }),
+];
+const lookup = { kind: 'lookup', tools: ['read'], write: false };
+const analysis = { ...lookup, kind: 'analysis' };
+function profiled(omp, strategy = { name: 'balanced' }, extras = {}) {
+  const events = [];
+  const config = { routing: { strategy }, omp, stages: { research: {
+    minTier: 'standard', maxTier: 'strong', requiredCapabilities: ['tools'],
+  } } };
+  const h = host({ config, models: profileModels,
+    onEvent: (name, data) => { if (name === 'ai-setup:assignment') events.push(data); }, ...extras });
+  return { ...h, assignments: events, profile: config,
+    child: (parentToolCallId, itemIndex = 0) => h.events.get('before_subagent_spawn')({ parentToolCallId, itemIndex }, h.ctx),
+    bind: (toolCallId, tasks) => h.events.get('tool_call')({ toolName: 'task', toolCallId, input: { tasks } }, h.ctx) };
+}
+
+test('balanced ranks each eligible child independently and the cold child keeps that scope', async () => {
+  const parent = profiled({ singleTaskBatch: [lookup, analysis] });
+  const primary = await parent.adapter.applyStage(parent.ctx, 'research');
+  const [a, b] = await Promise.all([0, 1].map(i => parent.child('rank-items', i)));
+  assert.deepEqual(a.model, ['subscription/basic', 'subscription/expert']);
+  assert.deepEqual(b.model, [...a.model].reverse());
+  assert.deepEqual(parent.adapter.status(parent.ctx).admittedRouting.modelIds, primary.admittedRouting.modelIds);
+  assert.deepEqual(parent.assignments.map(e => e.strategy.chain), [a.model, b.model]);
+  assert.equal(parent.entries.at(-1).data.assignment.strategy.physicalVariants, 2);
+  assert.equal((await parent.child('duplicate', 1)).block, true);
+  const lifecycle = parent.bus.get('task:subagent:lifecycle');
+  for (const [index, route] of [a, b].entries()) {
+    const id = 'ranked-agent-' + index;
+    const event = { parentToolCallId: 'rank-items', index, id, sessionFile: '/local/' + id + '.jsonl' };
+    lifecycle({ ...event, status: 'started' });
+    const role = 'subagent:' + id;
+    const child = host({ config: parent.profile, models: profileModels, agent: { kind: 'sub', id }, sessionFile: event.sessionFile,
+      missingContract: true, runtimeState: parent.runtimeState, roles: { [role]: route.model[0] },
+      toolMetadata: [{ name: 'read', sourceInfo: { source: index === 0 ? 'builtin' : 'extension' } }] });
+    child.scope.values.set('retry.fallbackChains', { value: { [role]: route.model.slice(1) }, provenance: 'runtime' });
+    await child.events.get('before_agent_start')({ systemPrompt: [], reason: 'prompt' }, child.ctx);
+    assert.deepEqual(child.adapter.status(child.ctx).admittedRouting.modelIds, route.model);
+    assert.equal(Boolean(child.events.get('tool_call')({ toolName: 'read' }, child.ctx)?.block), index !== 0);
+    assert.equal(child.events.get('tool_call')({ toolName: 'bash' }, child.ctx).block, true);
+    assert.equal((await child.events.get('before_subagent_spawn')({ parentToolCallId: 'nested' }, child.ctx)).block, true);
+    lifecycle({ ...event, status: index ? 'failed' : 'completed' });
+    await child.events.get('session_shutdown')({}, child.ctx);
+  }
+  assert.deepEqual(parent.adapter.status(parent.ctx).workers, { active: 0, completed: 1, failed: 1, aborted: 0 });
+});
+
+test('worker profiles bind to native tool and item, preserve successful siblings and permit a fresh partial retry', async () => {
+  const h = profiled({ workerProfiles: { Read: lookup, Reason: analysis } });
+  await h.adapter.applyStage(h.ctx, 'research');
+  assert.equal((await h.child('missing')).block, true);
+  assert.equal(h.bind('bad', [{ name: 'Unknown' }]).block, true);
+  assert.equal(h.bind('bad', [{ name: 'Read-one', tools: ['bash'] }]).block, true);
+  assert.equal(h.bind('named-pair', [{ name: 'Reason-two' }, { name: 'Read-one', tools: [] }]), undefined);
+  assert.equal(h.bind('named-pair', [{ name: 'Read' }]).block, true);
+  const lifecycle = h.bus.get('task:subagent:lifecycle');
+  for (const index of [1, 0]) {
+    const event = { parentToolCallId: 'named-pair', id: 'named-batch-' + index, index };
+    const route = await h.child(event.parentToolCallId, index);
+    assert.equal(route.model[0], index === 1 ? 'subscription/basic' : 'subscription/expert');
+    lifecycle({ ...event, status: 'started' });
+    lifecycle({ ...event, status: index === 0 ? 'failed' : 'completed' });
+  }
+  h.events.get('tool_result')({ toolName: 'task', toolCallId: 'named-pair' }, h.ctx);
+  assert.equal((await h.child('named-pair')).block, true);
+  assert.equal(h.bind('retry-only', [{ name: 'Reason-try2' }]), undefined);
+  assert.equal((await h.child('retry-only')).model[0], 'subscription/expert');
+  assert.deepEqual(h.adapter.status(h.ctx).workers, { active: 1, completed: 1, failed: 1, aborted: 0 });
+  assert.equal(h.events.get('tool_call')({ toolName: 'write', input: { path: 'agent://named-batch-0' } }, h.ctx).block, true);
+});
+
+test('worker eligibility cannot raise a stage cap, remove a quota veto, exceed context or defeat an explicit pin', async () => {
+  const h = profiled({ singleTaskBatch: [
+    { ...lookup, minContextTokens: 80_000 }, { ...lookup, requiredCapabilities: ['vision'] },
+    { ...analysis, model: 'subscription/basic' }, { ...lookup, minContextTokens: 200_000 },
+    { ...analysis, model: 'subscription/basic', requiredCapabilities: ['vision'] },
+  ] });
+  await h.adapter.applyStage(h.ctx, 'research');
+  for (const i of [0, 1]) assert.deepEqual((await h.child('limits', i)).model, ['subscription/expert']);
+  assert.deepEqual((await h.child('limits', 2)).model, ['subscription/basic']);
+  for (const i of [3, 4]) assert.equal((await h.child('limits', i)).block, true);
+  const capped = profiled({ singleTaskBatch: [analysis] });
+  await capped.adapter.applyStage(capped.ctx, 'implement');
+  assert.deepEqual((await capped.child('cap')).model, ['subscription/basic']);
+  const denied = profiled({ singleTaskBatch: [analysis] }, undefined, { quotas: [{ poolId: 'plan',
+    observedAt: new Date(instant).toISOString(), source: 'omp:test',
+    windows: [{ id: 'weekly', remainingFraction: 0, modelIds: ['expert'] }, { id: 'other', remainingFraction: 1 }] }] });
+  await denied.adapter.applyStage(denied.ctx, 'research');
+  assert.deepEqual((await denied.child('veto')).model, ['subscription/basic']);
+});
+
+test('shadow and active strategies use different revisions and a changed version cannot update the saved chain', async () => {
+  const omp = { singleTaskBatch: [analysis] };
+  const h = profiled(omp, { name: 'balanced', mode: 'shadow' });
+  await h.adapter.applyStage(h.ctx, 'research');
+  const result = await h.child('trace-only');
+  assert.equal(result.model[0], 'subscription/basic');
+  const { strategy } = h.entries.at(-1).data.assignment;
+  assert.equal(strategy.proposed[0], 'subscription/expert');
+  assert.deepEqual(strategy.chain, result.model);
+  const changed = profiled(omp, { name: 'balanced', mode: 'active' }, { entries: h.entries });
+  await assert.rejects(changed.adapter.applyStage(changed.ctx, 'research'), /policy changed/);
+  const rollback = profiled(omp, { name: 'baseline' });
+  await rollback.adapter.applyStage(rollback.ctx, 'research');
+  assert.deepEqual((await rollback.child('rollback')).model, result.model);
+});
+
+test('a writable assignment reserves the whole shell fallback as possible authors and cannot delegate from review', async () => {
+  const shell = { kind: 'change', tools: ['bash'], write: true };
+  const h = profiled({ singleTaskBatch: [shell] });
+  await h.adapter.applyStage(h.ctx, 'research');
+  assert.equal((await h.child('shell')).model.length, 2);
+  assert.deepEqual(h.adapter.status(h.ctx).authorPhysicalModels.sort(), ['basic', 'expert']);
+  const lifecycle = h.bus.get('task:subagent:lifecycle');
+  const worker = { parentToolCallId: 'shell', index: 0, id: 'shell-writer', sessionFile: '/local/shell-writer.jsonl' };
+  lifecycle({ ...worker, status: 'started' });
+  lifecycle({ ...worker, status: 'failed' });
+  assert.deepEqual(h.adapter.status(h.ctx).workers, { active: 0, completed: 0, failed: 1, aborted: 0 });
+  const review = await h.adapter.applyStage(h.ctx, 'review');
+  assert.equal(review.status, 'blocked');
+  assert.ok(review.rejected.some(item => item.reasons.some(reason => reason.includes('independent'))));
+  const independent = profiled({ singleTaskBatch: [shell] });
+  await independent.adapter.applyStage(independent.ctx, 'review');
+  assert.equal((await independent.child('review')).block, true);
+});
+
+test('untrusted worker configuration fails closed before dispatch', () => {
+  for (const item of [{ ...analysis, write: 'false' }, { ...analysis, tools: ['bash'] }, { ...analysis, tools: ['task'], write: true },
+    { ...analysis, minContextTokens: 0 }, { ...lookup, requiredCapabilities: [null] }, { ...lookup, model: 'unknown' },
+    { ...lookup, kind: 'plan' }, { ...lookup, fallback: true }]) {
+    assert.throws(() => profiled({ workerProfiles: { Read: item } }), /workerProfiles/);
+    assert.throws(() => profiled({ singleTaskBatch: [item] }), /singleTaskBatch/);
+  }
+  assert.throws(() => profiled({ workerProfiles: { Read: lookup }, singleTaskBatch: [analysis] }), /workerProfiles/);
+  assert.throws(() => profiled({}, { name: 'economy', version: 2 }), /version/);
+});
+
+test('queued background items retain their exact profiles after tool_result, but cannot respawn or outlive the phase', async () => {
+  const h = profiled({ workerProfiles: { Read: lookup, Fixed: { ...lookup, model: 'subscription/basic' } } });
+  await h.adapter.applyStage(h.ctx, 'research');
+  assert.equal(h.bind('conflict', [{ name: 'Fixed', model: 'subscription/expert' }]).block, true);
+  assert.equal(h.bind('queue', [{ name: 'Read-one' }, { name: 'Read-two', model: 'subscription/expert' }]), undefined);
+  h.events.get('tool_result')({ toolName: 'task', toolCallId: 'queue', details: { async: true } }, h.ctx);
+  const event = { parentToolCallId: 'queue', index: 1, id: 'queued-worker' };
+  const lifecycle = h.bus.get('task:subagent:lifecycle');
+  assert.deepEqual((await h.child('queue', 1)).model, ['subscription/expert']);
+  lifecycle({ ...event, status: 'started' });
+  lifecycle({ ...event, status: 'completed' });
+  assert.equal((await h.child('queue', 1)).block, true);
+  await h.adapter.applyStage(h.ctx, 'implement');
+  assert.equal((await h.child('queue', 0)).block, true);
+  h.bind('ineligible', [{ name: 'Read', model: 'subscription/expert' }]);
+  assert.equal((await h.child('ineligible')).block, true);
+});
+
+test('fresh headroom during a worker batch cannot widen the parent or any sibling chain', async () => {
+  const snapshot = (remainingFraction, at) => ({ poolId: 'plan', source: 'omp:test', observedAt: new Date(at).toISOString(),
+    windows: [{ id: 'strong', remainingFraction, modelIds: ['expert'] }, { id: 'other', remainingFraction: 1 }] });
+  const h = profiled({ singleTaskBatch: [lookup, analysis] }, undefined, { quotas: [snapshot(0, instant - 1)] });
+  const before = await h.adapter.applyStage(h.ctx, 'research');
+  assert.deepEqual(before.admittedRouting.modelIds, ['subscription/basic']);
+  h.setQuotas([snapshot(1, instant)]);
+  for (const index of [0, 1]) {
+    const child = await h.child('restored-pool', index);
+    assert.deepEqual(child.model, ['subscription/basic']);
+    assert.deepEqual(h.adapter.status(h.ctx).admittedRouting, before.admittedRouting);
+  }
+});
+
+test('premature verify or reassessment does not cancel active siblings or publish a rejected route', async () => {
+  const parent = profiled({ workerProfiles: { Read: lookup } }, undefined, { initialWork: 'quick' });
+  await parent.adapter.applyStage(parent.ctx, 'implement');
+  const prior = parent.adapter.status(parent.ctx);
+  assert.equal(parent.bind('async-pair', [{ name: 'Read-one' }, { name: 'Read-two' }]), undefined);
+  const lifecycle = parent.bus.get('task:subagent:lifecycle');
+  const pair = [0, 1].map(index => ({ index, parentToolCallId: 'async-pair', id: 'bg-agent-' + index }));
+  for (const event of pair) {
+    await parent.child(event.parentToolCallId, event.index);
+    lifecycle({ ...event, status: 'started' });
+  }
+  lifecycle({ ...pair[0], status: 'completed' });
+  const denied = await parent.tools.get('flow_stage').execute('too-soon', {
+    stage: 'verify', checks: ['node --test checks.mjs'],
+  }, undefined, undefined, parent.ctx);
+  assert.equal(denied.isError, true);
+  assert.equal(denied.details.code, 'workers-pending');
+  await parent.commands.get('flow-work').handler('feature', parent.ctx);
+  const after = parent.adapter.status(parent.ctx);
+  assert.equal(after.status, 'selected');
+  assert.equal(after.stage, 'implement');
+  assert.deepEqual(after.admittedRouting, prior.admittedRouting);
+  assert.deepEqual(after.workAssessment, prior.workAssessment);
+  assert.equal(parent.aborted(), 0);
+  assert.deepEqual(after.workers, { active: 1, completed: 1, aborted: 0, failed: 0 });
+  lifecycle({ ...pair[1], status: 'completed' });
+  const next = await parent.adapter.applyStage(parent.ctx, 'verify', undefined, undefined, undefined, ['node --test checks.mjs']);
+  assert.equal(next.status, 'selected');
+  assert.equal(next.workers.completed, 2);
+});

@@ -4,6 +4,7 @@ import { applyRequestMode, approvePayload, blockedPayload, checkRequest, hasGuar
 import { assessWorkChange, allowedWorkPresets, buildStageRequest, buildWorkRequest, deriveWorkPlan, mergeDiscussionAssessment, normalizeWorkAssessment,
   reserveIndependentReviewer, WORK_PRESETS } from './work-planning.mjs';
 import { selectModel as routeModel } from './routing.mjs';
+import { assignWorker, bindWorkerProfiles, workerRequest } from './worker-routing.mjs';
 import { loadProjectContext } from './project.mjs';
 import { splitTaskContent } from './task-content.mjs';
 import { listProjectTasks, saveProjectTask, summarizeProjectTasks } from './task-store.mjs';
@@ -40,6 +41,12 @@ const INTAKE_READ_TOOLS = new Set(['read', 'grep', 'glob', 'ls', 'find', 'fetch'
 class IntakeStageBeforeActivation extends Error {
   constructor() {
     super('Use flow_task to activate the agreed task before implementation. Until activation, choose only plan or research. Call flow_task alone with action "activate" and a work profile that respects the declared assessment.');
+  }
+}
+class WorkersPending extends Error {
+  constructor() {
+    super('Wait for the current child assignments to settle before changing phase. Keep their results. ' +
+      'Do not restart workers or repeat edits. End this turn to await background results. Use /flow-pause only to stop and drain them.');
   }
 }
 const selector = model => model ? `${model.provider}/${model.id}` : undefined;
@@ -187,6 +194,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   const hintScopes = new Map();
   const dispatches = new Map();
   const childAssignments = new Map();
+  const taskProfiles = new Map();
   let batchUsed = false;
   let batchCall;
   const batchItems = new Set();
@@ -344,6 +352,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   });
 
   function clearDispatches() {
+    taskProfiles.clear();
     for (const dispatch of dispatches.values()) {
       dispatch.operations?.finishWorker(dispatch.contract.attempt, 'aborted');
       pendingChildDispatches.delete(dispatch);
@@ -487,6 +496,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       batchCall = undefined;
       batchItems.clear();
       childAssignments.clear();
+      taskProfiles.clear();
       childOutcomes = { completed: 0, failed: 0, aborted: 0 };
     }
     sessionId = currentSessionId;
@@ -610,7 +620,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (!restoredStage && !STAGES.includes(initialStage)) throw new Error(`Invalid AI_SETUP_STAGE: ${initialStage}`);
   }
 
-  function checkpoint(ctx, config, quotas = [], completionEvidence = pendingCompletion?.evidence) {
+  function checkpoint(ctx, config, quotas = [], completionEvidence = pendingCompletion?.evidence, assignment) {
     pi.appendEntry(ENTRY, {
       schemaVersion: 1, taskId, stage, authors: [...authors], authorProvenanceUnknown, quotas: clone(quotas), stopped, stopStatus,
       billingEvidence: clone([...billingEvidence.values()]),
@@ -623,6 +633,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
       workAssessment: workAssessment ? clone(workAssessment) : null, workReason: workReason ?? null,
       ...(childContract ? { childContract: clone(childContract) } : {}),
       ...(childAllowed ? { childAllowed: [...childAllowed] } : {}),
+      ...(admittedRouting?.strategy ? { strategy: clone(admittedRouting.strategy) } : {}),
+      ...(assignment ? { assignment: clone(assignment) } : {}),
       policyRevision: config.revision, at: new Date(now()).toISOString(),
       ...(last?.decision.selected ? { selectedModelId: last.decision.selected.id } : {}),
     });
@@ -825,9 +837,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
       ...(effectiveStage === 'review' ? { excludePhysicalModels: [...authors] } : {}),
       ...(continuing ? { samePhase: true, previousModelId: current } : {}),
     };
-    const request = effectiveStage === 'inherited' && !main(ctx)
+    const stageRequest = effectiveStage === 'inherited' && !main(ctx)
       ? { ...requestOverrides, requiredCapabilities: ['code', 'tools'] }
       : buildStageRequest(config, effectiveStage, { intake, assessment: prospective.assessment }, requestOverrides);
+    const request = workerRequest(stageRequest, childContract?.requirements);
     const policy = wakePools ? { ...config.routing, allowUnknown: false } : config.routing;
     let decision = effectiveStage === 'review' && authorProvenanceUnknown
       ? { status: 'blocked', selected: null, candidates: [], rejected: [], reason: 'Author physical model identity is unknown; independent review cannot be established.' }
@@ -1096,6 +1109,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       completionPending: Boolean(pendingCompletion),
       verification: verification.status,
       admittedRouting: admittedRouting ? clone(admittedRouting) : null,
+      ...(evaluation?.decision.strategy ? { strategy: clone(evaluation.decision.strategy) } : {}),
       ...(evaluation?.mutatingToolsBlocked ? { reservationReason: evaluation.reservationReason } : {}),
       ...(evaluation?.request ? { stageRequirements: clone(evaluation.request), workReason: evaluation.workReason } : {}),
       ...(evaluation?.context ? { taskSource: taskSourceOf(evaluation.context) } : {}),
@@ -1177,6 +1191,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
   async function applyStage(ctx, requestedStage, signal, prepared, workChange, checks, { optionalEscalation = false } = {}) {
     requireWorkMode(ctx);
     signal?.throwIfAborted();
+    const previous = last;
     let evaluation = prepared ?? await evaluate(ctx, requestedStage, signal, { persistUsage: true, workChange });
     signal?.throwIfAborted();
     const assessmentChange = JSON.stringify(evaluation.workPlan?.assessment) !== JSON.stringify(workAssessment);
@@ -1185,7 +1200,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const hasLiveChild = [...liveBindings].some(item => !item.coordinator && item !== binding
         && item.group === group && item.project === evaluation.context.root && item.taskId === taskId && !item.isStopped() && item.isActive());
       if (dispatches.size || hasLiveChild) {
-        throw new Error('Wait for the current child assignments to settle before changing phase; use /flow-pause to stop and drain them.');
+        // A rejected phase proposal must not publish the prospective route
+        // or abort siblings which still own the current assignment.
+        last = previous;
+        throw new WorkersPending();
       }
     }
     const phaseChange = Boolean(requestedStage && requestedStage !== stage || assessmentChange);
@@ -1252,6 +1270,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
 
   function recordAdmission(evaluation, ids, escalationDeclined = false, { childRefresh = false } = {}) {
     const next = { stage: evaluation.requestedStage, modelIds: [...ids],
+      ...(evaluation.decision.strategy ? { strategy: clone(evaluation.decision.strategy) } : {}),
       requestMode: requestMode(evaluation.config.omp, launchMode),
       ...(escalationDeclined && { escalationDeclined: true }),
       workAssessment: clone(evaluation.workPlan?.assessment ?? null),
@@ -1262,6 +1281,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     // before fetch. Keep an unchanged parent admission stable across that
     // refresh. Any change to its chain, mode or review rights revokes it.
     if (childRefresh && isDeepStrictEqual(admittedRouting, next)) return;
+    taskProfiles.clear();
     pendingRequestModel = undefined;
     admittedRouting = next;
   }
@@ -1718,9 +1738,11 @@ export function registerFlowExtension(pi, dependencies = {}) {
         if (status.status === 'selected' || status.continued) publishRuntimeHandoff(ctx, status.taskRevision);
         return { content: [{ type: 'text', text: JSON.stringify(status, null, 2) }], details: status, isError: status.status !== 'selected' };
       } catch (error) {
-        if (!(error instanceof IntakeStageBeforeActivation)) failClosed(ctx, error);
+        const recoverable = error instanceof IntakeStageBeforeActivation || error instanceof WorkersPending;
+        if (!recoverable) failClosed(ctx, error);
         return { content: [{ type: 'text', text: reason(error) }],
-          details: { status: 'blocked', ...(error instanceof IntakeStageBeforeActivation ? { reason: reason(error) } : {}) }, isError: true };
+          details: { status: 'blocked', ...(recoverable ? { reason: reason(error) } : {}),
+            ...(error instanceof WorkersPending ? { code: 'workers-pending' } : {}) }, isError: true };
       }
     },
   });
@@ -1734,7 +1756,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         await ctx.waitForIdle?.();
         notify(ctx, JSON.stringify(await bounded(ctx, signal => applyStage(ctx, requested, signal)), null, 2));
       } catch (error) {
-        if (!(error instanceof IntakeStageBeforeActivation)) failClosed(ctx, error);
+        if (!(error instanceof IntakeStageBeforeActivation || error instanceof WorkersPending)) failClosed(ctx, error);
         notify(ctx, reason(error), 'error');
       }
     },
@@ -1747,7 +1769,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
         if (!Object.hasOwn(WORK_PRESETS, work)) throw new Error(`Choose a work preset: ${Object.keys(WORK_PRESETS).join(', ')}`);
         await ctx.waitForIdle?.();
         notify(ctx, JSON.stringify(await bounded(ctx, signal => applyStage(ctx, undefined, signal, undefined, { work, operator: true })), null, 2));
-      } catch (error) { failClosed(ctx, error); notify(ctx, reason(error), 'error'); }
+      } catch (error) {
+        if (!(error instanceof WorkersPending)) failClosed(ctx, error);
+        notify(ctx, reason(error), 'error');
+      }
     },
   });
   pi.registerCommand('flow-status', {
@@ -1979,7 +2004,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         const context = await loadContext(ctx.cwd);
         signal.throwIfAborted();
         recover(ctx, context, { force: true });
-        if (childContract?.allowedTools) throw new Error('A single-batch worker cannot be revived.');
+        if (childContract?.allowedTools) throw new Error('A restricted worker cannot be revived. Request a new assignment.');
       }
       const initial = resumed ?? await evaluate(ctx, undefined, signal, { persistUsage: true });
       await applyStage(ctx, stage, signal, initial);
@@ -1994,6 +2019,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
         initial.context.context,
         fileOperations(ctx)?.instructions,
         fileOperations(ctx)?.workerInstructions,
+        main(ctx) && initial.config.omp?.workerProfiles
+          ? `For every task item use name "<profile>-<label>". Select the matching authorized work profile. Its tools, write permission and other requirements are binding. Profiles: ${JSON.stringify(initial.config.omp.workerProfiles)}` : '',
         main(ctx) && initial.config.omp?.singleTaskBatch
           ? `At most one task batch for this task. Worker tool lists or model and tools by item (empty tool list means text only): ${JSON.stringify(initial.config.omp.singleTaskBatch)}. Batch already used: ${batchUsed}. No follow-up messages, retries or nested tasks. Report any missing result.`
           : childContract?.allowedTools ? `Your only allowed tools: ${JSON.stringify(childContract.allowedTools)}. An empty list requires a text-only answer. No delegation, revival or flow controls.` : '',
@@ -2069,7 +2096,14 @@ export function registerFlowExtension(pi, dependencies = {}) {
   pi.on('before_provider_request', async (event, ctx) => {
     const admission = admittedRouting;
     const id = selector(ctx.model);
+    // The host can report a policy abort as user cancellation. Preserve the
+    // failing boundary without forwarding credentials, errors or payloads.
+    let boundary = 'admission';
+    const reportStop = () => {
+      try { pi.events?.emit?.('ai-setup:request-stop', { actor: actor(ctx), boundary }); } catch { /* diagnostic only */ }
+    };
     if (connectOnly || stopped || blockedReason || preflightInterrupted || !sameSession(ctx) || !admission?.modelIds.length) {
+      reportStop();
       ctx.abort();
       return blockedPayload();
     }
@@ -2084,9 +2118,11 @@ export function registerFlowExtension(pi, dependencies = {}) {
         }
         // A child load may clear a provider registration. Never approve
         // the unwrapped native path while a guarded provider is expected.
+        boundary = 'transport';
         if (!previous && guardedProviders.has(ctx.model.provider) && !hasGuardedTransport(event.payload, ctx.model)) {
           throw new Error('The managed transport is unavailable for this request. Restart the session.');
         }
+        boundary = 'eligibility';
         if (forceRead) await invalidateNativeUsage(ctx, previous.config, signal);
         const fresh = await evaluate(ctx, stage, signal, { persistUsage: true, dispatch: true });
         if (!current()) throw new Error('Flow changed during fallback preflight.');
@@ -2106,6 +2142,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         if (!admission.mutatingToolsBlocked && fresh.mutatingToolsBlocked) throw new Error('The independent review reserve changed before dispatch.');
         // A prepared request cannot be rerouted. Validate the actual target
         // and the effective mode, then bind a single native transport attempt.
+        boundary = 'mode';
         checkRequest(ctx.model, fresh.config.models.find(m => m.id === id), event.payload, admission.requestMode);
         return fresh;
       };
@@ -2143,6 +2180,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       approvePayload(event.payload, ctx.model, current, model => pi.events?.emit?.('ai-setup:dispatch', { model }), withSlot);
     } catch (error) {
       if (!stopped) {
+        reportStop();
         failClosed(ctx, error);
         notify(ctx, reason(error), 'error');
       }
@@ -2236,16 +2274,21 @@ export function registerFlowExtension(pi, dependencies = {}) {
         !event.parentToolCallId || (batchUsed && (batchCall !== event.parentToolCallId || batchItems.has(index)))))) {
         return { block: true, reason: 'No further worker dispatch is authorized for this single batch.' };
       }
-      const item = batch?.[index];
-      const allowedTools = Array.isArray(item) ? item : item?.tools;
-      const eligible = evaluation.decision.candidates.map(candidate => candidate.model.id);
-      // Narrow just this assignment. Keep the parent and sibling chains intact.
-      const models = item?.model ? eligible.filter(id => id === item.model) : eligible;
-      if (!models.length) return { block: true, reason: 'The configured worker model is not eligible for this assignment.' };
-      installChain(ctx, eligible, evaluation.config);
-      // Dispatch refreshes this phase's admission without starting a new phase.
-      recordAdmission(evaluation, eligible, admittedRouting?.escalationDeclined, { childRefresh: true });
-      recordPotentialAuthors(ctx, evaluation);
+      const profiles = evaluation.config.omp?.workerProfiles;
+      const bound = profiles && taskProfiles.get(event.parentToolCallId);
+      if (profiles && (!bound || bound.admission !== admittedRouting || !Number.isSafeInteger(index) || !bound.items[index])) {
+        return { block: true, reason: 'Missing or stale worker profile. Request a new assignment.' };
+      }
+      const item = batch?.[index] ?? bound?.items[index];
+      const assignment = assignWorker(evaluation, item, admittedRouting);
+      if (assignment.block) return assignment;
+      const { models, allowedTools, requirements, strategy } = assignment;
+      if (!strategy && !requirements) {
+        const eligible = evaluation.decision.candidates.map(candidate => candidate.model.id);
+        installChain(ctx, eligible, evaluation.config);
+        recordAdmission(evaluation, eligible, admittedRouting?.escalationDeclined, { childRefresh: true });
+        recordPotentialAuthors(ctx, evaluation);
+      }
       if (dispatches.has(key)) throw new Error('A child dispatch with this native identity is already pending.');
       const group = childContract?.ownerGroup ?? ownerGroup;
       if ([...pendingChildDispatches].some(item => item.contract.ownerGroup === group && item.toolKey === toolDispatchKey(event))) {
@@ -2257,6 +2300,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const operations = fileOperations(ctx);
       if (operations?.protecting) await operations.verifySealed();
       signal.throwIfAborted();
+      // An async task may return a job ID before the native semaphore lets
+      // its children start. Consume each profile at dispatch, not tool_result.
+      if (bound) {
+        bound.items[index] = null;
+        if (!bound.items.some(Boolean)) taskProfiles.delete(event.parentToolCallId);
+      }
+      if (assignment.writes) for (const candidate of assignment.candidates) rememberAuthor(candidate.model);
       // These admissions run in the serialized operation queue. Persist only
       // the spent flag. A cold start cannot join a pre-crash native call.
       if (batch) {
@@ -2266,7 +2316,9 @@ export function registerFlowExtension(pi, dependencies = {}) {
       }
       const contract = {
         project: evaluation.context.root, taskId, stage, models, policyRevision: evaluation.config.revision,
-        ...(batch ? { allowedTools: [...allowedTools] } : {}),
+        ...(allowedTools ? { allowedTools } : {}),
+        ...(requirements ? { requirements } : {}),
+        ...(strategy ? { strategy } : {}),
         ...(workAssessment ? { workAssessment: clone(workAssessment), workReason } : {}),
         ownerGroup: group,
         ownerId: childContract?.ownerId ?? sessionId,
@@ -2276,8 +2328,12 @@ export function registerFlowExtension(pi, dependencies = {}) {
       const dispatch = { key, toolKey: toolDispatchKey(event), spawnKey: event.spawnKey, contract, operations };
       dispatches.set(key, dispatch);
       pendingChildDispatches.add(dispatch);
-      checkpoint(ctx, evaluation.config);
-      return { model: models, note: `ai-setup ${stage}: ${evaluation.decision.reason}` };
+      const trace = strategy && { index, kind: requirements?.kind, stage, strategy };
+      checkpoint(ctx, evaluation.config, [], pendingCompletion?.evidence, trace);
+      if (trace) {
+        try { pi.events?.emit?.('ai-setup:assignment', clone(trace)); } catch { /* diagnostic only */ }
+      }
+      return { model: models, note: `ai-setup ${stage}: ${strategy?.reason ?? evaluation.decision.reason}` };
     });
     } catch (error) { failClosed(ctx, error); return { block: true, reason: reason(error) }; }
   });
@@ -2347,6 +2403,12 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (allowed && !allowed.includes(event.toolName)) {
       return { block: true, reason: 'This tool is outside the worker assignment. Return the result with your allowed tools.' };
     }
+    if (childContract?.requirements?.write === false) {
+      const tools = pi.getAllTools?.().filter(tool => tool.name === event.toolName);
+      if (tools?.length !== 1 || tools[0].sourceInfo?.source !== 'builtin') {
+        return { block: true, reason: 'A read-only worker requires an unambiguous built-in tool.' };
+      }
+    }
     if (event.toolName === 'web_search') {
       return { block: true, reason: 'Native web search can bypass subscription admission. Read a known source directly instead.' };
     }
@@ -2360,6 +2422,17 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const agentMessage = event.toolName === 'write' && typeof event.input?.path === 'string' && /^agent:\/\//iu.test(event.input.path.trim());
     if ((batchUsed && event.toolName === 'task') || ((allowed || last?.config.omp?.singleTaskBatch) && agentMessage)) {
       return { block: true, reason: 'Single task batch only. Do not repeat or revive assignments. Report missing results.' };
+    }
+    if (main(ctx) && last?.config.omp?.workerProfiles) {
+      if (agentMessage) return { block: true, reason: 'Use a new task with the same worker profile instead of reviving an assignment.' };
+      if (event.toolName === 'task' && taskId && !pendingCompletion) {
+        const key = event.toolCallId;
+        if (!key || !admittedRouting || taskProfiles.has(key)) return { block: true, reason: 'Missing or duplicate native task identity.' };
+        try {
+          const items = bindWorkerProfiles(last.config.omp.workerProfiles, event.input);
+          taskProfiles.set(key, { items, admission: admittedRouting });
+        } catch (error) { return { block: true, reason: reason(error) }; }
+      }
     }
     // OMP can deliver directly to a warm worker without a new before_agent_start.
     // Match the native id from the lifecycle event, never the requested spawn label.

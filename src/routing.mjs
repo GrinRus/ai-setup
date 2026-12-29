@@ -3,6 +3,8 @@
  * Model quality is supplied by the user's catalog, never inferred from a brand.
  */
 
+import { rankEligible, validateStrategy } from './routing-strategy.mjs';
+
 const TIERS = { economy: 0, standard: 1, strong: 2 };
 const DEFAULT_MAX_AGE_MS = 5 * 60 * 1000;
 const string = value => typeof value === 'string' && value.trim().length > 0;
@@ -362,6 +364,9 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
   if (error) return fail(error);
   if (!Array.isArray(models)) return fail('Models must be an explicit catalog array.');
   const ids = models.filter(object).map(model => model.id);
+  let strategy;
+  try { strategy = validateStrategy(policy.strategy); }
+  catch (error) { return fail(error.message); }
   const duplicateIds = new Set(ids.filter((id, index) => ids.indexOf(id) !== index));
   const identities = new Map();
   const ambiguousPools = new Set();
@@ -432,9 +437,13 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
       sticky = true;
     }
   }
-  if (candidates.length) return {
-    status: 'selected', selected: candidates[0].model, candidates, rejected,
-    reason: sticky ? 'Retained the eligible model within the same phase.' : request.fallbackTier
+  const ranked = strategy ? rankEligible(candidates, request, strategy) : { candidates };
+  if (ranked.candidates.length) return {
+    status: 'selected', selected: ranked.candidates[0].model, candidates: ranked.candidates, rejected,
+    ...(ranked.strategy ? { strategy: ranked.strategy } : {}),
+    reason: sticky ? 'Retained the eligible model within the same phase.' :
+      ranked.strategy?.mode === 'active' && ranked.strategy.baseline.some((id, index) => id !== ranked.strategy.chain[index])
+        ? ranked.strategy.reason : request.fallbackTier
       ? `Preferred known quota, then primary tiers before ${request.fallbackTier} fallback, then headroom and reset time.`
       : request.preferEconomy
         ? 'Selected by quota evidence, headroom and reset time among capable subscription models; economy tier breaks ties.'
@@ -443,6 +452,7 @@ export function selectModel({ models, quotas = [], request = {}, policy = {}, no
   const retries = waiting.flatMap(quota => quota.retry === undefined ? [] : [quota.retry]);
   return {
     status: waiting.length ? 'waiting' : 'blocked', selected: null, candidates, rejected,
+    ...(ranked.strategy ? { strategy: ranked.strategy } : {}),
     reason: waiting.length ? 'Capable models are waiting for quota recovery or usable quota data.' : 'No enabled subscription model meets this stage’s requirements.',
     ...(retries.length ? { retryAt: iso(Math.min(...retries)) } : {}),
   };

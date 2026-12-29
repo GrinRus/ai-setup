@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-28",
+  "targetBuild": {
+    "version": "0.6.0",
+    "algorithm": "sha256",
+    "digest": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+    "source": "2026-12-28-strategies.metrics.json",
+    "pointer": "/installation"
+  },
+  "sources": [
+    "2026-12-15-recheck.metrics.json",
+    "2026-12-15-repair.metrics.json",
+    "2026-12-15-stop-panel.metrics.json",
+    "2026-12-15-partial.metrics.json",
+    "2026-12-16-remaining.metrics.json"
+  ],
+  "observations": [
+    {
+      "id": "R01", "date": "2026-12-27", "source": "2026-12-27-autonomous.metrics.json", "pointer": "/runs/1",
+      "build": null, "coverage": "full", "trigger": "controlled",
+      "note": "После двух управляемых падений повтор R01-b завершён без повторных записей. Ранее R01-a остановился на сверке.",
+      "limits": "Отпечаток сборки для каждого запуска в метриках не указан."
+    },
+    {
+      "id": "R03", "date": "2026-12-27", "source": "2026-12-27-autonomous.metrics.json", "pointer": "/runs/2",
+      "build": null, "coverage": "full", "trigger": "controlled",
+      "note": "Вторая вкладка остановлена до запроса к модели, пока владелец OMP продолжал работу.",
+      "limits": "Отпечаток сборки для каждого запуска в метриках не указан."
+    },
+    {
+      "id": "R06", "date": "2026-12-27", "source": "2026-12-27-autonomous.metrics.json", "pointer": "/runs/4",
+      "build": null, "coverage": "full", "trigger": "controlled", "rollupStatus": "passed",
+      "note": "R06-b с двумя наблюдателями и двумя остановками завершился одной передачей с диска и тремя уникальными записями.",
+      "limits": "Отпечаток сборки для каждого запуска в метриках не указан."
+    },
+    {
+      "id": "R06", "date": "2026-12-28", "source": "2026-12-28-shared.metrics.json", "pointer": "/supervised/0",
+      "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432", "coverage": "full", "trigger": "controlled", "rollupStatus": "passed",
+      "note": "Два наблюдателя, два падения, одна передача с диска, три уникальные записи и одно подтверждение.",
+      "limits": "Сбои создавал стенд."
+    },
+    {
+      "id": "R10", "date": "2026-12-27", "source": "2026-12-27-autonomous.metrics.json", "pointer": "/runs/11",
+      "build": null, "coverage": "partial", "trigger": "controlled", "rollupStatus": "partial",
+      "note": "В копию состояния подставили PID живого процесса с другим временем запуска и UUID загрузки. Чужой процесс остался жив и без сигналов.",
+      "limits": "Естественное повторное назначение PID ядром и фактическую перезагрузку не проверяли."
+    },
+    {
+      "id": "A08", "date": "2026-12-27", "source": "2026-12-27-paired-requests.md", "pointer": null,
+      "build": null, "coverage": "partial", "trigger": "controlled", "rollupStatus": "partial",
+      "note": "На живом OMP проверили отзыв допуска между запросами и параллельные дочерние сессии. Встроенный повтор с отзывом допуска проверен локальным транспортом.",
+      "limits": "Сквозной встроенный повтор с отзывом допуска у живого провайдера не показан."
+    },
+    {
+      "id": "A09", "date": "2026-12-27", "source": "2026-12-27-paired-requests.md", "pointer": null,
+      "build": null, "coverage": "partial", "trigger": "controlled", "rollupStatus": "partial",
+      "note": "Запрошенные ID, low и service_tier сопоставлялись на входе в транспорт. Отдельно проверен переключённый резерв с default.",
+      "limits": "Фактические режимы на стороне провайдера не подтверждены."
+    },
+    {
+      "id": "W11", "date": "2026-12-27", "source": "2026-12-27-paired-requests.md", "pointer": null,
+      "build": null, "coverage": "partial", "trigger": "none",
+      "note": "Параллельные дочерние сессии Luna и Astra вернули обе ожидаемые строки.",
+      "limits": "В дополнительном описании не приведены времена пересечения запросов. Исторический полный результат остаётся в исходных метриках W11."
+    },
+    {
+      "id": "Q09", "date": "2026-12-27", "source": "2026-12-27-autonomous.metrics.json", "pointer": "/runs/9", "evidenceCase": "Qdual-a",
+      "build": null, "coverage": "partial", "trigger": "controlled", "rollupStatus": "partial",
+      "note": "Два наблюдателя получили одинаковые отчёты, продолжение было одно. Пауза и отмена проверены отдельными запусками Q09-a и Qcancel-a.",
+      "limits": "Остаток ограничивал стенд. Отпечаток сборки для каждого запуска не указан."
+    },
+    {
+      "id": "Q09", "date": "2026-12-28", "source": "2026-12-28-shared.metrics.json", "pointer": "/supervised/1",
+      "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432", "coverage": "partial", "trigger": "controlled", "rollupStatus": "partial",
+      "note": "После тестового исчерпания один из двух наблюдателей автоматически продолжил тот же этап без повторных записей.",
+      "limits": "На этой сборке в серии не повторили паузу, отмену и повторную доставку одного обновления. Естественный сброс не наблюдали."
+    },
+    {
+      "id": "B11", "date": "2026-12-28", "source": "2026-12-28-paired-list.metrics.json", "pointer": "/runs",
+      "build": null, "coverage": "partial", "trigger": "none",
+      "note": "Восемь историй и четыре пары завершили по два поручения. Сравнивали подсказки A/B на сборке 0.4.8.",
+      "limits": "Это другое сравнение, оно не заменяет исходный опыт B11 с обязательной Strong."
+    },
+    {
+      "id": "X02", "date": "2026-12-28", "source": "2026-12-28-shared.metrics.json", "pointer": "/gates/0",
+      "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432", "coverage": "partial", "trigger": "controlled", "rollupStatus": "partial",
+      "note": "Два проекта не использовали закрытый общий пул, устаревший снимок не открыл допуск. Свежий отчёт разрешил один запрос.",
+      "limits": "Независимый второй физический пул проверен только локально."
+    },
+    {
+      "id": "X03", "date": "2026-12-28", "source": "2026-12-28-shared.metrics.json", "pointer": "/gates/1",
+      "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432", "coverage": "full", "trigger": "controlled", "rollupStatus": "passed",
+      "note": "После SIGKILL ответившего процесса резерв оставался uncertain до нового подтверждения. Второй запрос начался после сверки.",
+      "limits": "Предел одного места и точка остановки заданы стендом. Расход оборванного запроса неизвестен."
+    },
+    {
+      "id": "X04", "date": "2026-12-28", "source": "2026-12-28-shared.metrics.json", "pointer": "/gates",
+      "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432", "coverage": "full", "trigger": "controlled", "rollupStatus": "passed",
+      "note": "Фактический порядок HTTP-вызовов подтвердил повышение приоритета и FIFO при равных приоритетах.",
+      "limits": "Ожидание измерено в контролируемой серии с одним выделяемым местом."
+    },
+    {
+      "id": "W11", "date": "2026-12-28", "source": "2026-12-28-strategies.metrics.json", "pointer": "/scenarios/0",
+      "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c", "coverage": "full", "trigger": "none", "rollupStatus": "passed",
+      "note": "Приняты шесть однородных и три смешанные пары. В трёх парах пересеклись HTTP-запросы Luna и Astra. Получены все 18 ответов детей и 9 сводок.",
+      "limits": "Три разных задания на чтение кода. Сравнение не измеряет качество разработки фичи."
+    },
+    {
+      "id": "W02", "date": "2026-12-28", "source": "2026-12-28-strategies.metrics.json", "pointer": "/controls/0",
+      "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c", "coverage": "full", "trigger": "controlled", "rollupStatus": "passed",
+      "note": "Ветка анализа оборвалась до и после завершения соседа. Повторился только анализ. Оба ответа и сообщение о сбое сохранились в каждом отчёте.",
+      "limits": "Сбой создан в раннере после чтения. Во втором отчёте координатор неверно определил момент отказа."
+    },
+    {
+      "id": "W03", "date": "2026-12-28", "source": "2026-12-28-strategies.metrics.json", "pointer": "/controls/1",
+      "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c", "coverage": "full", "trigger": "controlled", "rollupStatus": "passed",
+      "note": "Обычная и фоновая группы пережили обрыв после записи с одной прибавкой и правильным ответом соседа. Отдельно проверен слишком ранний verify.",
+      "limits": "Обрыв до возврата ответа ребёнка создавал стенд. Координатор оставался жив."
+    },
+    {
+      "id": "W12", "date": "2026-12-28", "source": "2026-12-28-strategies.metrics.json", "pointer": "/controls/2",
+      "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c", "coverage": "full", "trigger": "controlled", "rollupStatus": "passed",
+      "note": "Переоценка отложена до завершения ребёнка. После смены оценки запись через старое назначение отклонена, поздних запросов ребёнка нет.",
+      "limits": "Момент переоценки задавал стенд через RPC."
+    },
+    {
+      "id": "B13", "date": "2026-12-28", "source": "2026-12-28-strategies.metrics.json", "pointer": "/controls/3",
+      "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c", "coverage": "partial", "trigger": "controlled",
+      "note": "На PLAY-7 обе модели из цепочки с правом записи исключены из ревью. PLAY-8 не изменена.",
+      "limits": "Проверка допуска общая с X05. Нет двух этапов реализации и смены фактического автора с третьей моделью."
+    },
+    {
+      "id": "X05", "date": "2026-12-28", "source": "2026-12-28-strategies.metrics.json", "pointer": "/controls/4",
+      "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c", "coverage": "partial", "trigger": "controlled",
+      "note": "После сбоя соседней ветки успешный ответ сохранился. При отсутствии независимой модели ревью остановилось до отправки.",
+      "limits": "Один контроль с B13. Частичный патч, падение OMP и 429 в одной истории не повторяли."
+    },
+    {
+      "id": "Q06", "date": "2026-12-28", "source": "2026-12-28-strategies.metrics.json", "pointer": "/controls/5",
+      "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c", "coverage": "full", "trigger": "controlled", "rollupStatus": "passed",
+      "note": "Журнал сохранил этап, автора и файл. При закрытом окне Astra повторное открытие не вызвало запросов. После допуска и повторного verify ревью завершила Astra без повторной записи.",
+      "limits": "Дополнительное ограничение только для Astra установил стенд. Повторное открытие выполнено явно после сверки."
+    }
+  ],
+  "naturalEvents": [
+    { "event": "provider_429", "status": "not_observed", "source": "2026-12-28-shared.metrics.json", "pointer": "/limits/liveProvider429", "ids": ["E06", "E07"] },
+    { "event": "quota_reset", "status": "not_observed", "source": "2026-12-28-shared.metrics.json", "pointer": "/limits/naturalReset", "ids": ["Q09", "Q10"] },
+    { "event": "kernel_pid_reuse", "status": "not_observed", "source": "2026-12-28-shared.metrics.json", "pointer": "/limits/kernelPidReuse", "ids": ["R10"] },
+    { "event": "independent_subscription", "status": "not_observed", "source": "2026-12-28-shared.metrics.json", "pointer": "/limits/liveIndependentPool", "ids": ["X02"] },
+    { "event": "sleep_and_reboot", "status": "deferred", "source": "2026-12-28-shared.md", "pointer": null, "ids": ["H07", "H08", "X07"] }
+  ]
+}

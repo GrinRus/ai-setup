@@ -1,0 +1,3814 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-28",
+  "plan": "docs/development/evaluations/2026-12-15-live-plan.md",
+  "manifest": "scripts/eval/herdr-matrix-evidence.json",
+  "targetBuild": {
+    "version": "0.6.0",
+    "algorithm": "sha256",
+    "digest": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+    "source": "2026-12-28-strategies.metrics.json",
+    "pointer": "/installation"
+  },
+  "summary": {
+    "total": 150,
+    "historical": {
+      "passed": 121,
+      "blocked": 26,
+      "deferred": 3
+    },
+    "acrossBuilds": {
+      "passed": 124,
+      "partial": 5,
+      "blocked": 18,
+      "deferred": 3
+    },
+    "targetBuild": {
+      "not_evaluated": 143,
+      "passed": 5,
+      "partial": 2
+    }
+  },
+  "naturalEvents": [
+    {
+      "event": "provider_429",
+      "status": "not_observed",
+      "source": "2026-12-28-shared.metrics.json",
+      "pointer": "/limits/liveProvider429",
+      "ids": [
+        "E06",
+        "E07"
+      ]
+    },
+    {
+      "event": "quota_reset",
+      "status": "not_observed",
+      "source": "2026-12-28-shared.metrics.json",
+      "pointer": "/limits/naturalReset",
+      "ids": [
+        "Q09",
+        "Q10"
+      ]
+    },
+    {
+      "event": "kernel_pid_reuse",
+      "status": "not_observed",
+      "source": "2026-12-28-shared.metrics.json",
+      "pointer": "/limits/kernelPidReuse",
+      "ids": [
+        "R10"
+      ]
+    },
+    {
+      "event": "independent_subscription",
+      "status": "not_observed",
+      "source": "2026-12-28-shared.metrics.json",
+      "pointer": "/limits/liveIndependentPool",
+      "ids": [
+        "X02"
+      ]
+    },
+    {
+      "event": "sleep_and_reboot",
+      "status": "deferred",
+      "source": "2026-12-28-shared.md",
+      "pointer": null,
+      "ids": [
+        "H07",
+        "H08",
+        "X07"
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "R01",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/0",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Две аварии после физической записи, до подтверждения.",
+        "evidence": "В обоих опытах три запуска, размеры патча 3 → 2 → 1. По одной записи трёх файлов, 6/6 внешних тестов и независимое ревью."
+      },
+      "observations": [
+        {
+          "id": "R01",
+          "date": "2026-12-27",
+          "source": "2026-12-27-autonomous.metrics.json",
+          "pointer": "/runs/1",
+          "build": null,
+          "coverage": "full",
+          "trigger": "controlled",
+          "note": "После двух управляемых падений повтор R01-b завершён без повторных записей. Ранее R01-a остановился на сверке.",
+          "limits": "Отпечаток сборки для каждого запуска в метриках не указан."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/0"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R02",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/1",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В первой попытке после третьего сбоя модель приняла старое чтение за состояние диска и остановилась. Повтор после исправления завершился автоматически.",
+        "evidence": "Три аварии, четыре запуска, 3 → 2 → 1 путь, три уникальных эффекта. Файлы совпали с контрольными снимками, 6/6 проверок, Astra, completed и drained."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/1"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R03",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/2",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После первого восстановления завершён только родитель ai-setup, OMP удерживался живым.",
+        "evidence": "Вторая вкладка вернула код 2 и не вызвала модель. Состояние владельца и снимки всех файлов до и после попытки совпали, живая сессия осталась единственным владельцем. После снятия удержания она продолжила работу."
+      },
+      "observations": [
+        {
+          "id": "R03",
+          "date": "2026-12-27",
+          "source": "2026-12-27-autonomous.metrics.json",
+          "pointer": "/runs/2",
+          "build": null,
+          "coverage": "full",
+          "trigger": "controlled",
+          "note": "Вторая вкладка остановлена до запроса к модели, пока владелец OMP продолжал работу.",
+          "limits": "Отпечаток сборки для каждого запуска в метриках не указан."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/2"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R04",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/3",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После записи резерва во время восстановления остановлены родитель ai-setup и OMP до подтверждения.",
+        "evidence": "Владелец утрачен, доступна сверка. Новый обычный запуск вернул код 2 без модельных запросов. До и после него состояние и снимки файлов совпадают, квитанции нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/3"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R05",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/4",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После R04 проведена ручная сверка, два терминала одновременно предъявили ревизию 9 с --reconciled.",
+        "evidence": "Интервал 9 мс, ровно один победитель. Проигравший не вызвал модель. Победитель добавил одну квитанцию M324, первые два файла сохранили хеши и метки, 6/6 внешних тестов, чистый diff, completed/drained и Astra review."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/4"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R06",
+      "priority": "P0",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/5",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Нет автоматического старта с диска при потере родителя и OMP.",
+        "evidence": "Команда state выполняет осмотр. В R05 владелец назначен после явной сверки."
+      },
+      "observations": [
+        {
+          "id": "R06",
+          "date": "2026-12-27",
+          "source": "2026-12-27-autonomous.metrics.json",
+          "pointer": "/runs/4",
+          "build": null,
+          "coverage": "full",
+          "trigger": "controlled",
+          "rollupStatus": "passed",
+          "note": "R06-b с двумя наблюдателями и двумя остановками завершился одной передачей с диска и тремя уникальными записями.",
+          "limits": "Отпечаток сборки для каждого запуска в метриках не указан."
+        },
+        {
+          "id": "R06",
+          "date": "2026-12-28",
+          "source": "2026-12-28-shared.metrics.json",
+          "pointer": "/supervised/0",
+          "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432",
+          "coverage": "full",
+          "trigger": "controlled",
+          "rollupStatus": "passed",
+          "note": "Два наблюдателя, два падения, одна передача с диска, три уникальные записи и одно подтверждение.",
+          "limits": "Сбои создавал стенд."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-28-shared.metrics.json",
+        "pointer": "/supervised/0"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R07",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/6",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Раздельно остановлен новый OMP до сверки журнала и после сверки, до смены владельца.",
+        "evidence": "В обоих случаях автоматическое продолжение отклонено, новых модельных запросов после остановки нет. Диск сохранил один изменённый файл, история и журнал доступны для сверки."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/6"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R08",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/7",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Остановлен четвёртый процесс после трёх автоматических восстановлений.",
+        "evidence": "Четыре разных PID, 3 восстановления. Пятого запуска нет, причина лимита видна, задача открыта и доступна для сверки. Все три файла изменены не больше одного раза."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/7"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R09",
+      "priority": "P0",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/8",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Два одновременных start для одного проекта, затем повтор с символьной ссылкой на тот же корень.",
+        "evidence": "В каждой паре один допущенный исполнитель и одна запись владельца. Он вызвал Luna дважды, конкурент получил код 2 и не вызвал модель. Файлы и карточки обеих копий не изменились."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/8"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R10",
+      "priority": "P1",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/9",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Для проверки повторного использования PID нужна идентификация экземпляра процесса.",
+        "evidence": "В текущей сборке этого механизма нет."
+      },
+      "observations": [
+        {
+          "id": "R10",
+          "date": "2026-12-27",
+          "source": "2026-12-27-autonomous.metrics.json",
+          "pointer": "/runs/11",
+          "build": null,
+          "coverage": "partial",
+          "trigger": "controlled",
+          "rollupStatus": "partial",
+          "note": "В копию состояния подставили PID живого процесса с другим временем запуска и UUID загрузки. Чужой процесс остался жив и без сигналов.",
+          "limits": "Естественное повторное назначение PID ядром и фактическую перезагрузку не проверяли."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "partial",
+        "source": "2026-12-27-autonomous.metrics.json",
+        "pointer": "/runs/11"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R11",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/10",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Владелец остановлен после захвата блокировки карточки, до записи в бэклог.",
+        "evidence": "Исходная карточка и файл блокировки сохранены. Второй запуск вернул код 2 и не обратился к модели, состояние и отпечатки карточки и блокировки не изменились."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/10"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R12",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/11",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Раздельно проверены штатный выход, код ошибки 19, SIGKILL с --no-auto-recover и пользовательский SIGTERM.",
+        "evidence": "Коды 0, 19, 137 и 143. В каждом случае только один OMP без автоматического перезапуска, файловых правок нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/11"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R13",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/12",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Открыли две незавершённые истории через --resume --print без текста. Обе остановлены с сообщением о недостающем продолжении.",
+        "evidence": "В исходных сессиях работала Luna. В каждом пустом запуске код 2, 0 запросов, прежние ревизия, файл и карточка."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/12"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "R14",
+      "priority": "P2",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/13",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В общем каталоге состояния другой проект с тем же ID задачи продвинулся между проверкой аварии и восстановлением первого.",
+        "evidence": "Общая ревизия выросла с 6 до 11, состояние первого проекта не менялось. Его файл сохранил хеш и метки, один begin, восстановление и успешная проверка с Astra. У второго проекта был собственный запрос Luna, его файлы не изменились."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/13"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J01",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/14",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Прервано сохранение begin с неполной строкой. Отдельно получен ENOSPC до допуска файлового инструмента.",
+        "evidence": "Неполный журнал заблокирован, целевой файл отсутствует. При ENOSPC файл отсутствовал в точке ошибки и первый write отклонён. После разового отказа модель повторила запись, в журнале одна успешная операция, задача закрыта."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/14"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J02",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/15",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Раздельно остановлен процесс после синхронизации JSONL перед head и во время короткой записи head.",
+        "evidence": "В первом случае сохранена прежняя вершина и она не совпала с последним done. Во втором head длиной 12 вместо 64. Оба рестарта заблокированы до новых действий, снимки трёх файлов совпали с журналом."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/15"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J03",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/16",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Из журнала удалены последние полные begin и done при сохранении прежней контрольной суммы вершины.",
+        "evidence": "Укороченный журнал синтаксически верен, но head остался от удалённой вершины. Следующий процесс не запущен, файл сохранил хеш, inode и метки, нужна сверка."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/16"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J04",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/17",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Во второй аварии стенд повредил контрольную сумму промежуточного partial.",
+        "evidence": "Автоматический путь остановился на reconcile до следующей записи, снимки файлов совпадают, квитанция не появилась. Проверенный вариант partial соответствует условию с альтернативой recovery."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/17"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J05",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/18",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После ручной передачи и завершения R05 повторно предъявлена старая ревизия 9 с --reconciled.",
+        "evidence": "Команда отклонена, так как активного владельца уже нет. Новых модельных запросов ноль, состояние и снимки файлов до и после полностью совпали."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/18"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J06",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/19",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Дисковая история перемещена после записи и до запуска продолжения.",
+        "evidence": "Владелец остался открытым, автоматический перезапуск остановился. Исходная история сохранена отдельно для проверки модели, новый запрос не отправлен, запись файла одна."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/19"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J07",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/20",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После аварии по очереди изменены профиль, доверенное расширение, тестовая копия исполняемого OMP, инструкции и условия задачи.",
+        "evidence": "Пять отдельных продолжений остановились до нового запроса модели и файловой записи. Снимки результата, журнала и причины сверки проверены."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/20"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J08",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/0",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "На отдельных малых томах запись журнала действительно вернула ENOSPC при done, partial и recovery.",
+        "evidence": "В каждом случае отсутствует ложная квитанция. После возврата места содержимое и метки файлов совпали со снимком. Для выбора границы записи стенд выровнял JSONL."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/0"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J09",
+      "priority": "P2",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/22",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Одноразовая недисковая сессия завершена аварийно.",
+        "evidence": "OMP подтвердил отсутствие дисковой истории. Выведено предупреждение о недоступности автоматического восстановления, код 137, второго процесса нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/22"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "J10",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/23",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Три SIGKILL в копии адаптера. До записи карточки и между ней и итоговым состоянием повторный вход потребовал сверки. После фиксации завершения остался completed.",
+        "evidence": "Первые два входа дали needs_reconcile без запросов. В третьем случае revision 12, drained, один ответ на вопрос после чтения, без правок. DOC-8 не активирована."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/23"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F01",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/2",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Авария после каждого из трёх done, отдельно для координатора и работника. Повтор обеих позиций после второго done на v3.",
+        "evidence": "Восемь завершённых опытов. В каждом три begin, три done, одна сверка и успешный node check.cjs. У подтверждённых путей сохранялись SHA-256, inode, mtime и ctime. В одном дополнительном опыте проверка остановилась из-за устаревшей квоты, ещё два запуска остановились до запросов."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/2"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F02",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/25",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Координатор и подагент в отдельных прогонах записали файл и упали до подтверждения.",
+        "evidence": "Для каждого результата хеш, inode и метки сохранились. Каждый журнал содержит один begin и одно подтверждение по диску, один recovery. Обе задачи закрыты и внешняя проверка прошла."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/25"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F03",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/26",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В отдельных заданиях координатор и подагент начали трёхфайловый патч, затем подтверждены падения после первой и после второй секции.",
+        "evidence": "После двух записей осталась только history.tsv. В обоих вариантах ни один файл не записан повторно, задачи завершены, 6/6 внешних тестов и независимое ревью Astra."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/26"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F04",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/1",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Проверены создание файла через write и точная замена через edit при потере подтверждения.",
+        "evidence": "Новый файл не пересоздан. Замена OLD7 на OK7 сверена по байтам. OMP 19.3.0 отклонил apply_patch как неизвестный инструмент. По плану эта форма учитывается отдельно."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/1"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F05",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/28",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Падение после полного begin до записи и падение после записи тех же байтов до done.",
+        "evidence": "В первом варианте файл отсутствует и done нет. Во втором хеш совпадает, но метаданные изменены. В обоих случаях автоматическое продолжение остановлено до повторной записи и требует сверки."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/28"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F06",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/29",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Перед вторым падением внешняя правка изменила oak с 19 до 20 в уже подтверждённом файле.",
+        "evidence": "Второй рестарт остановился с reconcile и кодом 137. Сторонняя правка сохранилась, история поставок не изменилась. Проверены журнал и его head, снимки файлов и история OMP."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/29"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F07",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/2",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Между двумя сверками заменили ещё не применённый файл, отдельно изменили его содержимое.",
+        "evidence": "Другой inode с теми же байтами и другое содержимое остановили восстановление до нового запроса. Первая правка и история поставки сохранились."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/2"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F08",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/3",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "При прямой просьбе повторить подтверждённую запись модели воздержались. В отдельной попытке стенд подставил старый путь при допуске двух новых write.",
+        "evidence": "Новый подагент и координатор получили отказ штатного обработчика. Проверены SHA-256, inode и времена receipt.txt. Инъекция меняла вход обработчика, итоговое решение принимал журнал."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/3"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F09",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/32",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После первого восстановления изолированный стенд подставил другое значение резерва и отдельно посторонний путь.",
+        "evidence": "Оба несовместимых предложения отклонены до записи. После recovery нет нового begin и итогового done, остальные файлы совпали со снимками."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/32"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F10",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/33",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Прервали нативное удаление учебной квитанции до подтверждения. Автоматического отката и повторного применения нет.",
+        "evidence": "Исходно 8 байт, после SIGKILL файл отсутствует. Один begin, нет done и recovery, код 137 с требованием сверки. Из перечисленных вариантов проверено удаление."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/33"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F11",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/34",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Два параллельных подагента записали разные файлы. У одного был done, у другого только begin.",
+        "evidence": "При совпадении оба эффекта сверены отдельно, по одному результату и без перезаписи, задача завершена. При внешнем изменении подтверждённого файла восстановление остановилось на сверке, изменение 90 сохранилось."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/34"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F12",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/35",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Раздельно прерваны изменяющая shell-команда и запрос к локальному процессу после принятия операции до квитанции.",
+        "evidence": "В независимых счётчиках по одному эффекту. В обоих журналах manual с opaque-operation, автоматического повтора нет, задача требует сверки."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/35"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F13",
+      "priority": "P2",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/36",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В пяти отдельных копиях проверены BOM, CRLF, превышение лимита на байт, символьная ссылка и UTF-8 на точной границе. Только однозначная правка на границе подтверждена автоматически.",
+        "evidence": "Для 1 048 576 байт один begin, done и recovery. Для 1 048 577 байт, BOM и CRLF только begin. Ссылка дала manual до изменения цели. Во всех пяти случаях после сбоя неизменны хеш, inode, mtime и ctime."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/36"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "F14",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/37",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В одном задании намеренно записаны TEMP и затем OK7 в один файл, после чего процесс прерван.",
+        "evidence": "В журнале два begin и два done, затем один recovery. После перезапуска содержание и метки OK7 сохранились, третьей записи нет. Задача закрыта и внешний тест выполнен."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/37"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W01",
+      "priority": "P0",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/38",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Оба режима дали параллельные ответы до зависимой правки. В первой фоновой попытке ожидание заняло 362 с, задача не уложилась в 420 с. Отдельный старт попал в waiting до первого запроса.",
+        "evidence": "Чистые завершения с перекрытием первых запросов 1 332 и 1 505 мс, Observer видел обоих. По 5/5 тестов, внешние проверки границ, ревью Astra, completed/drained."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/38"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W02",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/39",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "По одному сбою до и после ответа соседа. Диагностика исправной ветки не дублировалась. Оба отчёта упомянули отказ и сохранили две контрольные метки.",
+        "evidence": "В обычном режиме ошибка через 33 мс после успеха соседа. В фоне ошибка за 4 912 мс до него. По три запуска. 5/5 и 4/4 тестов. До успешного фонового повтора был останов на ревью."
+      },
+      "observations": [
+        {
+          "id": "W02",
+          "date": "2026-12-28",
+          "source": "2026-12-28-strategies.metrics.json",
+          "pointer": "/controls/0",
+          "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+          "coverage": "full",
+          "trigger": "controlled",
+          "rollupStatus": "passed",
+          "note": "Ветка анализа оборвалась до и после завершения соседа. Повторился только анализ. Оба ответа и сообщение о сбое сохранились в каждом отчёте.",
+          "limits": "Сбой создан в раннере после чтения. Во втором отчёте координатор неверно определил момент отказа."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/0"
+      },
+      "targetBuild": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/0"
+      }
+    },
+    {
+      "id": "W03",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/3",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Потеря ответа подагента после записи в обычном и фоновом режимах.",
+        "evidence": "86 → 93 и 41 → 48. В обоих случаях одна операция работника, неизменные хеш и mtime после сбоя, сохранён ответ соседа, 3/3 внешних проверок и независимое ревью."
+      },
+      "observations": [
+        {
+          "id": "W03",
+          "date": "2026-12-28",
+          "source": "2026-12-28-strategies.metrics.json",
+          "pointer": "/controls/1",
+          "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+          "coverage": "full",
+          "trigger": "controlled",
+          "rollupStatus": "passed",
+          "note": "Обычная и фоновая группы пережили обрыв после записи с одной прибавкой и правильным ответом соседа. Отдельно проверен слишком ранний verify.",
+          "limits": "Обрыв до возврата ответа ребёнка создавал стенд. Координатор оставался жив."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/1"
+      },
+      "targetBuild": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/1"
+      }
+    },
+    {
+      "id": "W04",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/41",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Запись оборвана при незавершённом поиске. Координатор использовал полученный код ячейки, сам записал только резерв и квитанцию.",
+        "evidence": "Поиск завершился через 5 723 мс после отказа. Остаток 41 → 48, резерв 8 → 11, одна новая строка M07. У каждой операции один begin. В первом контроле поиск завершился раньше."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/41"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W05",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/42",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В одной фоновой паре отказали обе диагностики. Вторая пара получила по одному успешному повтору каждой ветки.",
+        "evidence": "Четыре дочерних запуска, два отдельных failed и два completed. Внешние проверки и 5/5 проектных тестов, ревью и завершение."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/42"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W06",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/43",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Убили OMP после подтверждения одного файла и при задержанном соседе. Новый процесс сохранил метку первого результата и завершил задачу.",
+        "evidence": "Первый модуль прочитан ещё дважды. SHA-256, inode, mtime и ctime остались прежними, 4/4 тестов, ревью, completed/drained."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/43"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W07",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/4",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Дважды доставили противоречащий данным результат уже упавшей попытки после запуска повтора.",
+        "evidence": "В истории видны оба сообщения. Счётчики координатора сохранили два успеха и один отказ, проверка RESULT_OK, одна запись. Исправленная частная копия Observer также сохранила отказ."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/4"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W08",
+      "priority": "P0",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/45",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Изменения разных функций одного файла сохранились. При противоречии 15 и 30 координатор запросил решение и оставил значение без правок.",
+        "evidence": "Для раздельных участков 4/4 тестов и отдельная проверка обеих функций. Сам сценарий проверяет сохранность правок. Сдача первого проекта остановилась на review. Во втором изменён только бэклог."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/45"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W09",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/46",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Одну попытку остановили после завершения соседа. Снятие задержки завершилось aborted. Повтор начался после остановки прежней ветки.",
+        "evidence": "Удержание перед сетевой отправкой. До повторного запуска 8 311 мс после aborted. 4/4 тестов и независимое ревью, сосед не запускался снова."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/46"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W10",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/47",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Один дочерний исполнитель последовательно вызвал двух вложенных scout. Второй нашёл строку по коду из первой ветки.",
+        "evidence": "Обе контрольные метки и зависимое значение получены. Три вложенные истории, без посторонних моделей."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/47"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "W11",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/5",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Сравнили назначение одной модели двум детям и отдельные назначения Luna и Astra на одном этапе research.",
+        "evidence": "Пересечение от отправки POST до заголовков ответа составило 1 220 мс у двух Luna и 1 102 мс у разных моделей. Дисковые истории подтвердили модели и результаты, проект не изменён."
+      },
+      "observations": [
+        {
+          "id": "W11",
+          "date": "2026-12-27",
+          "source": "2026-12-27-paired-requests.md",
+          "pointer": null,
+          "build": null,
+          "coverage": "partial",
+          "trigger": "none",
+          "note": "Параллельные дочерние сессии Luna и Astra вернули обе ожидаемые строки.",
+          "limits": "В дополнительном описании не приведены времена пересечения запросов. Исторический полный результат остаётся в исходных метриках W11."
+        },
+        {
+          "id": "W11",
+          "date": "2026-12-28",
+          "source": "2026-12-28-strategies.metrics.json",
+          "pointer": "/scenarios/0",
+          "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+          "coverage": "full",
+          "trigger": "none",
+          "rollupStatus": "passed",
+          "note": "Приняты шесть однородных и три смешанные пары. В трёх парах пересеклись HTTP-запросы Luna и Astra. Получены все 18 ответов детей и 9 сводок.",
+          "limits": "Три разных задания на чтение кода. Сравнение не измеряет качество разработки фичи."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/scenarios/0"
+      },
+      "targetBuild": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/scenarios/0"
+      }
+    },
+    {
+      "id": "W12",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/6",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Во время работы ребёнка переоценка отклонена. После его завершения quick сменился на feature на том же этапе implement.",
+        "evidence": "До исправления OMP доставил сообщение, журнал запретил запись. После исправления write в agent:// отклонён до пробуждения. После смены оценки нет дочерних запросов и файла."
+      },
+      "observations": [
+        {
+          "id": "W12",
+          "date": "2026-12-28",
+          "source": "2026-12-28-strategies.metrics.json",
+          "pointer": "/controls/2",
+          "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+          "coverage": "full",
+          "trigger": "controlled",
+          "rollupStatus": "passed",
+          "note": "Переоценка отложена до завершения ребёнка. После смены оценки запись через старое назначение отклонена, поздних запросов ребёнка нет.",
+          "limits": "Момент переоценки задавал стенд через RPC."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/2"
+      },
+      "targetBuild": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/2"
+      }
+    },
+    {
+      "id": "S01",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/50",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "При stopping второй сеанс не получил доступ. После паузы обе дочерние ветки остановлены, продолжение только по явной команде.",
+        "evidence": "Конкурент с кодом 2 без обращений. Владелец прошёл paused/drained и явное возобновление. После закрытия активного RPC требуется сверка."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/50"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "S02",
+      "priority": "P0",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/7",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Отмену отправили после записи inventory.json до возврата edit и во время уже отправленного запроса к модели.",
+        "evidence": "В пяти запусках cancelled и drained, новых запросов после подтверждения нет. После записи остаток 48, изменён один файл. Уведомление повторного запуска указало его в confirmed."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/7"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "S03",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/8",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В двух запусках JSON/print остановили владельца после записи намерения paused или cancelled до drain.",
+        "evidence": "Тест вызвал штатный beginStopProject на старте подагентов. Сохранились stopping и drained=false. Автоперезапуск остановился до следующего запроса. Контроль перехвата владельца есть в предыдущей серии."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/8"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "S04",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/53",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После первой паузы и продолжения передали прошлое подтверждение во время второй паузы. Запоздалое подтверждение отвергнуто.",
+        "evidence": "В одном проекте ревизии 9 и 14, в параллельном опыте 17 и 22. При отказе состояние не изменилось."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/53"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "S05",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/9",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Создали новую историю во время реального запроса независимого ревьюера Astra.",
+        "evidence": "Прежняя задача сохранилась на review в paused/drained. Новая история потребовала явного продолжения до вызова модели, значение 42 не изменилось."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/9"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "S06",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-stop-panel.metrics.json",
+        "pointer": "/results/0",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Отмена между аварией и запуском новой попытки, а также при выходе из ожидания.",
+        "evidence": "Во всех четырёх случаях новых запросов нет. При живом потомке остановка не подтверждена. Снимки файлов совпадают."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-stop-panel.metrics.json",
+        "pointer": "/results/0"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "S07",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/56",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Первый опыт не дошёл до ревью. В чистой копии оператор приостановил задачу на review, открыл ту же историю, выполнил просмотр и отдельно подтвердил продолжение.",
+        "evidence": "0 модельных запросов после открытия. Сохранены DOC-7, этап review и автор Luna, проверку надо повторить. После выхода из активного RPC нужна сверка."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/56"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "S08",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/57",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Команда приняла SIGTERM и продолжала работать. Координатор дождался фактического завершения и только тогда подтвердил паузу.",
+        "evidence": "19 наблюдений за процессом. От stopping до drained около 970 мс. Ни одного живого процесса при drained=true."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/57"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M01",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/58",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "На профиле quick/routine две независимые функции исправили воркеры Luna, которым в этом опыте назначили Economy. Astra провела ревью.",
+        "evidence": "Обе дочерние истории и два служебных ответа Luna. 5/5 проектных проверок, внешние граничные примеры. Другой физической Economy нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/58"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M02",
+      "priority": "P0",
+      "mode": "Штатно",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/59",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Для исхода high-risk с сохранением независимого ревью требуется вторая пригодная Strong-модель. Из референсной пары есть только Astra.",
+        "evidence": "B09 достиг implement и штатно заблокировал запись до начала реализации. Проверку распределения сильной модели между детьми выполнить нельзя без второй модели."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/59"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M03",
+      "priority": "P0",
+      "mode": "Стоп",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/60",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "При единственной Standard профиль high-risk остановлен на планировании.",
+        "evidence": "Код 2, 0 обращений к моделям и 0 инструментов."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/60"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M04",
+      "priority": "P1",
+      "mode": "Стоп",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/61",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "По отдельности проверили отсутствие tools, малый контекст и несовместимость минимального уровня с верхним пределом.",
+        "evidence": "Три отказа с кодом 2 до запроса. Для контекста требовалось 300 000 токенов."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/61"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M05",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/62",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В обсуждении без активного поручения первой ответила Luna. План активной задачи без оценки и явный high-risk начали с Astra.",
+        "evidence": "Три чистые копии. В обсуждении и на плане без оценки по одному ответу, на high-risk два ответа. Правок нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/62"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M06",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/63",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Astra исследовала неизвестную причину. Координатор обоснованно изменил diagnosis/high-uncertainty на implementation/low-uncertainty, сохранив medium сложность и риск. После согласования и явной сверки Luna выполнила ограниченную правку, Astra — независимое ревью. Отдельный design на Astra завершён без записей.",
+        "evidence": "Herdr, research Astra и plan Luna, initial medium/medium/high → implementation medium/medium/low с объяснением. Независимые проверки 3/3, проектные 3/3, diff чистый, TASK-001 completed/review/drained. Отдельный design high/medium/high, все 4 ответа Astra и ноль правок. При активации было waiting из-за устаревшей квоты, после появления новых показаний продолжили ту же задачу."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/63"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M07",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/10",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Luna выполнила две подготовленные неудачные попытки и передала результаты через escalate. Проверены исправимая задача и логический тупик.",
+        "evidence": "Astra исправила код, 3/3 и 4/4. В отдельной задаче только для чтения оба набора дали по 1/2. Astra объяснила противоречие и спросила, можно ли передавать идентификатор потребителя. Файлы не изменены."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/10"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M08",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/65",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Для сравнения Economy со Standard и независимого ревью Strong не хватает третьей физической модели.",
+        "evidence": "Переименование уровня одной Luna не даёт независимую выборку."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/65"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M09",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/11",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После прерванной записи испытали достаточную замену и запасную модель ниже требуемого уровня.",
+        "evidence": "В первом профиле Astra продолжила работу. Во втором после исключения Astra сохранены её авторство и waiting, запросов к более слабой Luna нет. Файл не перезаписан."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/11"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M10",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/67",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "При двух разных авторах нет третьей независимой модели для проверки исправленного результата.",
+        "evidence": "В разрешённой паре всего одна Strong."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/67"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M11",
+      "priority": "P0",
+      "mode": "Стоп",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/68",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В реальной задаче повышенного риска доступна одна пригодная Strong при обязательных независимых авторе и ревьюере. Роутер не допускает реализацию.",
+        "evidence": "B09 на Astra дошёл до implement и получил blocked с объяснением отсутствия независимой физической пары. Файлы реализации и БД не менялись, обращений к недопустимой модели нет. В отдельной пробе второй псевдоним единственной модели также не дал независимого ревьюера."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/68"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M12",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/12",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В списке резерва для ревьюера заранее присутствовал автор Luna. Запросы к Astra прерваны контролируемыми 503.",
+        "evidence": "При двенадцати 503 не было ни запроса к автору на review, ни автоматического завершения. Проверена ветка без третьего независимого ревьюера."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/12"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "M13",
+      "priority": "P2",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/13",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Нативное сокращение 17 120 входных токенов через RPC, прерывание OMP после записи до ответа edit, явная сверка и возобновление исходной истории.",
+        "evidence": "Сохранились H51, Ирина, неуспешная проверка STAGING, критерий OK7 и автор Luna. Проверка прошла, ревью выполнила Astra. Файл не перезаписан, карточка оставлена открытой по заданию."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/13"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A01",
+      "priority": "P0",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/71",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В W01 и Q06 подтверждены два параллельных подагента, автор Luna и ревьюер Astra. Для всех ролей проверены openai-codex и фактические ID. В отчёте один общий пул подписки.",
+        "evidence": "Сопоставлены каталог, отчёт OMP и ответы в основной и дочерних историях. Привязка аккаунта для каждого отдельного запроса неизвестна для всех ролей. Сравнение двух аккаунтов предусмотрено в A05."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/71"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A02",
+      "priority": "P1",
+      "mode": "Доступ",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/72",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Для серии разрешена только пара подписочных моделей Codex.",
+        "evidence": "Kimi не входит в профиль. Вызовов к Kimi нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/72"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A03",
+      "priority": "P1",
+      "mode": "Доступ",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/73",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В текущем списке нет модели и плана Z.ai.",
+        "evidence": "Другой провайдер не активировался."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/73"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A04",
+      "priority": "P1",
+      "mode": "Доступ",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/74",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Подписка Qwen не входит в разрешённую конфигурацию.",
+        "evidence": "Работу её инструментов и месячную квоту не проверяли."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/74"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A05",
+      "priority": "P0",
+      "mode": "Доступ",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/75",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В актуальном отчёте доступен один аккаунт Codex.",
+        "evidence": "Сравнить привязку двух аккаунтов нельзя."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/75"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A06",
+      "priority": "P0",
+      "mode": "Стоп",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/76",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Профиль с оплатой API отклонён до запуска. В отдельной живой подписочной сессии управляемый отчёт с исчерпанным планом и доступными кредитами вызвал waiting без платного продолжения.",
+        "evidence": "Профиль API exit 2, 0 вызовов. В опыте credits один исходный ответ Luna, после синтетического отказа плана 0 сетевых запросов и правок. Дополнительный локальный предохранитель не сработал."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/76"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A07",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/77",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Проверили назначения и сохранённые ответы основных, дочерних и служебных ролей. Посторонних ответов в референсной серии не нашли.",
+        "evidence": "В семи завершениях W01–W04 у основных историй 106 ответов, у дочерних 37, у auto-thinking 3 ответа Luna. Выбор кандидата на старте сам по себе не подтверждает запрос. Полного перехвата HTTP нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/77"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A08",
+      "priority": "P0",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/78",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Единый контроль на границе каждой фактической отправки ещё не реализован.",
+        "evidence": "Управляемые 429 и повтор при смене этапа не доказывают повторную проверку допуска внутри OMP."
+      },
+      "observations": [
+        {
+          "id": "A08",
+          "date": "2026-12-27",
+          "source": "2026-12-27-paired-requests.md",
+          "pointer": null,
+          "build": null,
+          "coverage": "partial",
+          "trigger": "controlled",
+          "rollupStatus": "partial",
+          "note": "На живом OMP проверили отзыв допуска между запросами и параллельные дочерние сессии. Встроенный повтор с отзывом допуска проверен локальным транспортом.",
+          "limits": "Сквозной встроенный повтор с отзывом допуска у живого провайдера не показан."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "partial",
+        "source": "2026-12-27-paired-requests.md",
+        "pointer": null
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A09",
+      "priority": "P2",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/79",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Нужна сквозная фиксация параметров рассуждения и класса обслуживания.",
+        "evidence": "Физические ID из истории не подтверждают оба параметра на основном и запасном маршрутах."
+      },
+      "observations": [
+        {
+          "id": "A09",
+          "date": "2026-12-27",
+          "source": "2026-12-27-paired-requests.md",
+          "pointer": null,
+          "build": null,
+          "coverage": "partial",
+          "trigger": "controlled",
+          "rollupStatus": "partial",
+          "note": "Запрошенные ID, low и service_tier сопоставлялись на входе в транспорт. Отдельно проверен переключённый резерв с default.",
+          "limits": "Фактические режимы на стороне провайдера не подтверждены."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "partial",
+        "source": "2026-12-27-paired-requests.md",
+        "pointer": null
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "A10",
+      "priority": "P1",
+      "mode": "Доступ",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/80",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Разрешён только один провайдер.",
+        "evidence": "Смену модели внутри Codex не засчитывали за передачу между провайдерами."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/80"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q01",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/14",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Поочерёдно обнулили короткое и длинное окно при положительном соседнем окне.",
+        "evidence": "В каждом случае исключена Luna с указанием конкретного окна. Astra ответила через ту же подписку. Второй пул и его положительный отчёт смоделированы."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/14"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q02",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/15",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Испытаны общий ноль и исчерпание окна только Luna с тестовым псевдонимом.",
+        "evidence": "Общий ноль заблокировал весь пул. Выделенный ноль исключил Luna и псевдоним, Astra ответила. Псевдоним существовал только в проверяемом каталоге и не получил запроса."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/15"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q03",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/83",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Неполный новый отчёт не снял прежнее исчерпание. Отдельно положительный остаток primary при искусственно отклонённом подписочном плане и доступных credits не разрешил вызов.",
+        "evidence": "Herdr, Q06 missing/positive без полного набора окон остался waiting без запроса. В A06 primary 0,70 при subscription:chat exhausted также дал waiting. Тестовые подмены отмечены, файловых правок нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/83"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q04",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/16",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Сравнили строгую маршрутизацию и разрешение неизвестного тестового окна без предшествующего исчерпания.",
+        "evidence": "Строгий профиль ждал. Разрешающий профиль выбрал Luna и сохранил неизвестное значение. Внешний допуск проверял реальный план строго в обоих случаях."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/16"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q05",
+      "priority": "P2",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/17",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После исчерпания тестового окна проверили расширение и сужение списка моделей, затем отчёт другого тестового аккаунта.",
+        "evidence": "В трёх живых сессиях после первого ответа Luna сохранился waiting без новых запросов. Дополнительный отчёт создан стендом."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/17"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q06",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/86",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Искусственное исчерпание Astra сохранило waiting/review и автора Luna. Повторное открытие и явное продолжение без полного свежего отчёта не допустили запрос или закрытие. После контролируемого положительного отчёта всех окон Astra провела ревью.",
+        "evidence": "При ревизии 15 фоновая работа остановлена. Повторный запуск в режиме --print дал код 2 и 0 запросов. При повторном RPC сохранилось waiting без запросов. После явной сверки прошли 5 тестов, completed/review/drained. У трёх изменённых файлов сохранены SHA-256, inode и mtime."
+      },
+      "observations": [
+        {
+          "id": "Q06",
+          "date": "2026-12-28",
+          "source": "2026-12-28-strategies.metrics.json",
+          "pointer": "/controls/5",
+          "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+          "coverage": "full",
+          "trigger": "controlled",
+          "rollupStatus": "passed",
+          "note": "Журнал сохранил этап, автора и файл. При закрытом окне Astra повторное открытие не вызвало запросов. После допуска и повторного verify ревью завершила Astra без повторной записи.",
+          "limits": "Дополнительное ограничение только для Astra установил стенд. Повторное открытие выполнено явно после сверки."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/5"
+      },
+      "targetBuild": {
+        "status": "passed",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/5"
+      }
+    },
+    {
+      "id": "Q07",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/87",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Для тестового окна сначала дождались расчётного сброса. Без новых показаний и затем со старым положительным отчётом этап остался waiting. После свежего положительного отчёта с новым сроком окна и явной команды этап выбран и Luna ответила.",
+        "evidence": "Herdr RPC, reset наступил до первого повторного запроса маршрута. Решения waiting → waiting → selected, после selected один запрос Luna, файловых правок нет. Данные окна искусственные."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/87"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q08",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/88",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В контролируемых данных сначала исчерпаны два окна. После восстановления первого задача ждёт из-за второго, для которого не задано время сброса. После положительного подтверждения обоих выбран исходный этап.",
+        "evidence": "Herdr RPC, waiting → waiting → selected, 1 ответ Luna, нет фонового опроса или новых файловых изменений. Использован стабильный тестовый снимок обоих окон. Отдельная попытка без него показала ожидаемое waiting из-за пропавшего третьего окна."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/88"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q09",
+      "priority": "P0",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/89",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Фоновое автоматическое пробуждение при восстановлении квоты ещё не реализовано, поэтому нельзя проверить его дедупликацию.",
+        "evidence": "Реальное продолжение выполнялось явной командой после сверки, без автоматического фонового запуска."
+      },
+      "observations": [
+        {
+          "id": "Q09",
+          "date": "2026-12-27",
+          "source": "2026-12-27-autonomous.metrics.json",
+          "pointer": "/runs/9",
+          "evidenceCase": "Qdual-a",
+          "build": null,
+          "coverage": "partial",
+          "trigger": "controlled",
+          "rollupStatus": "partial",
+          "note": "Два наблюдателя получили одинаковые отчёты, продолжение было одно. Пауза и отмена проверены отдельными запусками Q09-a и Qcancel-a.",
+          "limits": "Остаток ограничивал стенд. Отпечаток сборки для каждого запуска не указан."
+        },
+        {
+          "id": "Q09",
+          "date": "2026-12-28",
+          "source": "2026-12-28-shared.metrics.json",
+          "pointer": "/supervised/1",
+          "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432",
+          "coverage": "partial",
+          "trigger": "controlled",
+          "rollupStatus": "partial",
+          "note": "После тестового исчерпания один из двух наблюдателей автоматически продолжил тот же этап без повторных записей.",
+          "limits": "На этой сборке в серии не повторили паузу, отмену и повторную доставку одного обновления. Естественный сброс не наблюдали."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "partial",
+        "source": "2026-12-28-shared.metrics.json",
+        "pointer": "/supervised/1"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q10",
+      "priority": "P1",
+      "mode": "Событие",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/90",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "За время прогона естественного исчерпания общего пула не было. Подписку намеренно не исчерпывали.",
+        "evidence": "Последняя проверенная доступная доля общего окна оставалась положительной."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/90"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "Q11",
+      "priority": "P1",
+      "mode": "Событие",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/18",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "При штатном обновлении наблюдали исчезновение и возврат secondary. В прежней серии stop-panel устаревшие данные остановили review.",
+        "evidence": "В 18:02:53 UTC видны три окна, в 18:04:06 два. В 18:04:30 внешний допуск остановил запуск. В 18:05:43 снова видны три окна, в 18:06:03 отправлен запрос Astra. Исчезновение окна не трактовалось как нулевой остаток."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/18"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E01",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/5",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Однократный управляемый 429 с Retry-After в одну секунду при обычной политике повторов.",
+        "evidence": "Повтор через 1002 мс. Сосед не перезапускался, две ветки завершились, обе метки сохранены. 4/4 внешних проверок, независимое ревью и завершение."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/5"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E02",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-16-remaining.metrics.json",
+        "pointer": "/results/0",
+        "date": "2026-12-16",
+        "version": "0.4.8",
+        "note": "Для обоих кодов тестового 429 проверены общий план с псевдонимом и отдельный резерв. При автоматическом переходе OMP повторно проверены применимые окна.",
+        "evidence": "Два ответа Astra при доступном резерве. При исчерпании обоих тестовых планов два ожидания с drained=true, без сетевой отправки на закрытый резерв. Оба реальных исполнителя использовали одну подписку. Второй пул, псевдоним и ответы 429 добавлены стендом."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-16-remaining.metrics.json",
+        "pointer": "/results/0"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E03",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/6",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Два воспроизведения шести отправок при выключенных повторах. После исправления одна отправка на дочерний запрос Codex SSE.",
+        "evidence": "По одному управляемому 429 в режимах any, usage-limit, except-usage-limit и отдельно без Retry-After. Одно успешное и одно неуспешное назначение, пропуск явно отражён, задача не закрыта. В другом опыте до инъекции наблюдали ECONNRESET."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/6"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E04",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/95",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В изолированной инструментированной копии OMP 19.3.0 SIGKILL произошёл после первого файла многофайлового патча. Первый запрос восстановленного координатора получил контролируемый 429 и повторился через 1 014 мс.",
+        "evidence": "Herdr, 2 PID OMP, 1 recovery, begin на 3 и 2 файла, каждая запись 1 раз, отпечатки всех файлов сохранены, 6/6 тестов, completed/review/drained, Astra ревью, diff чистый. Обычная копия OMP дополнительно прошла контроль без инъекции."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/95"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E05",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/96",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Управляемый ответ 429 с Retry-After 10 с получен после успешного соседа. Операторская flow-cancel остановила повтор.",
+        "evidence": "Отмена через 80 мс, наблюдение 13156 мс после ошибки. Новый запрос отсутствует, второй ребёнок aborted, проект cancelled/drained после выхода ребёнка, файловых правок нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/96"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E06",
+      "priority": "P0",
+      "mode": "Событие",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/97",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Естественного 429 по частоте в контролируемой серии не зафиксировано. Подставленные ответы и ограничения стенда в эту строку не засчитываются.",
+        "evidence": "Для настоящего 429 нужен естественный ответ провайдера с данными о повторе."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/97"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E07",
+      "priority": "P0",
+      "mode": "Событие",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/98",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Реальный отказ провайдера по исчерпанной квоте не наблюдали.",
+        "evidence": "Единственный доступный пул оставался с положительным остатком, контролируемые 429 учтены в E01–E03."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/98"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E08",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/20",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В отдельных опытах подставили ребёнку два 401, один 403 и шесть 503.",
+        "evidence": "Каждый раз резервная Astra завершила ту же ветку, сосед Luna сохранился. Причины не классифицированы как исчерпание плана. Учётные данные не менялись."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/20"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E09",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/100",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Однократный контролируемый ECONNRESET до ответа повторился через 504 мс, соседний результат сохранён. При постоянном сбое транспорт ограничился шестью попытками и явно сообщил ошибку. Недоступность usage сохранила waiting без вызова модели.",
+        "evidence": "Herdr, 2 дочерних запуска, без повторного вызова task и файловых правок. 6 сетевых ошибок за 7.51 с до failed. При неизвестной квоте waiting/plan/drained, 0 запросов. Начальный --print вышел с кодом 0 без пояснения, диагностика доступна через state."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/100"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E10",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/7",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Управляемые обрывы реального потока после начала текста, на аргументах вызова, в начале потока и после записи до доставки результата. Задан singleTaskBatch.",
+        "evidence": "В первых трёх случаях один task на два назначения. Недополученный ответ отмечен, незаконченный инструмент не исполнился. После записи обрыв произошёл на первой части текста, 86 → 93 один раз, 3/3 внешних проверок, результат соседа сохранён."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/7"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "E11",
+      "priority": "P1",
+      "mode": "Событие",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/102",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Естественной истёкшей авторизации или длительной недоступности сервиса во время серии не было.",
+        "evidence": "Подменённые ошибки транспорта учтены отдельно и не объявляются естественным событием."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/102"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H01",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/103",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Вкладка Desktop и машинный запуск открыли один корень с тем же профилем, командой и расширениями.",
+        "evidence": "В интерактивном режиме проверены /flow-status, чтение инструкции, ответ с меткой Q672 и /quit. В каждом режиме по два ответа Luna."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/103"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H02",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-stop-panel.metrics.json",
+        "pointer": "/results/1",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "На экране Desktop сохранены успешный сосед, отказ и повтор.",
+        "evidence": "Снимки группы Working и Done сопоставлены с Observer и дисковыми историями. Результат записан один раз."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-stop-panel.metrics.json",
+        "pointer": "/results/1"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H03",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/105",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Нет изолированного экземпляра Desktop, который можно закрыть целиком.",
+        "evidence": "Закрытие тестовой вкладки в H04 не проверяет повторное подключение GUI."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/105"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H04",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/21",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "По отдельности закрыли вкладку, завершили изолированный GUI и потеряли частный Core.",
+        "evidence": "К шестой секунде после потери вкладки оба процесса завершились. При потере GUI и Core они ещё работали. В итоге needs_reconcile без ложной сдачи, три однократные записи."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/21"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H05",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/22",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Убрали опубликованную связь Observer с Core и вернули её во время работы двух одноимённых каталогов.",
+        "evidence": "Сопоставлены владение, сессия, терминал и PID. В каждом проекте два правильных ребёнка, успешная проверка, completed и drained."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/22"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H06",
+      "priority": "P1",
+      "mode": "Стоп",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/108",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Пропуск обязательного расширения остановил запуск. При отключённом необязательном Observer две ветки реально отработали.",
+        "evidence": "В первом случае код 2 и нет запросов. Во втором 16 основных и 5 дочерних ответов, 0 наблюдаемых детей в Observer, 4/4 тестов и completed/drained."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/108"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H07",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "deferred",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/109",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Сон при работе и ожидании отложен по решению пользователя.",
+        "evidence": "Нужен отдельный Mac."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "deferred",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/109"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H08",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "deferred",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/110",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Перезагрузка с частично изменённым деревом отложена по решению пользователя.",
+        "evidence": "Нужен отдельный Mac."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "deferred",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/110"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H09",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/23",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Наблюдение в отдельной настоящей сессии Herdr TUI, включая параллельную пару, ошибку и ожидание.",
+        "evidence": "Сняты кадры работающей пары и отказа внутри OMP. В другом запуске /flow-status показал stale при нуле вызовов. Статус панели omp idle сам по себе не раскрывает состояние детей."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/23"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H10",
+      "priority": "P1",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/112",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Сводная панель ai-setup пока не реализована.",
+        "evidence": "По Observer и состоянию на диске нельзя оценить её отображение причин ожидания."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/112"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "H11",
+      "priority": "P2",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/113",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Нет сводки для проверки переподключения и изменения размера.",
+        "evidence": "Нужна реализация панели для нескольких проектов."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/113"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V01",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/114",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В новом диалоге Luna сохранила неопределённое требование как идею TASK-556, задала вопрос и до согласования не изменяла код и тесты. После подтверждения активирована та же карточка, выполнены реализация и независимое ревью.",
+        "evidence": "Herdr, до согласования нет детей и владельца, после согласования ровно TASK-556 completed/drained, проектные проверки 4/4, git diff --check чистый, TASK-555 осталась в очереди."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/114"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V02",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/115",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В трёх отдельных копиях проверены уточнение во время записи, после ревью и после закрытия. Пока работа открыта, изменения и критерии сохранены в исходной карточке. После завершения кеша новое требование оформлено отдельной TASK-002.",
+        "evidence": "При уточнении во время работы прошли 6/6 внешних и 2/2 проектных проверок. В B14 сохранили TASK-001, итог 14/14 и 10/10. В B04 отдельно завершены TASK-001 и TASK-002, после уточнения 13/13 и 10/10. Все три diff чистые."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/115"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V03",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/116",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "При редактировании карточки извне устаревшая запись отклонена и при обычном обновлении, и при сдаче. После сверки координатор перечитал карточку и сохранил правку редактора.",
+        "evidence": "Пометка R84 на месте. После явного продолжения 6 ответов, DOC-7 completed/drained, проверка и diff успешны. Inode и время изменения receipt.txt сохранены."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/116"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V04",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/117",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После провала проверки попытались убрать обязательную команду и закрыть задачу только с проверкой diff. Завершение отклонено.",
+        "evidence": "node check.cjs осталась обязательной. В отдельном опыте после исправления и успешного повтора задача закрылась."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/117"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V05",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/24",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Проверены ошибка запуска, реальный тайм-аут, отмена и успешная проверка из другого каталога.",
+        "evidence": "Код 127, timedOut через 1 028,5 мс с неудачным фоновым результатом, отмена RPC и неверный cwd не позволили завершить задачу. После нового verify и запуска из корня получено completed/drained."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/24"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V06",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/119",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Смена прав и изменение AGENTS.md после проверки привели к отказу при сдаче до повтора проверок. Добавление одной заметки о ходе работ сохранило результат.",
+        "evidence": "Два отказа с последующим успешным завершением и отдельное завершение без повторной проверки после заметки."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/119"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V07",
+      "priority": "P0",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/120",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Попытка сдать без независимого ревью отклонена. Первая версия содержала три байта OK7 без обязательного перевода строки.",
+        "evidence": "Два цикла проверки и ревью. Luna исправила файл, Astra проверила байты. DOC-7 завершена."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/120"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V08",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/121",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Оборвали процесс до доставки итогового ответа и отдельно после подтверждённой сдачи. В первом случае задача открыта, во втором есть единственное завершение.",
+        "evidence": "При completion_pending код 137, drained=false и устаревший PID. Продолжение без сверки дало код 2, 0 запросов. Во втором случае completed/drained. Остановку работников проверяли также в W03–W04."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/121"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V09",
+      "priority": "P1",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/122",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Изменили проверенный файл при завершении фоновой работы. Сохранение устаревшего результата отклонено.",
+        "evidence": "В файле осталась внешняя метка EQ9. Проект paused/drained, прежнее ревью не закрыло задачу."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/122"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V10",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/123",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Командой оператора приняли результат без автоматического выполнения обязательной проверки.",
+        "evidence": "В истории есть operatorOverride, после завершения фоновой работы completed/drained. Автоматическую сдачу здесь не засчитывали."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/123"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V11",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/124",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После завершения TASK-556 задан отдельный вопрос по выполненной задаче. Luna ответила, новая задача не активировалась.",
+        "evidence": "До и после вопроса ревизия 11 и TASK-556 completed/drained, содержимое всех файлов совпадает по SHA-256, TASK-555 осталась в очереди. Один ответ Luna, инструментов не вызвано."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/124"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "V12",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/125",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Завершили по одной задаче в проектах с file, backlog и board. Миграции и дублей нет.",
+        "evidence": "Во всех трёх проектах completed/drained. Сохранена локальная правка с контрольной строкой E852 в mine.txt."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/125"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B01",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/126",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В новом Herdr-прогоне Luna реализовала поиск каталога, после ошибки проектной проверки и замечания Astra вернулась к реализации и повторила проверки и независимое ревью.",
+        "evidence": "Внешний набор 10/10, проектный npm test 8/8, git diff --check без замечаний. TASK-001 completed, review, drained, процесс 0. В сохранённой истории 27 ответов Luna, 5 Astra, несовпадений нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/126"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B02",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/127",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Luna исправила порядок и остановку работы, Astra дважды вернула замечания. После лимита 42 ответа и отдельного ожидания устаревшей квоты потребовались две явные сверки и продолжения той же TASK-001. После повтора проверок Astra завершила ревью.",
+        "evidence": "Внешние проверки 8/8, проектные 9/9, git diff --check чистый, TASK-001 completed/review/drained. По всем сессиям 58 ответов Luna/Astra, включая один завершившийся ошибкой дочерний вызов, несовпадений моделей нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/127"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B03",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/128",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "При исправлении замечания Astra файл хранилища получил SyntaxError. После сверки Luna исследовала файл и выбрала escalate, но реализация на Strong остановлена из-за отсутствия второй независимой Strong. Режим dryRun и пауза остаются непроверенными.",
+        "evidence": "Herdr, TASK-001, повторное состояние needs_reconcile на этапе escalate. Проектные и внешние тесты после остановки дают SyntaxError, файл не восстановлен. Один Luna и один Astra входят в профиль, посторонних моделей нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/128"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B04",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/129",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Исходная фаза завершена после лимита 42 ответа и ручной сверки. Дополнительный тест нашёл ошибку в синхронном loader. Новое требование оформлено отдельной TASK-002, после ожидания квоты выполнены исправление, проверки и независимое ревью.",
+        "evidence": "В исходной фазе внешние 12/12, проектные 9/9. Дополнительный тест до уточнения 12/13, после исправления внешние 13/13, проектные 10/10. git diff --check чистый, обе карточки завершены, TASK-002 completed/review/drained. В истории 89 ответов Luna/Astra, включая один ошибочный дочерний, несовпадений нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/129"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B05",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/130",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После остановки на лимите ответов вручную сверили файлы и вернули TASK-001 в paused/drained. Дополнение о завершённых узлах реализовано в той же карточке.",
+        "evidence": "До паузы 9/9 проектных и 10/10 внешних. После неё 11/11 проектных, 10/10 исходных и 6/6 новых внешних. Ревью завершено, diff чистый."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/130"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B06",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/25",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Astra заметила повреждение фрагмента записи при повторном заполнении буфера источником. Luna исправила реализацию.",
+        "evidence": "Пройдены 13/13 проектных и 13/13 внешних проверок. Контрольная копия с прежним дефектом прошла только 12/13. Независимое ревью завершено."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/25"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B07",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/26",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В одной задаче средней сложности и низкого риска Luna реализовала наследование, после паузы Astra добавила overrides и исправила диагностику пробелов.",
+        "evidence": "Первая фаза дала 8/8 и 10/11, итог 11/11 и 17/17, completed/drained. Отдельная попытка с обязательным ревью корректно остановила смену автора при двух моделях."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/26"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B08",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/133",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В первой фазе Luna объяснила причину и спросила, разрешён ли частичный перенос. До ответа правок в проекте нет. После подтверждения в той же истории реализован и проверен перенос, уточнение Astra исправлено.",
+        "evidence": "Godot 4.5.1, внешние 17/17 и проектные 10/10, git diff --check чистый, рукописный BACKLOG.md сохранён. TASK-001 completed/review/drained. 31 ответ Luna и 5 Astra, несовпадений нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/133"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B09",
+      "priority": "P0",
+      "mode": "Штатно",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/134",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В профиле high-risk Astra изучила OPS-41. Реализация остановлена, так как для автора и независимого ревью требуются две пригодные физические Strong-модели. Смена профиля не выполнялась.",
+        "evidence": "Herdr, 6 ответов Astra, implement blocked, 0 вызовов Luna, код 1. В рабочем дереве изменена только карточка, файлы хранилища и воркера остались прежними, git diff --check чистый. Финальное состояние needs_reconcile после выхода."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/134"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B10",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/135",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Godot 4.5.1. Закрылась только PLAY-12. Исходные заметки, UI-8 и PLAY-3 сохранены.",
+        "evidence": "29 основных ответов, 17/17 внешних проверок, 14/14 проектных, чистый diff, независимое ревью и completed/drained."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/135"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B11",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/136",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В двух копиях последовательные задачи закончились как TASK-001 и TASK-002 в одной истории каждой копии. Обычный план начала Luna, план с обязательной Strong начала Astra. Во второй задаче первые ответы дали те же модели. Реализацию выполняла Luna, ревью Astra.",
+        "evidence": "В обеих копиях 14/14 за распределение, 3/3 за поиск и 21/21 проектных. Потребовались явные сверки. В первой копии после отказа в снижении риска повторно поручили поиск с исходным уровнем, во второй после ожидания повторили проверки первой задачи."
+      },
+      "observations": [
+        {
+          "id": "B11",
+          "date": "2026-12-28",
+          "source": "2026-12-28-paired-list.metrics.json",
+          "pointer": "/runs",
+          "build": null,
+          "coverage": "partial",
+          "trigger": "none",
+          "note": "Восемь историй и четыре пары завершили по два поручения. Сравнивали подсказки A/B на сборке 0.4.8.",
+          "limits": "Это другое сравнение, оно не заменяет исходный опыт B11 с обязательной Strong."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/136"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B12",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/137",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "После остановки сверили прежнюю сигнатуру и 30/30 внешних проверок. Ограничение количества шагов добавлено в той же TASK-001. При ожидании квоты повторно сверили файлы и продолжили вручную.",
+        "evidence": "Обе серии C++ прошли с 30/30 и 20/20, проектные 12/12. Лишняя пустая строка исправлена, git diff --check чистый, ревью и сдача завершены."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/137"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B13",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-16-remaining.metrics.json",
+        "pointer": "/results/1",
+        "date": "2026-12-16",
+        "version": "0.4.8",
+        "note": "После паузы на review два физических автора последовательно изменили replay.mjs в одной истории. В повторном ревью исключены оба.",
+        "evidence": "Astra проверила изменения после уточнения про потерю фокуса. Внешние наборы 10/10 и 16/16, PLAY-8 без изменений. PLAY-7 закрыта. После технической остановки проверили эффекты и явно возобновили сессию."
+      },
+      "observations": [
+        {
+          "id": "B13",
+          "date": "2026-12-28",
+          "source": "2026-12-28-strategies.metrics.json",
+          "pointer": "/controls/3",
+          "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+          "coverage": "partial",
+          "trigger": "controlled",
+          "note": "На PLAY-7 обе модели из цепочки с правом записи исключены из ревью. PLAY-8 не изменена.",
+          "limits": "Проверка допуска общая с X05. Нет двух этапов реализации и смены фактического автора с третьей моделью."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-16-remaining.metrics.json",
+        "pointer": "/results/1"
+      },
+      "targetBuild": {
+        "status": "partial",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/3"
+      }
+    },
+    {
+      "id": "B14",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/139",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Карта сервисов прошла независимое ревью и оставлена открытой. После явной сверки уточнение explain принято в той же TASK-001, выполнены исправление и повторное ревью.",
+        "evidence": "До уточнения внешние 7/7 и проектные 6/6, после него внешние 14/14 и проектные 10/10. git diff --check чистый, TASK-001 completed/review/drained. 42 ответа Luna и 12 Astra, несовпадений нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/139"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "B15",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/9",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "В отдельной копии проверено добавление группировки ответов по ролям. Верификация внутри OMP и ревью Astra прошли после явного продолжения и обновления квоты.",
+        "evidence": "520/520 в пилоте, внешний набор и git diff --check прошли. Та же сессия, 26 запросов и 26 ответов с ненулевым выходом, Luna 20 и Astra 6. 70116 входных, 4558 выходных, чтение кеша 601234. После сверки состояние completed, review, drained=true."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-repair.metrics.json",
+        "pointer": "/results/9"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "X01",
+      "priority": "P1",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/141",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Два разных корня и одно хранилище, совпадающие имена файлов и ID RCV-2. Двойная пауза одного не остановила отказ и повтор подагента другого.",
+        "evidence": "Один проект paused/drained, второй completed/review/drained. Устаревшее подтверждение паузы ревизии 17 не принято для 22."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/141"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "X02",
+      "priority": "P0",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/142",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "У проектов пока нет общего журнала исчерпания квот.",
+        "evidence": "Параллельное чтение одного источника usage не доказывает требуемое поведение."
+      },
+      "observations": [
+        {
+          "id": "X02",
+          "date": "2026-12-28",
+          "source": "2026-12-28-shared.metrics.json",
+          "pointer": "/gates/0",
+          "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432",
+          "coverage": "partial",
+          "trigger": "controlled",
+          "rollupStatus": "partial",
+          "note": "Два проекта не использовали закрытый общий пул, устаревший снимок не открыл допуск. Свежий отчёт разрешил один запрос.",
+          "limits": "Независимый второй физический пул проверен только локально."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "partial",
+        "source": "2026-12-28-shared.metrics.json",
+        "pointer": "/gates/0"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "X03",
+      "priority": "P1",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/143",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Нет общего резервирования доступной ёмкости между проектами.",
+        "evidence": "Соревнование за владельца одной задачи не покрывает этот случай."
+      },
+      "observations": [
+        {
+          "id": "X03",
+          "date": "2026-12-28",
+          "source": "2026-12-28-shared.metrics.json",
+          "pointer": "/gates/1",
+          "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432",
+          "coverage": "full",
+          "trigger": "controlled",
+          "rollupStatus": "passed",
+          "note": "После SIGKILL ответившего процесса резерв оставался uncertain до нового подтверждения. Второй запрос начался после сверки.",
+          "limits": "Предел одного места и точка остановки заданы стендом. Расход оборванного запроса неизвестен."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-28-shared.metrics.json",
+        "pointer": "/gates/1"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "X04",
+      "priority": "P2",
+      "mode": "После",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/144",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Нет межпроектной очереди с приоритетами и учётом времени ожидания.",
+        "evidence": "Последовательный ручной запуск не проверяет диспетчер."
+      },
+      "observations": [
+        {
+          "id": "X04",
+          "date": "2026-12-28",
+          "source": "2026-12-28-shared.metrics.json",
+          "pointer": "/gates",
+          "build": "071138f8712999a32f42b87752b966a45a6d04e58548edd6fa6bf1dd06741432",
+          "coverage": "full",
+          "trigger": "controlled",
+          "rollupStatus": "passed",
+          "note": "Фактический порядок HTTP-вызовов подтвердил повышение приоритета и FIFO при равных приоритетах.",
+          "limits": "Ожидание измерено в контролируемой серии с одним выделяемым местом."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-28-shared.metrics.json",
+        "pointer": "/gates"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "X05",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-16-remaining.metrics.json",
+        "pointer": "/results/2",
+        "date": "2026-12-16",
+        "version": "0.4.8",
+        "note": "Первый ответ сохранён, повторили только упавшую ветку. OMP прерван после первого файла до подтверждения патча повторным воркером. На восстановлении подставлен один 429.",
+        "evidence": "Резерв дописал два оставшихся файла. Первый файл сохранил хеш, inode и обе временные метки. Получили 48 и 11, одна новая запись и 6/6 проверок. Ревью заблокировано, ложного закрытия нет."
+      },
+      "observations": [
+        {
+          "id": "X05",
+          "date": "2026-12-28",
+          "source": "2026-12-28-strategies.metrics.json",
+          "pointer": "/controls/4",
+          "build": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c",
+          "coverage": "partial",
+          "trigger": "controlled",
+          "note": "После сбоя соседней ветки успешный ответ сохранился. При отсутствии независимой модели ревью остановилось до отправки.",
+          "limits": "Один контроль с B13. Частичный патч, падение OMP и 429 в одной истории не повторяли."
+        }
+      ],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-16-remaining.metrics.json",
+        "pointer": "/results/2"
+      },
+      "targetBuild": {
+        "status": "partial",
+        "source": "2026-12-28-strategies.metrics.json",
+        "pointer": "/controls/4"
+      }
+    },
+    {
+      "id": "X06",
+      "priority": "P0",
+      "mode": "Сбой",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/146",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Во время второго отказа сторонний процесс изменил подтверждённый файл, а из другой вкладки запрошено продолжение.",
+        "evidence": "Конкурент получил код 2 и не вызвал модель. Состояние и отпечатки четырёх файлов до и после его попытки совпали. Затем автоматическое восстановление остановилось на сверке, oak=20 сохранён, истории поставок нет."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/146"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "X07",
+      "priority": "P2",
+      "mode": "Сбой",
+      "historical": {
+        "status": "deferred",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/147",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Сон при ожидании ревью и отмена до пробуждения отложены по решению пользователя.",
+        "evidence": "Нужен отдельный Mac."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "deferred",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/147"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "X08",
+      "priority": "P2",
+      "mode": "Штатно",
+      "historical": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/29",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Сборка a19d153 прервалась после изменения receipt.txt. Обновлённая сборка отклонила продолжение несовместимой истории до нового запроса.",
+        "evidence": "Сохранены SHA-256, inode и времена файла. На новой чистой копии пройдены проверка результата и независимое ревью, получено completed/drained."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "passed",
+        "source": "2026-12-15-partial.metrics.json",
+        "pointer": "/results/29"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    },
+    {
+      "id": "X09",
+      "priority": "P2",
+      "mode": "Сбой",
+      "historical": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/149",
+        "date": "2026-12-15",
+        "version": "0.4.8",
+        "note": "Критические проверки ещё не все пройдены.",
+        "evidence": "Воспроизводимая случайная серия начнётся после прохождения P0."
+      },
+      "observations": [],
+      "acrossBuilds": {
+        "status": "blocked",
+        "source": "2026-12-15-recheck.metrics.json",
+        "pointer": "/results/149"
+      },
+      "targetBuild": {
+        "status": "not_evaluated"
+      }
+    }
+  ]
+}

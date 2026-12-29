@@ -33,13 +33,17 @@ assert.equal(taskTool.parameters.safeParse({ action: 'unknown' }).success, false
 // OMP clears registrations by extension source when it prepares a child.
 // Exercise the real loader and native settings with a fresh queue per session.
 const previousMode = process.env.AI_SETUP_CONNECT_ONLY;
+const previousTransports = process.env.AI_SETUP_TRANSPORTS;
 try {
   process.env.AI_SETUP_CONNECT_ONLY = '0';
+  process.env.AI_SETUP_TRANSPORTS = JSON.stringify(['openai-codex', 'zai', 'mock']);
   const managed = await loadExtensions([join(root, 'extensions', 'omp', 'index.ts')], process.cwd());
   assert.deepEqual(managed.errors, []);
   const starts = managed.extensions[0].handlers.get('session_start')!;
   assert.equal(starts.length, extension.handlers.get('session_start')!.length + 1);
   const registrations = managed.runtime.pendingProviderRegistrations;
+  assert.deepEqual(registrations.map(item => item.name).sort(), ['openai-codex', 'zai']);
+  assert.ok(registrations.every(item => typeof item.config.stream === 'function'));
   for (const [kind, enabled, retries, provider, expected] of [
     ['main', false, 3, 'openai-codex', true],
     ['sub', false, 3, 'openai-codex', true],
@@ -63,6 +67,8 @@ try {
     settings.cancelPendingSaves();
   }
 } finally {
+  if (previousTransports === undefined) delete process.env.AI_SETUP_TRANSPORTS;
+  else process.env.AI_SETUP_TRANSPORTS = previousTransports;
   if (previousMode === undefined) delete process.env.AI_SETUP_CONNECT_ONLY;
   else process.env.AI_SETUP_CONNECT_ONLY = previousMode;
 }

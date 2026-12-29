@@ -41,7 +41,7 @@ function manifest({ cli, profile }) {
   return plan(inputSnapshot({ cli, profile }, versions));
 }
 
-async function usage(root, profile) {
+export async function usage(root, profile) {
   const config = profileConfig(profile);
   const command = (...args) => checked(root, cleanEnv(), 'omp', ['usage', ...args, '--provider', reference.provider, '--no-extensions'], 40000);
   const service = {
@@ -105,8 +105,8 @@ function prepare(root, installed, localProfile) {
   console.log(JSON.stringify({ status: 'prepared', slots: slots.length, versions: series.inputs.versions }));
 }
 
-async function observe(dir, terminal) {
-  const deadline = Date.now() + (budget.seconds + 60) * 1000;
+export async function observe(dir, terminal, seconds = budget.seconds) {
+  const deadline = Date.now() + (seconds + 60) * 1000;
   let previous, settled = 0;
   while (Date.now() < deadline) {
     try {

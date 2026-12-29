@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { usageBindingError } from './usage.mjs';
 import { requestMode } from './request-policy.mjs';
+import { validateStrategy } from './routing-strategy.mjs';
+import { validateWorkerPolicy } from './worker-routing.mjs';
 
 const tiers = ['economy', 'standard', 'strong'];
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -69,6 +71,7 @@ export function validateConfig(input) {
     }
   }
   config.routing = { maxQuotaAgeMs: 300_000, allowUnknown: true, ...config.routing };
+  if (config.routing.strategy !== undefined) config.routing.strategy = validateStrategy(config.routing.strategy);
   if (!Number.isFinite(config.routing.maxQuotaAgeMs) || config.routing.maxQuotaAgeMs < 0) throw new Error('maxQuotaAgeMs must be non-negative');
   if (typeof config.routing.allowUnknown !== 'boolean') throw new Error('allowUnknown must be a boolean');
   const capacity = config.routing.maxConcurrentRequestsPerPool;
@@ -79,18 +82,7 @@ export function validateConfig(input) {
   requestMode(config.omp);
   if (!['any', 'usage-limit', 'except-usage-limit'].includes(config.omp.fallbackOn)) throw new Error('Invalid native fallbackOn policy');
   if (config.omp.waitForUsageReset !== undefined && typeof config.omp.waitForUsageReset !== 'boolean') throw new Error('waitForUsageReset must be a boolean');
-  // An optional one-shot delegation contract, indexed like the native task
-  // batch. An empty tool list means a text-only answer for that item.
-  // An optional model can only narrow the phase's eligible candidates.
-  const batch = config.omp.singleTaskBatch;
-  if (batch !== undefined && (!Array.isArray(batch) || !batch.length || batch.some(item => {
-    if (isObject(item) && (!ids.has(item.model) || Object.keys(item).some(key => !['model', 'tools'].includes(key)))) return true;
-    const tools = isObject(item) ? item.tools : item;
-    return !Array.isArray(tools) || tools.some(name => typeof name !== 'string' || !/^[a-z][a-z0-9_-]*$/u.test(name) ||
-      ['task', 'flow_stage', 'flow_task'].includes(name));
-  }))) {
-    throw new Error('singleTaskBatch requires a tool list or { model, tools } with a configured model id for each worker, without delegation or flow controls');
-  }
+  validateWorkerPolicy(config.omp, ids);
   if (!Array.isArray(config.omp.trustedExtensions) || config.omp.trustedExtensions.some(value =>
     typeof value !== 'string' || !value.trim() || !isAbsolute(value))) throw new Error('trustedExtensions must contain absolute file paths');
   if (config.omp.usageBindings !== undefined) {

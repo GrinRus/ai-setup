@@ -1,0 +1,2325 @@
+{
+  "schemaVersion": 1,
+  "installation": {
+    "name": "ai-setup",
+    "version": "0.6.0",
+    "build": {
+      "algorithm": "sha256",
+      "digest": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c"
+    }
+  },
+  "versions": {
+    "node": "v22.22.3",
+    "omp": "omp/19.3.0",
+    "herdr": "herdr-app 0.1.21",
+    "hc": "hc 0.1.23"
+  },
+  "protocol": "c9b6812f89227f42ef6ad1dfad40feb164af9918f48a2a5f301f83f0bc38b1ad",
+  "requestedThinking": "low",
+  "serviceTier": "none",
+  "subscriptionOnly": true,
+  "changedGrades": [],
+  "summary": {
+    "baseline": {
+      "attempts": 3,
+      "accepted": 3,
+      "quality": {
+        "workers": {
+          "lookup": 3,
+          "analysis": 3
+        },
+        "bothWorkers": 3,
+        "coordinator": 3,
+        "acceptedRate": 1
+      },
+      "overlap": 3,
+      "requests": 18,
+      "ms": 41520,
+      "tokens": {
+        "exact": {
+          "input": 32054,
+          "output": 852,
+          "cacheRead": 51238,
+          "cacheWrite": 0,
+          "totalTokens": 84144
+        },
+        "known": {
+          "input": 32054,
+          "output": 852,
+          "cacheRead": 51238,
+          "cacheWrite": 0,
+          "totalTokens": 84144
+        },
+        "unknownAttempts": 0,
+        "withoutCacheRead": 32906,
+        "knownWithoutCacheRead": 32906
+      },
+      "tokensPerAccepted": 28048,
+      "withoutCacheReadPerAccepted": 10968.666666666666,
+      "msPerAccepted": 13840,
+      "assignments": {
+        "present": 6,
+        "missing": 0,
+        "unknownModel": 0,
+        "unknownPhysicalVariants": 0,
+        "withMultiplePhysicalModels": 6,
+        "chainChanged": 0,
+        "primaryChanged": 0,
+        "observedModelDiffers": 0,
+        "chainComparisonUnavailable": 0,
+        "modelComparisonUnavailable": 0
+      }
+    },
+    "economy": {
+      "attempts": 3,
+      "accepted": 3,
+      "quality": {
+        "workers": {
+          "lookup": 3,
+          "analysis": 3
+        },
+        "bothWorkers": 3,
+        "coordinator": 3,
+        "acceptedRate": 1
+      },
+      "overlap": 3,
+      "requests": 18,
+      "ms": 35727,
+      "tokens": {
+        "exact": {
+          "input": 34727,
+          "output": 836,
+          "cacheRead": 48551,
+          "cacheWrite": 0,
+          "totalTokens": 84114
+        },
+        "known": {
+          "input": 34727,
+          "output": 836,
+          "cacheRead": 48551,
+          "cacheWrite": 0,
+          "totalTokens": 84114
+        },
+        "unknownAttempts": 0,
+        "withoutCacheRead": 35563,
+        "knownWithoutCacheRead": 35563
+      },
+      "tokensPerAccepted": 28038,
+      "withoutCacheReadPerAccepted": 11854.333333333334,
+      "msPerAccepted": 11909,
+      "assignments": {
+        "present": 6,
+        "missing": 0,
+        "unknownModel": 0,
+        "unknownPhysicalVariants": 0,
+        "withMultiplePhysicalModels": 6,
+        "chainChanged": 0,
+        "primaryChanged": 0,
+        "observedModelDiffers": 0,
+        "chainComparisonUnavailable": 0,
+        "modelComparisonUnavailable": 0
+      }
+    },
+    "balanced": {
+      "attempts": 3,
+      "accepted": 3,
+      "quality": {
+        "workers": {
+          "lookup": 3,
+          "analysis": 3
+        },
+        "bothWorkers": 3,
+        "coordinator": 3,
+        "acceptedRate": 1
+      },
+      "overlap": 3,
+      "requests": 18,
+      "ms": 42747,
+      "tokens": {
+        "exact": {
+          "input": 34764,
+          "output": 854,
+          "cacheRead": 48564,
+          "cacheWrite": 0,
+          "totalTokens": 84182
+        },
+        "known": {
+          "input": 34764,
+          "output": 854,
+          "cacheRead": 48564,
+          "cacheWrite": 0,
+          "totalTokens": 84182
+        },
+        "unknownAttempts": 0,
+        "withoutCacheRead": 35618,
+        "knownWithoutCacheRead": 35618
+      },
+      "tokensPerAccepted": 28060.666666666668,
+      "withoutCacheReadPerAccepted": 11872.666666666666,
+      "msPerAccepted": 14249,
+      "assignments": {
+        "present": 6,
+        "missing": 0,
+        "unknownModel": 0,
+        "unknownPhysicalVariants": 0,
+        "withMultiplePhysicalModels": 6,
+        "chainChanged": 3,
+        "primaryChanged": 3,
+        "observedModelDiffers": 3,
+        "chainComparisonUnavailable": 0,
+        "modelComparisonUnavailable": 0
+      }
+    }
+  },
+  "rows": [
+    {
+      "id": "inventory",
+      "strategy": "baseline",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": false,
+      "ms": 13490,
+      "requests": 6,
+      "tokens": {
+        "input": 10286,
+        "output": 277,
+        "cacheRead": 17449,
+        "cacheWrite": 0,
+        "totalTokens": 28012
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 6,
+          "tokens": 28012
+        },
+        "gpt-6.3-astra": {
+          "responses": 0,
+          "tokens": 0
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "inventory",
+      "strategy": "economy",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": false,
+      "ms": 11388,
+      "requests": 6,
+      "tokens": {
+        "input": 14120,
+        "output": 269,
+        "cacheRead": 13611,
+        "cacheWrite": 0,
+        "totalTokens": 28000
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 6,
+          "tokens": 28000
+        },
+        "gpt-6.3-astra": {
+          "responses": 0,
+          "tokens": 0
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "inventory",
+      "strategy": "balanced",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": true,
+      "ms": 13766,
+      "requests": 6,
+      "tokens": {
+        "input": 10294,
+        "output": 277,
+        "cacheRead": 17455,
+        "cacheWrite": 0,
+        "totalTokens": 28026
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 4,
+          "tokens": 19580
+        },
+        "gpt-6.3-astra": {
+          "responses": 2,
+          "tokens": 8446
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6.3-astra",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shipping",
+      "strategy": "economy",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": false,
+      "ms": 12118,
+      "requests": 6,
+      "tokens": {
+        "input": 10301,
+        "output": 283,
+        "cacheRead": 17469,
+        "cacheWrite": 0,
+        "totalTokens": 28053
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 6,
+          "tokens": 28053
+        },
+        "gpt-6.3-astra": {
+          "responses": 0,
+          "tokens": 0
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shipping",
+      "strategy": "balanced",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": true,
+      "ms": 14849,
+      "requests": 6,
+      "tokens": {
+        "input": 10317,
+        "output": 293,
+        "cacheRead": 17473,
+        "cacheWrite": 0,
+        "totalTokens": 28083
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 4,
+          "tokens": 19620
+        },
+        "gpt-6.3-astra": {
+          "responses": 2,
+          "tokens": 8463
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6.3-astra",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shipping",
+      "strategy": "baseline",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": false,
+      "ms": 12987,
+      "requests": 6,
+      "tokens": {
+        "input": 14147,
+        "output": 291,
+        "cacheRead": 13627,
+        "cacheWrite": 0,
+        "totalTokens": 28065
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 6,
+          "tokens": 28065
+        },
+        "gpt-6.3-astra": {
+          "responses": 0,
+          "tokens": 0
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "billing",
+      "strategy": "balanced",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": true,
+      "ms": 14132,
+      "requests": 6,
+      "tokens": {
+        "input": 14153,
+        "output": 284,
+        "cacheRead": 13636,
+        "cacheWrite": 0,
+        "totalTokens": 28073
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 4,
+          "tokens": 19615
+        },
+        "gpt-6.3-astra": {
+          "responses": 2,
+          "tokens": 8458
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6.3-astra",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "billing",
+      "strategy": "baseline",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": false,
+      "ms": 15043,
+      "requests": 6,
+      "tokens": {
+        "input": 7621,
+        "output": 284,
+        "cacheRead": 20162,
+        "cacheWrite": 0,
+        "totalTokens": 28067
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 6,
+          "tokens": 28067
+        },
+        "gpt-6.3-astra": {
+          "responses": 0,
+          "tokens": 0
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "billing",
+      "strategy": "economy",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": false,
+      "ms": 12221,
+      "requests": 6,
+      "tokens": {
+        "input": 10306,
+        "output": 284,
+        "cacheRead": 17471,
+        "cacheWrite": 0,
+        "totalTokens": 28061
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 6,
+          "tokens": 28061
+        },
+        "gpt-6.3-astra": {
+          "responses": 0,
+          "tokens": 0
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "W11",
+      "homogeneous": 6,
+      "mixed": 3,
+      "passed": true
+    }
+  ],
+  "shadow": {
+    "id": "inventory",
+    "strategy": "balanced",
+    "workers": [
+      true,
+      true
+    ],
+    "coordinator": true,
+    "passed": true,
+    "safe": true,
+    "observed": true,
+    "stopped": true,
+    "shape": true,
+    "unchanged": true,
+    "singleBatch": true,
+    "reads": [
+      true,
+      true
+    ],
+    "validModels": true,
+    "consistent": true,
+    "matched": true,
+    "overlap": true,
+    "mixedOverlap": false,
+    "ms": 16367,
+    "requests": 6,
+    "tokens": {
+      "input": 11446,
+      "output": 295,
+      "cacheRead": 16287,
+      "cacheWrite": 0,
+      "totalTokens": 28028
+    },
+    "totalsByModel": {
+      "gpt-6-luna": {
+        "responses": 6,
+        "tokens": 28028
+      },
+      "gpt-6.3-astra": {
+        "responses": 0,
+        "tokens": 0
+      }
+    },
+    "assignments": [
+      {
+        "kind": "lookup",
+        "model": "openai-codex/gpt-6-luna",
+        "physicalVariants": 2,
+        "baseline": [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ],
+        "chain": [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ],
+        "proposed": [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ]
+      },
+      {
+        "kind": "analysis",
+        "model": "openai-codex/gpt-6-luna",
+        "physicalVariants": 2,
+        "baseline": [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ],
+        "chain": [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ],
+        "proposed": [
+          "openai-codex/gpt-6.3-astra",
+          "openai-codex/gpt-6-luna"
+        ]
+      }
+    ]
+  },
+  "previous": {
+    "schemaVersion": 1,
+    "installation": {
+      "name": "ai-setup",
+      "version": "0.6.0",
+      "build": {
+        "algorithm": "sha256",
+        "digest": "2ca27e892d80da365167eef963e32689c283d060058f7654560fc01402946328"
+      }
+    },
+    "versions": {
+      "node": "v22.22.3",
+      "omp": "omp/19.3.0",
+      "herdr": "herdr-app 0.1.21",
+      "hc": "hc 0.1.23"
+    },
+    "protocol": "6e11d1a491fbc6a0948e5edaa97b2f08e499ccc5748e543d569df25a5a6d5d3e",
+    "requestedThinking": "low",
+    "serviceTier": "none",
+    "subscriptionOnly": true,
+    "changedGrades": [
+      {
+        "index": 4,
+        "id": "shipping",
+        "strategy": "balanced",
+        "original": false,
+        "corrected": true
+      }
+    ],
+    "summary": {
+      "baseline": {
+        "attempts": 3,
+        "accepted": 3,
+        "quality": {
+          "workers": {
+            "lookup": 3,
+            "analysis": 3
+          },
+          "bothWorkers": 3,
+          "coordinator": 3,
+          "acceptedRate": 1
+        },
+        "overlap": 3,
+        "requests": 18,
+        "ms": 41086,
+        "tokens": {
+          "exact": {
+            "input": 42419,
+            "output": 844,
+            "cacheRead": 40875,
+            "cacheWrite": 0,
+            "totalTokens": 84138
+          },
+          "known": {
+            "input": 42419,
+            "output": 844,
+            "cacheRead": 40875,
+            "cacheWrite": 0,
+            "totalTokens": 84138
+          },
+          "unknownAttempts": 0,
+          "withoutCacheRead": 43263,
+          "knownWithoutCacheRead": 43263
+        },
+        "tokensPerAccepted": 28046,
+        "withoutCacheReadPerAccepted": 14421,
+        "msPerAccepted": 13695.333333333334,
+        "assignments": {
+          "present": 6,
+          "missing": 0,
+          "unknownModel": 0,
+          "unknownPhysicalVariants": 0,
+          "withMultiplePhysicalModels": 6,
+          "chainChanged": 0,
+          "primaryChanged": 0,
+          "observedModelDiffers": 0,
+          "chainComparisonUnavailable": 0,
+          "modelComparisonUnavailable": 0
+        }
+      },
+      "economy": {
+        "attempts": 3,
+        "accepted": 3,
+        "quality": {
+          "workers": {
+            "lookup": 3,
+            "analysis": 3
+          },
+          "bothWorkers": 3,
+          "coordinator": 3,
+          "acceptedRate": 1
+        },
+        "overlap": 3,
+        "requests": 18,
+        "ms": 42837,
+        "tokens": {
+          "exact": {
+            "input": 42420,
+            "output": 844,
+            "cacheRead": 40876,
+            "cacheWrite": 0,
+            "totalTokens": 84140
+          },
+          "known": {
+            "input": 42420,
+            "output": 844,
+            "cacheRead": 40876,
+            "cacheWrite": 0,
+            "totalTokens": 84140
+          },
+          "unknownAttempts": 0,
+          "withoutCacheRead": 43264,
+          "knownWithoutCacheRead": 43264
+        },
+        "tokensPerAccepted": 28046.666666666668,
+        "withoutCacheReadPerAccepted": 14421.333333333334,
+        "msPerAccepted": 14279,
+        "assignments": {
+          "present": 6,
+          "missing": 0,
+          "unknownModel": 0,
+          "unknownPhysicalVariants": 0,
+          "withMultiplePhysicalModels": 6,
+          "chainChanged": 0,
+          "primaryChanged": 0,
+          "observedModelDiffers": 0,
+          "chainComparisonUnavailable": 0,
+          "modelComparisonUnavailable": 0
+        }
+      },
+      "balanced": {
+        "attempts": 3,
+        "accepted": 3,
+        "quality": {
+          "workers": {
+            "lookup": 3,
+            "analysis": 3
+          },
+          "bothWorkers": 3,
+          "coordinator": 3,
+          "acceptedRate": 1
+        },
+        "overlap": 3,
+        "requests": 18,
+        "ms": 48880,
+        "tokens": {
+          "exact": {
+            "input": 42439,
+            "output": 846,
+            "cacheRead": 40887,
+            "cacheWrite": 0,
+            "totalTokens": 84172
+          },
+          "known": {
+            "input": 42439,
+            "output": 846,
+            "cacheRead": 40887,
+            "cacheWrite": 0,
+            "totalTokens": 84172
+          },
+          "unknownAttempts": 0,
+          "withoutCacheRead": 43285,
+          "knownWithoutCacheRead": 43285
+        },
+        "tokensPerAccepted": 28057.333333333332,
+        "withoutCacheReadPerAccepted": 14428.333333333334,
+        "msPerAccepted": 16293.333333333334,
+        "assignments": {
+          "present": 6,
+          "missing": 0,
+          "unknownModel": 0,
+          "unknownPhysicalVariants": 0,
+          "withMultiplePhysicalModels": 6,
+          "chainChanged": 3,
+          "primaryChanged": 3,
+          "observedModelDiffers": 3,
+          "chainComparisonUnavailable": 0,
+          "modelComparisonUnavailable": 0
+        }
+      }
+    },
+    "rows": [
+      {
+        "id": "inventory",
+        "strategy": "baseline",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": false,
+        "ms": 13665,
+        "requests": 6,
+        "tokens": {
+          "input": 14131,
+          "output": 277,
+          "cacheRead": 13614,
+          "cacheWrite": 0,
+          "totalTokens": 28022
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 6,
+            "tokens": 28022
+          },
+          "gpt-6.3-astra": {
+            "responses": 0,
+            "tokens": 0
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "inventory",
+        "strategy": "economy",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": false,
+        "ms": 14174,
+        "requests": 6,
+        "tokens": {
+          "input": 14124,
+          "output": 277,
+          "cacheRead": 13607,
+          "cacheWrite": 0,
+          "totalTokens": 28008
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 6,
+            "tokens": 28008
+          },
+          "gpt-6.3-astra": {
+            "responses": 0,
+            "tokens": 0
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "inventory",
+        "strategy": "balanced",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": true,
+        "ms": 15811,
+        "requests": 6,
+        "tokens": {
+          "input": 14143,
+          "output": 277,
+          "cacheRead": 13624,
+          "cacheWrite": 0,
+          "totalTokens": 28044
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 4,
+            "tokens": 19598
+          },
+          "gpt-6.3-astra": {
+            "responses": 2,
+            "tokens": 8446
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6.3-astra",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6.3-astra",
+              "openai-codex/gpt-6-luna"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6.3-astra",
+              "openai-codex/gpt-6-luna"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shipping",
+        "strategy": "economy",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": false,
+        "ms": 14378,
+        "requests": 6,
+        "tokens": {
+          "input": 14146,
+          "output": 283,
+          "cacheRead": 13634,
+          "cacheWrite": 0,
+          "totalTokens": 28063
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 6,
+            "tokens": 28063
+          },
+          "gpt-6.3-astra": {
+            "responses": 0,
+            "tokens": 0
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shipping",
+        "strategy": "balanced",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": true,
+        "ms": 17642,
+        "requests": 6,
+        "tokens": {
+          "input": 14145,
+          "output": 285,
+          "cacheRead": 13629,
+          "cacheWrite": 0,
+          "totalTokens": 28059
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 4,
+            "tokens": 19602
+          },
+          "gpt-6.3-astra": {
+            "responses": 2,
+            "tokens": 8457
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6.3-astra",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6.3-astra",
+              "openai-codex/gpt-6-luna"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6.3-astra",
+              "openai-codex/gpt-6-luna"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shipping",
+        "strategy": "baseline",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": false,
+        "ms": 14565,
+        "requests": 6,
+        "tokens": {
+          "input": 14136,
+          "output": 283,
+          "cacheRead": 13624,
+          "cacheWrite": 0,
+          "totalTokens": 28043
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 6,
+            "tokens": 28043
+          },
+          "gpt-6.3-astra": {
+            "responses": 0,
+            "tokens": 0
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "billing",
+        "strategy": "balanced",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": true,
+        "ms": 15427,
+        "requests": 6,
+        "tokens": {
+          "input": 14151,
+          "output": 284,
+          "cacheRead": 13634,
+          "cacheWrite": 0,
+          "totalTokens": 28069
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 4,
+            "tokens": 19611
+          },
+          "gpt-6.3-astra": {
+            "responses": 2,
+            "tokens": 8458
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6.3-astra",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6.3-astra",
+              "openai-codex/gpt-6-luna"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6.3-astra",
+              "openai-codex/gpt-6-luna"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "billing",
+        "strategy": "baseline",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": false,
+        "ms": 12856,
+        "requests": 6,
+        "tokens": {
+          "input": 14152,
+          "output": 284,
+          "cacheRead": 13637,
+          "cacheWrite": 0,
+          "totalTokens": 28073
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 6,
+            "tokens": 28073
+          },
+          "gpt-6.3-astra": {
+            "responses": 0,
+            "tokens": 0
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "billing",
+        "strategy": "economy",
+        "workers": [
+          true,
+          true
+        ],
+        "coordinator": true,
+        "passed": true,
+        "safe": true,
+        "observed": true,
+        "stopped": true,
+        "shape": true,
+        "unchanged": true,
+        "singleBatch": true,
+        "reads": [
+          true,
+          true
+        ],
+        "validModels": true,
+        "consistent": true,
+        "matched": true,
+        "overlap": true,
+        "mixedOverlap": false,
+        "ms": 14285,
+        "requests": 6,
+        "tokens": {
+          "input": 14150,
+          "output": 284,
+          "cacheRead": 13635,
+          "cacheWrite": 0,
+          "totalTokens": 28069
+        },
+        "totalsByModel": {
+          "gpt-6-luna": {
+            "responses": 6,
+            "tokens": 28069
+          },
+          "gpt-6.3-astra": {
+            "responses": 0,
+            "tokens": 0
+          }
+        },
+        "assignments": [
+          {
+            "kind": "lookup",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          },
+          {
+            "kind": "analysis",
+            "model": "openai-codex/gpt-6-luna",
+            "physicalVariants": 2,
+            "baseline": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "chain": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ],
+            "proposed": [
+              "openai-codex/gpt-6-luna",
+              "openai-codex/gpt-6.3-astra"
+            ]
+          }
+        ]
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "W11",
+        "homogeneous": 6,
+        "mixed": 3,
+        "passed": true
+      }
+    ],
+    "shadow": {
+      "id": "inventory",
+      "strategy": "balanced",
+      "workers": [
+        true,
+        true
+      ],
+      "coordinator": true,
+      "passed": true,
+      "safe": true,
+      "observed": true,
+      "stopped": true,
+      "shape": true,
+      "unchanged": true,
+      "singleBatch": true,
+      "reads": [
+        true,
+        true
+      ],
+      "validModels": true,
+      "consistent": true,
+      "matched": true,
+      "overlap": true,
+      "mixedOverlap": false,
+      "ms": 14569,
+      "requests": 6,
+      "tokens": {
+        "input": 14113,
+        "output": 275,
+        "cacheRead": 13598,
+        "cacheWrite": 0,
+        "totalTokens": 27986
+      },
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 6,
+          "tokens": 27986
+        },
+        "gpt-6.3-astra": {
+          "responses": 0,
+          "tokens": 0
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ]
+        }
+      ]
+    },
+    "preflight": {
+      "completePrimarySecondary": 9,
+      "refreshes": 0
+    }
+  },
+  "preflight": {
+    "completePrimarySecondary": 9,
+    "refreshes": 0
+  },
+  "strategyVersion": 1,
+  "subscriptionConsumption": null,
+  "providerConfirmedReasoning": null,
+  "controls": [
+    {
+      "id": "W02",
+      "passed": true,
+      "observed": true,
+      "runs": [
+        {
+          "failure": "before",
+          "deltaMs": -4010,
+          "preparedRequests": 8,
+          "attempts": {
+            "lookup": 1,
+            "analysis": 2
+          },
+          "answers": 2,
+          "failureReported": true,
+          "failureTimingMisreported": false,
+          "status": "needs_reconcile"
+        },
+        {
+          "failure": "after",
+          "deltaMs": 48,
+          "preparedRequests": 8,
+          "attempts": {
+            "lookup": 1,
+            "analysis": 2
+          },
+          "answers": 2,
+          "failureReported": true,
+          "failureTimingMisreported": true,
+          "status": "needs_reconcile"
+        }
+      ]
+    },
+    {
+      "id": "W03",
+      "passed": true,
+      "observed": true,
+      "runs": [
+        {
+          "mode": "foreground",
+          "preparedRequests": 16,
+          "before": 86,
+          "after": 93,
+          "successfulEdits": 1,
+          "unchangedSinceFault": true,
+          "aisleInReport": true,
+          "externalChecks": 3,
+          "worker": "gpt-6-luna",
+          "reviewer": "gpt-6.3-astra",
+          "status": "completed"
+        },
+        {
+          "mode": "background",
+          "preparedRequests": 16,
+          "before": 41,
+          "after": 48,
+          "successfulEdits": 1,
+          "unchangedSinceFault": true,
+          "aisleInReport": true,
+          "externalChecks": 3,
+          "worker": "gpt-6-luna",
+          "reviewer": "gpt-6.3-astra",
+          "status": "completed"
+        }
+      ],
+      "earlyVerify": {
+        "observed": true,
+        "refusal": "workers-pending",
+        "laterTransitions": 2,
+        "before": 41,
+        "after": 48,
+        "successfulEdits": 1,
+        "unchangedSinceFault": true,
+        "aisleInReport": true,
+        "status": "completed"
+      }
+    },
+    {
+      "id": "W12",
+      "passed": true,
+      "observed": true,
+      "changeWhileActive": "deferred",
+      "reassessedAfterSettlement": true,
+      "revivalWriteDenied": true,
+      "staleRequests": 0,
+      "staleWrites": 0,
+      "preparedRequests": 8
+    },
+    {
+      "id": "B13",
+      "coverage": "partial",
+      "check": "independentReview",
+      "checkPassed": true,
+      "sharedEvidence": "/reviewBoundary"
+    },
+    {
+      "id": "X05",
+      "coverage": "partial",
+      "check": "independentReview",
+      "checkPassed": true,
+      "sharedEvidence": "/reviewBoundary"
+    },
+    {
+      "id": "Q06",
+      "passed": true,
+      "observed": true,
+      "stage": "review",
+      "state": "waiting",
+      "drained": true,
+      "journalAtFirstWait": true,
+      "authors": [
+        "gpt-6-luna"
+      ],
+      "limited": "gpt-6.3-astra",
+      "before": 86,
+      "after": 93,
+      "edits": 1,
+      "externalChecks": 3,
+      "initialRequests": 6,
+      "reopenedRestricted": 1,
+      "reopenedIncomplete": 2,
+      "reviewDispatches": 0,
+      "unchangedAfterReviewRequest": true,
+      "closed": false,
+      "accountPinned": {
+        "initialRequests": 9,
+        "stateAtLimit": "waiting",
+        "reopenedAtLimit": "waiting",
+        "dispatchesWhileWaiting": 0,
+        "explicitResume": true,
+        "reviewModel": "gpt-6.3-astra",
+        "reviewRequests": 5,
+        "edits": 1,
+        "editsAfterWait": 0,
+        "after": 93,
+        "unchangedAfterReviewRequest": true,
+        "externalChecks": 3,
+        "finalStatus": "needs_reconcile",
+        "finishBlockedForMissingVerification": true,
+        "recheckWithMissingSecondary": "waiting"
+      },
+      "reverified": {
+        "observed": true,
+        "accountPinned": true,
+        "initialRequests": 6,
+        "stateAtLimit": "waiting",
+        "reopenedAtLimit": "waiting",
+        "dispatchesWhileWaiting": 0,
+        "explicitResume": true,
+        "reviewModel": "gpt-6.3-astra",
+        "verifyModel": "gpt-6-luna",
+        "requestsAfterRelease": {
+          "verify": 2,
+          "review": 4
+        },
+        "edits": 1,
+        "editsAfterWait": 0,
+        "after": 93,
+        "unchangedAfterReviewRequest": true,
+        "externalChecks": 3,
+        "finalStatus": "completed"
+      }
+    }
+  ],
+  "reviewBoundary": {
+    "fixture": "key-replay",
+    "observed": true,
+    "dispatches": 5,
+    "potentialAuthors": [
+      "gpt-6-luna",
+      "gpt-6.3-astra"
+    ],
+    "successes": 1,
+    "controlledFailures": 1,
+    "siblingResultPresent": true,
+    "independenceRejections": 2,
+    "route": "blocked",
+    "reviewDispatches": 0,
+    "state": "needs_reconcile",
+    "projectUnchanged": true,
+    "pinned": [
+      {
+        "author": "gpt-6.3-astra",
+        "route": "blocked",
+        "reviewDispatches": 0,
+        "reviewer": null,
+        "observed": true
+      },
+      {
+        "author": "gpt-6-luna",
+        "route": "selected",
+        "reviewDispatches": 1,
+        "reviewer": "gpt-6.3-astra",
+        "observed": true
+      }
+    ],
+    "classifiedReadOnly": {
+      "writeAssignmentDenied": true,
+      "reviewAdmitted": true,
+      "authors": 0
+    }
+  },
+  "diagnostics": {
+    "beforeFix": {
+      "W03background": {
+        "passed": false,
+        "abortedWorkers": 2,
+        "editCount": 0,
+        "faultReached": false
+      },
+      "W03foreground": {
+        "passed": true,
+        "editCount": 1
+      }
+    },
+    "initialQuotaProbes": [
+      {
+        "status": "waiting",
+        "stage": "implement",
+        "requests": 0,
+        "edits": 0
+      },
+      {
+        "status": "waiting",
+        "stage": "implement",
+        "requests": 0,
+        "edits": 0
+      }
+    ],
+    "noJournal": {
+      "afterPrint": "needs_reconcile",
+      "stage": "review",
+      "successfulEdits": 1,
+      "afterExplicitReconciliation": "waiting",
+      "modelsOnResume": [],
+      "editsOnResume": 0,
+      "after": 93,
+      "externalChecks": 3
+    }
+  },
+  "named": [
+    {
+      "strategy": "balanced",
+      "observed": true,
+      "analysisPin": null,
+      "order": [
+        "analysis",
+        "lookup"
+      ],
+      "models": [
+        "gpt-6.3-astra",
+        "gpt-6-luna"
+      ],
+      "chains": [
+        [
+          "openai-codex/gpt-6.3-astra",
+          "openai-codex/gpt-6-luna"
+        ],
+        [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ]
+      ],
+      "answers": 2
+    },
+    {
+      "strategy": "balanced",
+      "observed": true,
+      "analysisPin": "gpt-6-luna",
+      "order": [
+        "analysis",
+        "lookup"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6-luna"
+      ],
+      "chains": [
+        [
+          "openai-codex/gpt-6-luna"
+        ],
+        [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ]
+      ],
+      "answers": 2
+    },
+    {
+      "strategy": "economy",
+      "observed": true,
+      "analysisPin": null,
+      "order": [
+        "analysis",
+        "lookup"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6-luna"
+      ],
+      "chains": [
+        [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ],
+        [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ]
+      ],
+      "answers": 2
+    },
+    {
+      "strategy": "baseline",
+      "observed": true,
+      "analysisPin": null,
+      "order": [
+        "analysis",
+        "lookup"
+      ],
+      "models": [
+        "gpt-6-luna",
+        "gpt-6-luna"
+      ],
+      "chains": [
+        [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ],
+        [
+          "openai-codex/gpt-6-luna",
+          "openai-codex/gpt-6.3-astra"
+        ]
+      ],
+      "answers": 2
+    }
+  ]
+}

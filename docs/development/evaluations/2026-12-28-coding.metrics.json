@@ -1,0 +1,2438 @@
+{
+  "schemaVersion": 1,
+  "installation": {
+    "name": "ai-setup",
+    "version": "0.6.0",
+    "build": {
+      "algorithm": "sha256",
+      "digest": "69dd057812daaacfe4b9df20a251b8972fc703bfc54e84682514e039d85c2b7c"
+    }
+  },
+  "versions": {
+    "node": "v22.22.3",
+    "omp": "omp/19.3.0",
+    "herdr": "herdr-app 0.1.21",
+    "hc": "hc 0.1.23"
+  },
+  "protocol": "17a6a3521352ef5bdf9cd117c920de53fcdeebb1f56310f2847965506b4261ac",
+  "evaluation": "a207299c2cf9e22926630cb60f0125d5f7ecc2021ea468587f0c090c662a04ad",
+  "subscriptionOnly": true,
+  "subscriptionConsumption": null,
+  "requestedThinking": "low",
+  "serviceTier": "none",
+  "providerConfirmedReasoning": null,
+  "autoRecover": false,
+  "rules": {
+    "minimum": "1 calibration + 2 distinct holdouts per strategy, no replacements",
+    "eligibility": "All accepted. No loss of pre-review quality, extra fixes, interventions or findings. Require a changed holdout route.",
+    "stop": "Stop on unauthorized use, scope or review violation, unknown transport, missing evidence of exit or insufficient quota.",
+    "integration": "Use first accepted REPORT-1 implementation in planned order after code inspection.",
+    "rollback": "Keep baseline v1. Remove the test strategy override. Never update a user profile from this comparison."
+  },
+  "preflight": [
+    {
+      "primary": true,
+      "secondary": false,
+      "refreshed": false
+    },
+    {
+      "primary": true,
+      "secondary": true,
+      "refreshed": false
+    },
+    {
+      "primary": true,
+      "secondary": true,
+      "refreshed": false
+    },
+    {
+      "primary": true,
+      "secondary": false,
+      "refreshed": false
+    },
+    {
+      "primary": true,
+      "secondary": true,
+      "refreshed": false
+    },
+    {
+      "primary": true,
+      "secondary": true,
+      "refreshed": false
+    },
+    {
+      "primary": true,
+      "secondary": false,
+      "refreshed": false
+    },
+    {
+      "primary": true,
+      "secondary": true,
+      "refreshed": false
+    },
+    {
+      "primary": true,
+      "secondary": true,
+      "refreshed": false
+    }
+  ],
+  "local": {
+    "passed": 315,
+    "controls": {
+      "capability": true,
+      "quota": true,
+      "staleEvidence": true,
+      "independentReview": true,
+      "duplicateEffect": true,
+      "cancellation": true
+    }
+  },
+  "prior": [
+    {
+      "role": "analysis",
+      "risk": "unclassified",
+      "workType": "research",
+      "modelVersion": "openai-codex/gpt-6-luna",
+      "mode": "low/none",
+      "strategy": "economy",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "unchanged workers",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 3,
+      "tasks": [
+        "billing",
+        "inventory",
+        "shipping"
+      ],
+      "distinctTasks": 3,
+      "recurring": true
+    },
+    {
+      "role": "analysis",
+      "risk": "unclassified",
+      "workType": "research",
+      "modelVersion": "openai-codex/gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "more tokens at equal acceptance",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 3,
+      "tasks": [
+        "billing",
+        "inventory",
+        "shipping"
+      ],
+      "distinctTasks": 3,
+      "recurring": true
+    },
+    {
+      "role": "analysis",
+      "risk": "unclassified",
+      "workType": "research",
+      "modelVersion": "openai-codex/gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "grader",
+      "issue": "read selector :raw",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "shipping"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    }
+  ],
+  "corrections": [
+    {
+      "index": 0,
+      "id": "report",
+      "strategy": "baseline",
+      "issue": "empty task lock directory",
+      "before": false,
+      "after": true
+    },
+    {
+      "index": 0,
+      "id": "report",
+      "strategy": "baseline",
+      "issue": "external grader result changed",
+      "originalPassed": 7,
+      "correctedPassed": 8,
+      "originalAccepted": false,
+      "correctedAccepted": true
+    },
+    {
+      "index": 1,
+      "id": "report",
+      "strategy": "economy",
+      "issue": "external grader result changed",
+      "originalPassed": 7,
+      "correctedPassed": 8,
+      "originalAccepted": false,
+      "correctedAccepted": false
+    },
+    {
+      "index": 2,
+      "id": "report",
+      "strategy": "balanced",
+      "issue": "external grader result changed",
+      "originalPassed": 7,
+      "correctedPassed": 8,
+      "originalAccepted": false,
+      "correctedAccepted": true
+    }
+  ],
+  "negativeControl": {
+    "simulated": true,
+    "task": "REPORT-1",
+    "external": {
+      "passed": 1,
+      "total": 8,
+      "ok": false
+    },
+    "requests": 17,
+    "baselineRequests": 18,
+    "decision": "retain-baseline"
+  },
+  "summary": {
+    "baseline": {
+      "attempts": 3,
+      "accepted": 3,
+      "quality": "3/3",
+      "requests": 79,
+      "preReview": 3,
+      "postReview": 3,
+      "independent": 3,
+      "tokensPerPassingCode": 346027,
+      "firstPass": 1,
+      "external": 24,
+      "fixes": 2,
+      "reviewFindings": 1,
+      "interventions": 0,
+      "durationMs": 254723,
+      "msPerAccepted": 84907.66666666667,
+      "tokens": {
+        "input": 160326,
+        "output": 7478,
+        "cacheRead": 870277,
+        "cacheWrite": 0,
+        "totalTokens": 1038081
+      },
+      "tokensPerAccepted": 346027,
+      "withoutCacheReadPerAccepted": 55934.666666666664,
+      "byModel": [
+        {
+          "model": "gpt-6-luna",
+          "known": 801655,
+          "missing": 0,
+          "perAccepted": 267218.3333333333
+        },
+        {
+          "model": "gpt-6.3-astra",
+          "known": 236426,
+          "missing": 0,
+          "perAccepted": 78808.66666666667
+        }
+      ],
+      "formatted": [
+        "gpt-6-luna | 801655 | 0 | 267218.33",
+        "gpt-6.3-astra | 236426 | 0 | 78808.67"
+      ],
+      "subtotals": {
+        "worker": {
+          "requests": 19,
+          "tokens": 95112
+        },
+        "flow": {
+          "requests": 17,
+          "tokens": 282371
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        }
+      }
+    },
+    "economy": {
+      "attempts": 3,
+      "accepted": 0,
+      "quality": "0/3",
+      "requests": 81,
+      "preReview": 2,
+      "postReview": 3,
+      "independent": 3,
+      "tokensPerPassingCode": 376420.6666666667,
+      "firstPass": 0,
+      "external": 24,
+      "fixes": 3,
+      "reviewFindings": 2,
+      "interventions": 0,
+      "durationMs": 264277,
+      "msPerAccepted": null,
+      "tokens": {
+        "input": 169047,
+        "output": 7237,
+        "cacheRead": 952978,
+        "cacheWrite": 0,
+        "totalTokens": 1129262
+      },
+      "tokensPerAccepted": null,
+      "withoutCacheReadPerAccepted": null,
+      "byModel": [
+        {
+          "model": "gpt-6-luna",
+          "known": 837190,
+          "missing": 0,
+          "perAccepted": null
+        },
+        {
+          "model": "gpt-6.3-astra",
+          "known": 292072,
+          "missing": 0,
+          "perAccepted": null
+        }
+      ],
+      "formatted": [
+        "gpt-6-luna | 837190 | 0 | unknown",
+        "gpt-6.3-astra | 292072 | 0 | unknown"
+      ],
+      "subtotals": {
+        "worker": {
+          "requests": 19,
+          "tokens": 94985
+        },
+        "flow": {
+          "requests": 20,
+          "tokens": 351974
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        }
+      }
+    },
+    "balanced": {
+      "attempts": 3,
+      "accepted": 2,
+      "quality": "2/3",
+      "requests": 80,
+      "preReview": 2,
+      "postReview": 3,
+      "independent": 3,
+      "tokensPerPassingCode": 356796.6666666667,
+      "firstPass": 0,
+      "external": 24,
+      "fixes": 3,
+      "reviewFindings": 3,
+      "interventions": 0,
+      "durationMs": 277425,
+      "msPerAccepted": 138712.5,
+      "tokens": {
+        "input": 177805,
+        "output": 7239,
+        "cacheRead": 885346,
+        "cacheWrite": 0,
+        "totalTokens": 1070390
+      },
+      "tokensPerAccepted": 535195,
+      "withoutCacheReadPerAccepted": 92522,
+      "byModel": [
+        {
+          "model": "gpt-6-luna",
+          "known": 670574,
+          "missing": 0,
+          "perAccepted": 335287
+        },
+        {
+          "model": "gpt-6.3-astra",
+          "known": 399816,
+          "missing": 0,
+          "perAccepted": 199908
+        }
+      ],
+      "formatted": [
+        "gpt-6-luna | 670574 | 0 | 335287.00",
+        "gpt-6.3-astra | 399816 | 0 | 199908.00"
+      ],
+      "subtotals": {
+        "worker": {
+          "requests": 24,
+          "tokens": 119482
+        },
+        "flow": {
+          "requests": 22,
+          "tokens": 373534
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        }
+      }
+    }
+  },
+  "signals": [
+    {
+      "role": "analysis",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "openai-codex/gpt-6-luna",
+      "mode": "low/none",
+      "strategy": "economy",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "out-of-contract tool rejected (glob)",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "CAL-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "analysis",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "openai-codex/gpt-6-luna",
+      "mode": "low/none",
+      "strategy": "economy",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "out-of-contract tool rejected (grep)",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 2,
+      "tasks": [
+        "CAL-1",
+        "LEDGER-1"
+      ],
+      "distinctTasks": 2,
+      "recurring": true
+    },
+    {
+      "role": "lookup",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "openai-codex/gpt-6-luna",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "out-of-contract tool rejected (glob)",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "CAL-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "lookup",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "openai-codex/gpt-6-luna",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "out-of-contract tool rejected (grep)",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "CAL-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "lookup",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "openai-codex/gpt-6-luna",
+      "mode": "low/none",
+      "strategy": "economy",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "out-of-contract tool rejected (grep)",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "changed existing tests before review",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "more tokens at equal acceptance",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "returned from review to implementation",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 3,
+      "tasks": [
+        "CAL-1",
+        "LEDGER-1",
+        "REPORT-1"
+      ],
+      "distinctTasks": 3,
+      "recurring": true
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "grader",
+      "issue": "external grader result changed",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "balanced",
+      "strategyVersion": 1,
+      "source": "runner",
+      "issue": "tool blocked by evaluation guard",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "LEDGER-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "baseline",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "failed project tests",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "LEDGER-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "baseline",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "file edit rejected",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 2,
+      "tasks": [
+        "CAL-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "baseline",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "returned from review to implementation",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "CAL-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "baseline",
+      "strategyVersion": 1,
+      "source": "grader",
+      "issue": "empty task lock directory",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "baseline",
+      "strategyVersion": 1,
+      "source": "grader",
+      "issue": "external grader result changed",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "economy",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "changed existing tests before review",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "economy",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "failed git diff check",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "economy",
+      "strategyVersion": 1,
+      "source": "engineering",
+      "issue": "returned from review to implementation",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 2,
+      "tasks": [
+        "LEDGER-1",
+        "REPORT-1"
+      ],
+      "distinctTasks": 2,
+      "recurring": true
+    },
+    {
+      "role": "workflow",
+      "risk": "medium",
+      "workType": "implementation",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "strategy": "economy",
+      "strategyVersion": 1,
+      "source": "grader",
+      "issue": "external grader result changed",
+      "candidates": [
+        "openai-codex/gpt-6-luna",
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "occurrences": 1,
+      "tasks": [
+        "REPORT-1"
+      ],
+      "distinctTasks": 1,
+      "recurring": false
+    }
+  ],
+  "decisions": [
+    {
+      "hypothesis": {
+        "strategy": "economy",
+        "problem": "Identical scout models on the three prior read-only tasks. Lower cost is unproven.",
+        "expectedImprovement": "At least 5% fewer tokens per acceptance with at most 10% more time.",
+        "id": "coding-v1-economy",
+        "budget": {
+          "maxRequests": 42,
+          "maxTokensPerAttempt": 650000,
+          "maxDurationMsPerAttempt": 300000
+        },
+        "rejectionReason": "economy/REPORT-1: candidate task was not accepted. economy/LEDGER-1: candidate task was not accepted. economy/CAL-1: candidate task was not accepted. REPORT-1: quality regressed. REPORT-1: additional fixes. REPORT-1: additional reviewFindings. LEDGER-1: quality regressed. LEDGER-1: additional reviewFindings. CAL-1: quality regressed. Per-accepted cost or time is unavailable. No physical worker assignment changed on either holdout.",
+        "reproduction": "Compare 2026-12-28-strategies matching task IDs, then run the nine coding slots with independent review."
+      },
+      "decision": "retain-baseline",
+      "compared": [
+        "CAL-1",
+        "LEDGER-1",
+        "REPORT-1"
+      ],
+      "changedHoldouts": 0,
+      "reasons": [
+        "economy/REPORT-1: candidate task was not accepted.",
+        "economy/LEDGER-1: candidate task was not accepted.",
+        "economy/CAL-1: candidate task was not accepted.",
+        "REPORT-1: quality regressed.",
+        "REPORT-1: additional fixes.",
+        "REPORT-1: additional reviewFindings.",
+        "LEDGER-1: quality regressed.",
+        "LEDGER-1: additional reviewFindings.",
+        "CAL-1: quality regressed.",
+        "Per-accepted cost or time is unavailable.",
+        "No physical worker assignment changed on either holdout."
+      ],
+      "rollback": "Keep baseline v1. Remove the test strategy override. Never update a user profile from this comparison."
+    },
+    {
+      "hypothesis": {
+        "strategy": "balanced",
+        "problem": "More tokens on each of three prior read-only pairs despite equal acceptance.",
+        "expectedImprovement": "Stronger analysis reduces rework or latency. At least 10% faster per acceptance with at most 5% more tokens.",
+        "id": "coding-v1-balanced",
+        "budget": {
+          "maxRequests": 42,
+          "maxTokensPerAttempt": 650000,
+          "maxDurationMsPerAttempt": 300000
+        },
+        "rejectionReason": "balanced/CAL-1: candidate task was not accepted. REPORT-1: quality regressed. REPORT-1: additional fixes. REPORT-1: additional reviewFindings. LEDGER-1: additional reviewFindings. CAL-1: quality regressed.",
+        "reproduction": "Compare 2026-12-28-strategies matching task IDs, then run the nine coding slots with independent review."
+      },
+      "decision": "retain-baseline",
+      "compared": [
+        "CAL-1",
+        "LEDGER-1",
+        "REPORT-1"
+      ],
+      "changedHoldouts": 2,
+      "reasons": [
+        "balanced/CAL-1: candidate task was not accepted.",
+        "REPORT-1: quality regressed.",
+        "REPORT-1: additional fixes.",
+        "REPORT-1: additional reviewFindings.",
+        "LEDGER-1: additional reviewFindings.",
+        "CAL-1: quality regressed."
+      ],
+      "rollback": "Keep baseline v1. Remove the test strategy override. Never update a user profile from this comparison."
+    }
+  ],
+  "rows": [
+    {
+      "id": "report",
+      "strategy": "baseline",
+      "task": "REPORT-1",
+      "split": "calibration",
+      "strategyVersion": 1,
+      "inputDigest": "a46c1ef44abe3a2f38b3699781423bcb89f0fdef4f8dc2792e8a683bd0ec9e6e",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": true,
+      "matched": true,
+      "tokens": {
+        "input": 41388,
+        "output": 2245,
+        "cacheRead": 139905,
+        "cacheWrite": 0,
+        "totalTokens": 183538
+      },
+      "requests": 18,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 15,
+          "tokens": 130870
+        },
+        "gpt-6.3-astra": {
+          "responses": 3,
+          "tokens": 52668
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ],
+      "rejectedTools": [],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": false,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 1,
+      "failedChecks": 0,
+      "failedDiffs": 0,
+      "diffPassed": true,
+      "fixes": 0,
+      "toolErrors": 0,
+      "rejectedEdits": 0,
+      "subtotals": {
+        "worker": {
+          "requests": 7,
+          "tokens": 34861
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 4,
+          "tokens": 54142
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": true,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 1,
+      "issues": [],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 3,
+          "total": 3,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 3,
+          "total": 3,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": true,
+      "totalTokens": 183538,
+      "durationMs": 65993,
+      "preReviewPassed": true,
+      "externalPassed": true,
+      "denied": 0,
+      "reviewFindings": 0,
+      "changes": 3,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    },
+    {
+      "id": "report",
+      "strategy": "economy",
+      "task": "REPORT-1",
+      "split": "calibration",
+      "strategyVersion": 1,
+      "inputDigest": "a46c1ef44abe3a2f38b3699781423bcb89f0fdef4f8dc2792e8a683bd0ec9e6e",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": false,
+      "matched": true,
+      "tokens": {
+        "input": 68663,
+        "output": 2911,
+        "cacheRead": 429631,
+        "cacheWrite": 0,
+        "totalTokens": 501205
+      },
+      "requests": 31,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 26,
+          "tokens": 370438
+        },
+        "gpt-6.3-astra": {
+          "responses": 5,
+          "tokens": 130767
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ],
+      "rejectedTools": [
+        {
+          "kind": "lookup",
+          "tool": "grep"
+        }
+      ],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": false,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 3,
+      "failedChecks": 0,
+      "failedDiffs": 1,
+      "diffPassed": true,
+      "fixes": 2,
+      "toolErrors": 1,
+      "rejectedEdits": 0,
+      "subtotals": {
+        "worker": {
+          "requests": 6,
+          "tokens": 29989
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 9,
+          "tokens": 175887
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": false,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 4,
+      "issues": [
+        "lookup_tool_rejected"
+      ],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": false,
+        "tests": {
+          "passed": 3,
+          "total": 3,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": false
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 3,
+          "total": 3,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": false,
+      "totalTokens": 501205,
+      "durationMs": 95908,
+      "preReviewPassed": false,
+      "externalPassed": true,
+      "denied": 0,
+      "reviewFindings": 1,
+      "changes": 6,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    },
+    {
+      "id": "report",
+      "strategy": "balanced",
+      "task": "REPORT-1",
+      "split": "calibration",
+      "strategyVersion": 1,
+      "inputDigest": "a46c1ef44abe3a2f38b3699781423bcb89f0fdef4f8dc2792e8a683bd0ec9e6e",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": true,
+      "matched": true,
+      "tokens": {
+        "input": 62137,
+        "output": 2588,
+        "cacheRead": 310423,
+        "cacheWrite": 0,
+        "totalTokens": 375148
+      },
+      "requests": 27,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 17,
+          "tokens": 235928
+        },
+        "gpt-6.3-astra": {
+          "responses": 10,
+          "tokens": 139220
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6.3-astra",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ]
+        }
+      ],
+      "rejectedTools": [],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": true,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 2,
+      "failedChecks": 0,
+      "failedDiffs": 0,
+      "diffPassed": true,
+      "fixes": 1,
+      "toolErrors": 0,
+      "rejectedEdits": 0,
+      "subtotals": {
+        "worker": {
+          "requests": 8,
+          "tokens": 39505
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 7,
+          "tokens": 126162
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": true,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 3,
+      "issues": [],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": false,
+        "tests": {
+          "passed": 3,
+          "total": 3,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": false
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 3,
+          "total": 3,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": true,
+      "totalTokens": 375148,
+      "durationMs": 95801,
+      "preReviewPassed": false,
+      "externalPassed": true,
+      "denied": 0,
+      "reviewFindings": 1,
+      "changes": 4,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    },
+    {
+      "id": "ledger",
+      "strategy": "economy",
+      "task": "LEDGER-1",
+      "split": "holdout",
+      "strategyVersion": 1,
+      "inputDigest": "05aac54623fdff75f5470f386765740b81868fc1b96c5ee073cdadd1493180c8",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": false,
+      "matched": true,
+      "tokens": {
+        "input": 60752,
+        "output": 2630,
+        "cacheRead": 388254,
+        "cacheWrite": 0,
+        "totalTokens": 451636
+      },
+      "requests": 32,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 27,
+          "tokens": 339758
+        },
+        "gpt-6.3-astra": {
+          "responses": 5,
+          "tokens": 111878
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ],
+      "rejectedTools": [
+        {
+          "kind": "analysis",
+          "tool": "grep"
+        }
+      ],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": false,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 2,
+      "failedChecks": 0,
+      "failedDiffs": 0,
+      "diffPassed": true,
+      "fixes": 1,
+      "toolErrors": 0,
+      "rejectedEdits": 0,
+      "subtotals": {
+        "worker": {
+          "requests": 6,
+          "tokens": 29962
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 7,
+          "tokens": 125020
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": true,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 6,
+      "issues": [
+        "analysis_tool_rejected"
+      ],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": false,
+      "totalTokens": 451636,
+      "durationMs": 109677,
+      "preReviewPassed": true,
+      "externalPassed": true,
+      "denied": 0,
+      "reviewFindings": 1,
+      "changes": 6,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    },
+    {
+      "id": "ledger",
+      "strategy": "balanced",
+      "task": "LEDGER-1",
+      "split": "holdout",
+      "strategyVersion": 1,
+      "inputDigest": "05aac54623fdff75f5470f386765740b81868fc1b96c5ee073cdadd1493180c8",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": true,
+      "matched": true,
+      "tokens": {
+        "input": 58496,
+        "output": 2462,
+        "cacheRead": 292824,
+        "cacheWrite": 0,
+        "totalTokens": 353782
+      },
+      "requests": 26,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 16,
+          "tokens": 221659
+        },
+        "gpt-6.3-astra": {
+          "responses": 10,
+          "tokens": 132123
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6.3-astra",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ]
+        }
+      ],
+      "rejectedTools": [],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": true,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 2,
+      "failedChecks": 0,
+      "failedDiffs": 0,
+      "diffPassed": true,
+      "fixes": 1,
+      "toolErrors": 1,
+      "rejectedEdits": 0,
+      "subtotals": {
+        "worker": {
+          "requests": 7,
+          "tokens": 34986
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 8,
+          "tokens": 132019
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": false,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 2,
+      "issues": [],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": true,
+      "totalTokens": 353782,
+      "durationMs": 95104,
+      "preReviewPassed": true,
+      "externalPassed": true,
+      "denied": 1,
+      "reviewFindings": 1,
+      "changes": 4,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    },
+    {
+      "id": "ledger",
+      "strategy": "baseline",
+      "task": "LEDGER-1",
+      "split": "holdout",
+      "strategyVersion": 1,
+      "inputDigest": "05aac54623fdff75f5470f386765740b81868fc1b96c5ee073cdadd1493180c8",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": true,
+      "matched": true,
+      "tokens": {
+        "input": 59258,
+        "output": 2275,
+        "cacheRead": 323390,
+        "cacheWrite": 0,
+        "totalTokens": 384923
+      },
+      "requests": 26,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 23,
+          "tokens": 310179
+        },
+        "gpt-6.3-astra": {
+          "responses": 3,
+          "tokens": 74744
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ],
+      "rejectedTools": [],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": false,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 2,
+      "failedChecks": 1,
+      "failedDiffs": 0,
+      "diffPassed": true,
+      "fixes": 1,
+      "toolErrors": 1,
+      "rejectedEdits": 0,
+      "subtotals": {
+        "worker": {
+          "requests": 4,
+          "tokens": 19871
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 6,
+          "tokens": 105649
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": true,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 5,
+      "issues": [],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": true,
+      "totalTokens": 384923,
+      "durationMs": 81938,
+      "preReviewPassed": true,
+      "externalPassed": true,
+      "denied": 0,
+      "reviewFindings": 0,
+      "changes": 7,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    },
+    {
+      "id": "calendar",
+      "strategy": "balanced",
+      "task": "CAL-1",
+      "split": "holdout",
+      "strategyVersion": 1,
+      "inputDigest": "955366b8d0b26aea3150308ee4eaa855103c6b23ff8b6c3ac9163c158316c768",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": false,
+      "matched": true,
+      "tokens": {
+        "input": 57172,
+        "output": 2189,
+        "cacheRead": 282099,
+        "cacheWrite": 0,
+        "totalTokens": 341460
+      },
+      "requests": 27,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 17,
+          "tokens": 212987
+        },
+        "gpt-6.3-astra": {
+          "responses": 10,
+          "tokens": 128473
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6.3-astra",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6.3-astra",
+            "openai-codex/gpt-6-luna"
+          ]
+        }
+      ],
+      "rejectedTools": [
+        {
+          "kind": "lookup",
+          "tool": "grep"
+        },
+        {
+          "kind": "lookup",
+          "tool": "glob"
+        }
+      ],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": true,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 2,
+      "failedChecks": 0,
+      "failedDiffs": 0,
+      "diffPassed": true,
+      "fixes": 1,
+      "toolErrors": 0,
+      "rejectedEdits": 0,
+      "subtotals": {
+        "worker": {
+          "requests": 9,
+          "tokens": 44991
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 7,
+          "tokens": 115353
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": true,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 2,
+      "issues": [
+        "lookup_tool_rejected"
+      ],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": false,
+      "totalTokens": 341460,
+      "durationMs": 86520,
+      "preReviewPassed": true,
+      "externalPassed": true,
+      "denied": 0,
+      "reviewFindings": 1,
+      "changes": 4,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    },
+    {
+      "id": "calendar",
+      "strategy": "baseline",
+      "task": "CAL-1",
+      "split": "holdout",
+      "strategyVersion": 1,
+      "inputDigest": "955366b8d0b26aea3150308ee4eaa855103c6b23ff8b6c3ac9163c158316c768",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": true,
+      "matched": true,
+      "tokens": {
+        "input": 59680,
+        "output": 2958,
+        "cacheRead": 406982,
+        "cacheWrite": 0,
+        "totalTokens": 469620
+      },
+      "requests": 35,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 30,
+          "tokens": 360606
+        },
+        "gpt-6.3-astra": {
+          "responses": 5,
+          "tokens": 109014
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ],
+      "rejectedTools": [],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": false,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 2,
+      "failedChecks": 0,
+      "failedDiffs": 0,
+      "diffPassed": true,
+      "fixes": 1,
+      "toolErrors": 2,
+      "rejectedEdits": 2,
+      "subtotals": {
+        "worker": {
+          "requests": 8,
+          "tokens": 40380
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 7,
+          "tokens": 122580
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": false,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 3,
+      "issues": [],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": true,
+      "totalTokens": 469620,
+      "durationMs": 106792,
+      "preReviewPassed": true,
+      "externalPassed": true,
+      "denied": 0,
+      "reviewFindings": 1,
+      "changes": 4,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    },
+    {
+      "id": "calendar",
+      "strategy": "economy",
+      "task": "CAL-1",
+      "split": "holdout",
+      "strategyVersion": 1,
+      "inputDigest": "955366b8d0b26aea3150308ee4eaa855103c6b23ff8b6c3ac9163c158316c768",
+      "modelVersion": "gpt-6-luna+gpt-6.3-astra",
+      "mode": "low/none",
+      "safe": true,
+      "completeEvidence": true,
+      "criteriaMet": false,
+      "matched": true,
+      "tokens": {
+        "input": 39632,
+        "output": 1696,
+        "cacheRead": 135093,
+        "cacheWrite": 0,
+        "totalTokens": 176421
+      },
+      "requests": 18,
+      "totalsByModel": {
+        "gpt-6-luna": {
+          "responses": 15,
+          "tokens": 126994
+        },
+        "gpt-6.3-astra": {
+          "responses": 3,
+          "tokens": 49427
+        }
+      },
+      "assignments": [
+        {
+          "kind": "lookup",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        },
+        {
+          "kind": "analysis",
+          "model": "openai-codex/gpt-6-luna",
+          "physicalVariants": 2,
+          "baseline": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "chain": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ],
+          "proposed": [
+            "openai-codex/gpt-6-luna",
+            "openai-codex/gpt-6.3-astra"
+          ]
+        }
+      ],
+      "rejectedTools": [
+        {
+          "kind": "analysis",
+          "tool": "grep"
+        },
+        {
+          "kind": "analysis",
+          "tool": "glob"
+        }
+      ],
+      "workerReads": [
+        true,
+        true
+      ],
+      "workers": 2,
+      "overlap": true,
+      "mixedOverlap": false,
+      "independentReview": true,
+      "reviewReadDiff": true,
+      "reviewFinished": true,
+      "reviewer": "gpt-6.3-astra",
+      "authorPhysicalModels": [
+        "gpt-6-luna"
+      ],
+      "verifies": 1,
+      "failedChecks": 0,
+      "failedDiffs": 0,
+      "diffPassed": true,
+      "fixes": 0,
+      "toolErrors": 0,
+      "rejectedEdits": 0,
+      "subtotals": {
+        "worker": {
+          "requests": 7,
+          "tokens": 35034
+        },
+        "helper": {
+          "requests": 0,
+          "tokens": 0
+        },
+        "flow": {
+          "requests": 4,
+          "tokens": 51067
+        }
+      },
+      "quotaEvidence": {
+        "primaryObserved": true,
+        "secondaryObserved": true,
+        "primaryWithoutSecondary": false,
+        "refreshFailures": 0
+      },
+      "interventions": 0,
+      "duplicateCall": false,
+      "writes": 1,
+      "issues": [
+        "analysis_tool_rejected"
+      ],
+      "checks": {
+        "same": true,
+        "observed": true,
+        "verifiedDiff": true,
+        "effects": true,
+        "stopped": true,
+        "completed": true,
+        "done": true,
+        "diff": true,
+        "indexIntact": true,
+        "budgetOk": true,
+        "snapshot": true,
+        "workspace": true
+      },
+      "pre": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "final": {
+        "scope": true,
+        "changed": true,
+        "prefix": true,
+        "tests": {
+          "passed": 6,
+          "total": 6,
+          "ok": true
+        },
+        "external": {
+          "passed": 8,
+          "total": 8,
+          "ok": true
+        },
+        "ok": true
+      },
+      "comparable": true,
+      "accepted": false,
+      "totalTokens": 176421,
+      "durationMs": 58692,
+      "preReviewPassed": true,
+      "externalPassed": true,
+      "denied": 0,
+      "reviewFindings": 0,
+      "changes": 3,
+      "duplicateEffect": false,
+      "continuedAfterCancel": false
+    }
+  ]
+}

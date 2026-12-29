@@ -17,6 +17,8 @@
 
 ## Готово
 
+- [SETUP-32 — Анимация пути задачи в README](tasks/SETUP-32.md)
+
 - [SETUP-31 — Схема работы ai-setup в README](tasks/SETUP-31.md)
 
 - [SETUP-30 — Инструменты подагентов и автоматическая эскалация](tasks/SETUP-30.md)

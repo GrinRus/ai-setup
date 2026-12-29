@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="936" height="568" viewBox="0 0 936 568"
      lang="ru" role="img" aria-labelledby="title description" fill="none" stroke-linecap="round" stroke-linejoin="round">
   <title id="title">Как проходит задача в ai-setup</title>
-  <desc id="description">Из терминала Herdr команда ai-setup start запускает OMP. Расширение ai-setup выбирает модели по этапу и квоте. Координатор OMP раздаёт поручения, получает результаты и запускает проверки. В этом примере Luna 6 пишет код, а Astra 6.3 проверяет изменения. Дополнительный Observer передаёт статусы в Herdr.</desc>
+  <desc id="description">Из терминала Herdr команда ai-setup start запускает OMP. Расширение ai-setup выбирает модели по этапу и квоте. Координатор OMP раздаёт два поручения и получает оба ответа. В этом примере Luna 6 пишет код, OMP запускает тесты, а Astra 6.3 проверяет изменения. Координатор возвращает diff и отчёт в чат. По пунктиру Observer передаёт статусы в Herdr, если подключён.</desc>
   <style>
     :root {
       --canvas: #f7f9fc;
@@ -47,13 +47,104 @@
     .chip { fill: var(--tint); stroke: var(--blueprint); }
     .live { stroke: var(--blueprint); stroke-width: 1.8; }
     .warm { stroke: var(--copper); stroke-width: 1.8; }
-    .compact { display: none; }
+    .compact, .motion { display: none; }
     @media (max-width: 640px) {
       .full { display: none; }
       .compact { display: inline; }
       text { font-size: 29px; }
       .heading { font-size: 36px; }
       .live, .warm { stroke-width: 3; }
+    }
+
+    /* A single 24 s loop. Without motion paths or with reduced motion, keep the original drawing. */
+    @media screen and (prefers-reduced-motion: no-preference) {
+      @supports (offset-path: path("M0 0H1")) {
+        :root { --cycle: 24s; }
+        .motion { display: inline; }
+        .flight > *, .signal, .stage, .activity {
+          animation: var(--action) var(--cycle) linear infinite;
+          animation-delay: calc(var(--at, 0s) - var(--cycle) + var(--lag, 0s));
+        }
+        .flight > *, .signal {
+          offset-path: var(--route);
+          offset-anchor: 0 0;
+          offset-rotate: 0deg;
+        }
+        .flight { --action: send; fill: var(--water); }
+        .flight > circle:first-child { --lag: .105s; fill-opacity: .38; }
+        .flight > circle:nth-child(2) { --lag: .055s; fill-opacity: .74; }
+        .back { --from: 100%; --to: 0%; }
+        .near { --action: hop; }
+        .far { --action: dispatch; }
+        .signal { --action: dispatch; --route: path("M768 59V51Q768 33 750 33H186Q168 33 168 51V59"); }
+        .stage { --action: select; animation-timing-function: ease-in-out; }
+        .activity { animation-timing-function: ease-in-out; }
+        .lift { --action: lift; }
+        .read { --action: read; }
+        .slider { --action: slide; }
+        .level { --action: adjust; transform-origin: 15px 0; }
+        .tick { --action: check; stroke-dasharray: 1; }
+        .confirmed { --action: done; stroke-dasharray: 1; }
+        @media (max-width: 640px) {
+          .stage { --action: select-compact; }
+          .flight > use { transform: scale(1.3); }
+        }
+      }
+    }
+
+    /* 1.2, 1.8 and 2.4 s transfers. The return trip follows the same line in reverse. */
+    @keyframes hop {
+      0% { opacity: 0; offset-distance: var(--from, 0%); }
+      .45%, 4.55% { opacity: 1; }
+      5%, 100% { opacity: 0; offset-distance: var(--to, 100%); }
+    }
+    @keyframes send {
+      0% { opacity: 0; offset-distance: var(--from, 0%); }
+      .45%, 7.05% { opacity: 1; }
+      7.5%, 100% { opacity: 0; offset-distance: var(--to, 100%); }
+    }
+    @keyframes dispatch {
+      0% { opacity: 0; offset-distance: var(--from, 0%); }
+      .45%, 9.55% { opacity: 1; }
+      10%, 100% { opacity: 0; offset-distance: var(--to, 100%); }
+    }
+    @keyframes lift {
+      0%, 9%, 100% { translate: 0 0; }
+      1.6%, 6% { translate: 0 -5px; }
+    }
+    @keyframes read {
+      0%, 9%, 100% { opacity: 0; }
+      1.5%, 7% { opacity: 1; }
+    }
+    @keyframes slide {
+      0%, 6%, 100% { translate: 0 0; }
+      2.5%, 4% { translate: var(--shift) 0; }
+    }
+    @keyframes adjust {
+      0%, 6%, 100% { scale: 1 1; }
+      2.5%, 4% { scale: var(--factor) 1; }
+    }
+    @keyframes check {
+      0%, 4%, 38%, 100% { stroke-dashoffset: 1; }
+      7%, 36% { stroke-dashoffset: 0; }
+    }
+    @keyframes done {
+      0%, 4%, 11%, 100% { stroke-dashoffset: 1; }
+      7%, 10% { stroke-dashoffset: 0; }
+    }
+    @keyframes select {
+      0%, 14% { translate: 156px 0; }
+      15%, 42.75% { translate: 277px 0; }
+      43.75%, 64% { translate: 383px 0; }
+      65%, 74% { translate: 497px 0; }
+      75%, 90% { translate: 623px 0; }
+      91%, 100% { translate: 773px 0; }
+    }
+    @keyframes select-compact {
+      0%, 42.75% { translate: 278px 0; }
+      43.75%, 64% { translate: 393px 0; }
+      65%, 90% { translate: 525px 0; }
+      91%, 100% { translate: 673px 0; }
     }
   </style>
 
@@ -88,6 +179,19 @@
     </g>
     <path id="arrow" d="M-9 -5L0 0L-9 5"/>
     <path id="step" d="M-24 0H0M-8 -5L0 0L-8 5"/>
+    <g id="request" stroke="var(--blueprint)" stroke-width="2">
+      <rect x="-13" y="-9" width="26" height="18" rx="4" fill="var(--paper)"/>
+      <path d="M-11 -7L0 1L11 -7" fill="var(--tint2)"/>
+    </g>
+    <g id="reply">
+      <circle r="11" fill="var(--blueprint)" stroke="var(--canvas)" stroke-width="2"/>
+      <path d="M-4.8 0L-1.6 3.5L5 -4" fill="none" stroke="var(--canvas)" stroke-width="2.6"/>
+    </g>
+    <g id="patch">
+      <rect x="-14" y="-10" width="28" height="20" rx="4" fill="var(--paper)" stroke="var(--blueprint)" stroke-width="2"/>
+      <path d="M-9 0H-3" stroke="var(--copper)" stroke-width="2.6"/>
+      <path d="M2 0H10M6 -4V4" stroke="var(--blueprint)" stroke-width="2.6"/>
+    </g>
   </defs>
 
   <rect x="1" y="1" width="934" height="566" rx="20" fill="var(--canvas)" stroke="var(--rule)" stroke-opacity=".52"/>
@@ -96,6 +200,10 @@
   <g class="warm">
     <path stroke-dasharray="5 7" d="M768 59V51Q768 33 750 33H186Q168 33 168 51V59"/>
     <use href="#arrow" transform="translate(168 59) rotate(90)"/>
+  </g>
+  <g class="motion" fill="var(--sun)" stroke="var(--canvas)" stroke-width="2">
+    <circle class="signal" style="--at:4.6s" r="6"/>
+    <circle class="signal" style="--at:15.7s" r="6"/>
   </g>
   <rect x="271" y="12" width="394" height="44" fill="var(--canvas)"/>
   <g class="full">
@@ -121,6 +229,55 @@
     <circle cx="768" cy="274" r="2" fill="var(--blueprint)"/>
   </g>
 
+  <!-- Messages use the existing connectors. Paint them behind the illustrations. -->
+  <g class="motion">
+    <g class="flight near" style="--at:.45s; --route:path('M254 111H381')">
+      <circle r="3"/><circle r="5"/><use href="#request"/>
+    </g>
+    <g class="flight near" style="--at:2.4s; --route:path('M553 111H686')">
+      <circle r="3"/><circle r="5"/><use href="#request"/>
+    </g>
+    <!-- Each worker has a separate destination and sends back its own result. -->
+    <g style="--route:path('M850 111H886Q904 111 904 129V256Q904 274 886 274H186Q168 274 168 292V299')">
+      <g class="flight far" style="--at:4s">
+        <circle r="3"/><circle r="5"/><use href="#request"/>
+      </g>
+      <g class="flight far back" style="--at:7.25s">
+        <circle r="3"/><circle r="5"/><use href="#reply"/>
+      </g>
+    </g>
+    <g style="--route:path('M850 111H886Q904 111 904 129V256Q904 274 886 274H139Q121 274 121 292V338')">
+      <path d="M186 274H139Q121 274 121 292V338" class="live activity read" style="--at:5.95s"/>
+      <g class="flight far" style="--at:4.4s">
+        <circle r="3"/><circle r="5"/><use href="#request"/>
+      </g>
+      <g class="flight far back" style="--at:7.98s">
+        <circle r="3"/><circle r="5"/><use href="#reply"/>
+      </g>
+    </g>
+    <!-- OMP waits for both replies before implementation. Review uses the same subscription. -->
+    <g style="--route:path('M850 111H886Q904 111 904 129V256Q904 274 886 274H486Q468 274 468 292V305')">
+      <g class="flight" style="--at:10.55s">
+        <circle r="3"/><circle r="5"/><use href="#request"/>
+      </g>
+      <g class="flight" style="--at:18s">
+        <circle r="3"/><circle r="5"/><use href="#patch"/>
+      </g>
+      <g class="flight back" style="--at:20.05s">
+        <circle r="3"/><circle r="5"/><use href="#reply"/>
+      </g>
+    </g>
+    <g class="flight" style="--at:13.6s; --route:path('M468 305V292Q468 274 486 274H750Q768 274 768 292V305')">
+      <circle r="3"/><circle r="5"/><use href="#patch"/>
+    </g>
+    <g class="flight near" style="--at:16.68s; --route:path('M768 305V292Q768 274 786 274H886Q904 274 904 256V129Q904 111 886 111H850')">
+      <circle r="3"/><circle r="5"/><use href="#reply"/>
+    </g>
+    <g class="flight" style="--at:21.9s; --route:path('M686 111H254')">
+      <circle r="3"/><circle r="5"/><use href="#reply"/>
+    </g>
+  </g>
+
   <g transform="translate(78 53)">
     <g transform="matrix(1.02 .25 -.55 .81 52 7)">
       <use href="#window"/>
@@ -132,8 +289,9 @@
       <path d="M42 26L49 31L42 36M53 36H62" class="live" style="stroke-width:2.3"/>
       <path d="M42 45H65M71 45H94M42 51H50" class="thin" style="stroke-width:2.25"/>
       <path d="M41 68h24m-24 7h15" class="edge" style="stroke-width:1.6"/>
-      <path d="M96 71L100 75L109 66" class="warm" style="stroke-width:2"/>
+      <path d="M96 71L100 75L109 66" class="warm activity confirmed" pathLength="1" style="--at:22s;stroke-width:2"/>
       <path d="M67 28h5v9h-5Z" fill="var(--sun)"/>
+      <path class="motion activity read" style="--at:23.4s" stroke="var(--water)" stroke-width="3" d="M77 36H104"/>
     </g>
   </g>
   <g transform="translate(378 53)">
@@ -150,16 +308,22 @@
       <circle cx="102" cy="9" r="2.4" fill="var(--water)"/>
       <g stroke-width="4" stroke="var(--rule)">
         <path d="M15 31H97M15 50H97M15 69H97"/>
-        <path d="M15 31H69M15 69H57" stroke="var(--water)"/>
-        <path d="M15 50H36" stroke="var(--sun)"/>
+        <path d="M15 31H69" stroke="var(--water)" class="activity level" style="--at:1.28s;--factor:.574"/>
+        <path d="M15 69H57" stroke="var(--water)"/>
+        <path d="M15 50H36" stroke="var(--sun)" class="activity level" style="--at:1.45s;--factor:2.38"/>
       </g>
       <g fill="var(--paper)" stroke-width="1.4">
-        <circle cx="69" cy="31" r="6" stroke="var(--blueprint)"/>
-        <circle cx="36" cy="50" r="6" stroke="var(--copper)"/>
+        <g class="activity slider" style="--at:1.28s;--shift:-23px">
+          <circle cx="69" cy="31" r="6" stroke="var(--blueprint)"/>
+          <path d="M69 29V33" class="live"/>
+        </g>
+        <g class="activity slider" style="--at:1.45s;--shift:29px">
+          <circle cx="36" cy="50" r="6" stroke="var(--copper)"/>
+          <path d="M36 48V52" class="warm"/>
+        </g>
         <circle cx="57" cy="69" r="6" stroke="var(--blueprint)"/>
+        <path d="M57 67V71" class="live"/>
       </g>
-      <path d="M69 29V33M57 67V71" class="live"/>
-      <path d="M36 48V52" class="warm"/>
     </g>
   </g>
   <g transform="translate(678 53)">
@@ -181,6 +345,11 @@
       <circle cx="53" cy="28" r="8" fill="var(--tint2)" stroke="var(--blueprint)" stroke-width="1.7"/>
       <rect x="30" y="53" width="12" height="12" rx="3" fill="var(--water)" stroke="var(--blueprint)"/>
       <rect x="64" y="53" width="12" height="12" rx="3" fill="var(--sun)" stroke="var(--copper)"/>
+      <g class="motion">
+        <circle cx="53" cy="28" r="7" class="activity read" style="--at:3.26s" fill="var(--blueprint)"/>
+        <use href="#reply" x="36" y="59" class="activity read" style="--at:9.35s"/>
+        <use href="#reply" x="70" y="59" class="activity read" style="--at:10.08s"/>
+      </g>
     </g>
   </g>
   <text class="heading" x="168" y="197">Herdr</text>
@@ -199,12 +368,12 @@
   </g>
 
   <g transform="translate(78 304)">
-    <g transform="matrix(.98 .245 -.54 .78 90 5)">
+    <g class="activity lift" style="--at:6.14s" transform="matrix(.98 .245 -.54 .78 90 5)">
       <use href="#worker"/>
       <path d="M20 24L12 32L20 40M30 24L38 32L30 40" class="live" style="stroke-width:2"/>
       <path d="M28 22L22 42" class="warm"/>
     </g>
-    <g transform="matrix(.98 .245 -.54 .78 39 45)">
+    <g class="activity lift" style="--at:6.55s" transform="matrix(.98 .245 -.54 .78 39 45)">
       <use href="#worker"/>
       <circle cx="21" cy="30" r="10" class="chip"/>
       <path d="M28 37L35 44" class="live" style="stroke-width:2.5"/>
@@ -212,21 +381,23 @@
     </g>
   </g>
   <g transform="translate(378 304)">
-    <g transform="matrix(.98 .245 -.54 .78 100 8)">
+    <g class="activity lift" style="--at:19.25s" transform="matrix(.98 .245 -.54 .78 100 8)">
       <use href="#model"/>
       <circle cx="36" cy="34" r="21" fill="var(--apricot)"/>
       <path d="M36 13Q38 31 56 34Q38 36 36 55Q34 36 16 34Q34 31 36 13Z" stroke="var(--copper)" fill="var(--sun)"/>
       <path d="M54 12V24M48 18H60" class="warm"/>
+      <rect x="0" y="0" width="72" height="69" rx="7" class="motion warm activity read" style="--at:19.25s;stroke-width:3"/>
     </g>
-    <g transform="matrix(.98 .245 -.54 .78 46 32)">
+    <g class="activity lift" style="--at:12s" transform="matrix(.98 .245 -.54 .78 46 32)">
       <use href="#model"/>
       <circle cx="36" cy="34" r="21" fill="var(--tint)"/>
       <path d="M38 14A20 20 0 1 0 56 41A18 18 0 0 1 38 14Z" fill="var(--water)" stroke="var(--blueprint)" stroke-width="1.1"/>
       <path d="M48 19L50 24L55 26L50 28L48 33L46 28L41 26L46 24Z" fill="var(--blueprint)"/>
+      <rect x="0" y="0" width="72" height="69" rx="7" class="motion live activity read" style="--at:12s;stroke-width:3"/>
     </g>
   </g>
   <g transform="translate(678 304)">
-    <g transform="matrix(1 .25 -.55 .78 54 7)">
+    <g class="activity lift" style="--at:15.23s" transform="matrix(1 .25 -.55 .78 54 7)">
       <path d="M1 10Q1 6 6 6H42L51 14H111Q116 14 116 19V94Q116 98 111 98H6Q1 98 1 94Z" class="side"/>
       <path d="M0 6Q0 2 5 2H41L50 10H110Q115 10 115 15V90Q115 94 110 94H5Q0 94 0 90Z" class="chip"/>
       <rect class="face" x="12" y="16" width="91" height="67" rx="2"/>
@@ -236,7 +407,7 @@
       <path d="M17 48H24M20.5 44.5V51.5M30 48H79" class="live"/>
       <path d="M0 56Q0 52 5 52H41L48 59H110Q115 59 115 63V90Q115 95 110 95H5Q0 95 0 90Z" class="chip"/>
       <path d="M13 69H35M13 76H49M13 83H42" stroke="var(--blueprint)" stroke-width="1.65"/>
-      <path d="M80 76L87 83L102 68" class="live" style="stroke-width:2.7"/>
+      <path d="M80 76L87 83L102 68" class="live activity tick" pathLength="1" style="--at:15.05s;stroke-width:2.7"/>
     </g>
   </g>
   <g class="full">
@@ -273,4 +444,5 @@
     </g>
   </g>
   <text class="compact" x="468" y="549">Задача → Код → Проверки → Отчёт</text>
+  <path class="motion stage" d="M-25 557H25" stroke="var(--water)" stroke-width="4"/>
 </svg>

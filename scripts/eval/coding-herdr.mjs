@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { observe, usage } from './paired-herdr.mjs';
 import { checked, cleanEnv } from './paired-turns.mjs';
 import { digest, fingerprint, here, readJSON } from './paired-plan.mjs';
-import { budget, files, fixture, grader, hypotheses, overlay, problems, profileFor, prompt, rules, slots } from './coding-plan.mjs';
+import { budget, codingSuite, files, fixture, grader, overlay, profileFor, prompt } from './coding-plan.mjs';
 import { inspectLocalHypothesis } from './routing-feedback.mjs';
 import { validateConfig } from '../../src/config.mjs';
 
@@ -18,9 +18,9 @@ const save = (path, data) => writeFileSync(path, JSON.stringify(data) + '\n', { 
 const call = (command, ...args) => checked(repo, cleanEnv(), command, args);
 const seconds = budget.maxDurationMsPerAttempt / 1000;
 const tests = ['routing-strategy', 'strategy-evidence', 'usage', 'dispatch', 'omp-adapter', 'operation-journal',
-  'worker-recovery', 'routing-feedback', 'coding-fixtures', 'coding-history'].map(f => 'test/' + f + '.test.mjs');
+  'worker-recovery', 'routing-feedback', 'coding-fixtures', 'coding-history', 'coding-new-fixtures', 'worker-tools', 'engineering-progress'].map(f => 'test/' + f + '.test.mjs');
 
-function localChecks() {
+function localChecks(hypotheses) {
   const output = checked(repo, cleanEnv(), process.execPath, ['--test', '--test-reporter=tap', ...tests], 180000);
   const passed = Number(output.match(/^# pass (\d+)$/m)?.[1]);
   assert.ok(passed >= tests.length && /^# skipped 0$/m.test(output) && /^# fail 0$/m.test(output));
@@ -30,7 +30,7 @@ function localChecks() {
   return { controls, passed, eligible };
 }
 
-function identity(cli, profile) {
+function identity(cli, profile, problems) {
   const installation = JSON.parse(call(process.execPath, cli, '--version', '--json'));
   assert.deepEqual(installation, JSON.parse(call(process.execPath, join(repo, 'src/cli.mjs'), '--version', '--json')));
   const config = readJSON(profile);
@@ -43,7 +43,8 @@ function identity(cli, profile) {
 }
 
 async function terminal(dir) {
-  const { cli, path } = readJSON(file(dirname(dir), 'settings'));
+  const { cli, path, suite } = readJSON(file(dirname(dir), 'settings'));
+  const { problems } = codingSuite(suite);
   const { slot } = readJSON(file(dir, 'attempt'));
   const item = problems.find(f => f.id === slot.id);
   const project = join(dir, 'project');
@@ -65,29 +66,32 @@ async function terminal(dir) {
 
 async function main() {
   process.umask(0o077);
-  const [cmd, entry, executable, basePath] = process.argv.slice(2);
+  const [cmd, entry, executable, basePath, suite = 'initial'] = process.argv.slice(2);
   const root = resolve(entry);
   if (cmd === 'terminal') return terminal(root);
   if (cmd === 'prepare') {
+    const { problems, slots, rules, hypotheses } = codingSuite(suite);
     assert.equal(realpathSync(dirname(root)), dirname(root));
     assert.ok(root !== repo && !root.startsWith(repo + '/'));
     const cli = realpathSync(executable), profile = realpathSync(basePath);
-    const manifest = identity(cli, profile);
+    const manifest = identity(cli, profile, problems);
     const base = validateConfig(readJSON(profile));
     assert.ok(!base.omp.workerProfiles && !base.omp.singleTaskBatch && !base.routing.strategy);
     assert.equal(base.omp.reasoningEffort, 'low');
     assert.equal(base.omp.serviceTier, 'none');
-    const local = localChecks();
+    const local = localChecks(hypotheses);
     await usage(dirname(root), profile);
     mkdirSync(root, { mode: 0o700 });
-    save(file(root, 'settings'), { cli, profile, path: process.env.PATH, manifest, local, rules, slots });
+    save(file(root, 'settings'), { cli, profile, path: process.env.PATH, manifest, local, rules, slots, suite });
     console.log(JSON.stringify({ installation: manifest.installation, versions: manifest.versions, passed: local.passed }));
     return;
   }
   assert.equal(cmd, 'next');
-  const { cli, profile, manifest, path } = readJSON(file(root, 'settings'));
+  const { cli, profile, manifest, path, suite: saved, slots: planned } = readJSON(file(root, 'settings'));
+  const { problems, slots } = codingSuite(saved);
+  assert.deepEqual(planned, slots);
   assert.equal(path, process.env.PATH);
-  assert.deepEqual(identity(cli, profile), manifest, 'Run conditions changed');
+  assert.deepEqual(identity(cli, profile, problems), manifest, 'Run conditions changed');
   const position = slots.findIndex((_, i) => !existsSync(join(root, String(i))));
   const slot = slots[position];
   assert.ok(slot);

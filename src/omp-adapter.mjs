@@ -5,10 +5,12 @@ import { assessWorkChange, allowedWorkPresets, buildStageRequest, buildWorkReque
   reserveIndependentReviewer, WORK_PRESETS } from './work-planning.mjs';
 import { selectModel as routeModel } from './routing.mjs';
 import { assignWorker, bindWorkerProfiles, workerRequest } from './worker-routing.mjs';
+import { narrowWorkerTools, runnableWorkerTools, scopeWorkerPayload } from './worker-tools.mjs';
 import { loadProjectContext } from './project.mjs';
 import { splitTaskContent } from './task-content.mjs';
 import { listProjectTasks, saveProjectTask, summarizeProjectTasks } from './task-store.mjs';
 import { fingerprintTaskInputs } from './evidence.mjs';
+import { checkOutcome, restoreProgress, trackProgress } from './engineering-progress.mjs';
 import { Verification, validateChecks } from './verification.mjs';
 import { OperationJournal } from './operation-journal.mjs';
 import { recoveryMessages } from './restart-args.mjs';
@@ -210,6 +212,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
   let pendingCompletion;
   let committingReport;
   let reviewerCall;
+  let progress = restoreProgress();
+  const authorCalls = new Map();
+  function recordEdit() {
+    if (!taskId || !last || stopped || !AUTHOR_STAGES.has(stage) || progress.required) return;
+    progress = trackProgress(progress, { type: 'edit' });
+    checkpoint(binding.ctx, last.config);
+  }
   const verification = new Verification(async (signal, options) => {
     try { return await fingerprintInputs(ownedProject, taskId, signal, options); }
     catch (error) {
@@ -526,11 +535,13 @@ export function registerFlowExtension(pi, dependencies = {}) {
     historyReconcile = false;
     pendingCompletion = undefined;
     reviewerCall = undefined;
-    let requirements;
+    let requirements, savedProgress;
+    authorCalls.clear();
     const entries = ctx.sessionManager.getBranch?.() ?? [];
     for (const entry of entries) {
       if (entry.type !== 'custom' || entry.customType !== ENTRY || entry.data?.taskId !== taskId) continue;
       const data = entry.data;
+      if (main(ctx) && data.engineeringProgress !== undefined) savedProgress = data.engineeringProgress;
       if (main(ctx) && data.batchUsed === true) batchUsed = true;
       if (main(ctx) && data.mixedStageUsed === true) mixedStageUsed = true;
       if (Array.isArray(data.checkRequirements)) requirements = data.checkRequirements;
@@ -572,6 +583,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       for (const id of childContract.authors ?? []) authors.add(id);
       authorProvenanceUnknown ||= childContract.authorProvenanceUnknown === true;
     }
+    progress = restoreProgress(retain?.taskId === taskId ? retain.progress : savedProgress);
     verification.restore(context.root, requirements, entries, retain?.taskId === taskId ? retain.checkRequirements : undefined);
     if (retain && retain.taskId === taskId) {
       if (retain.workAssessment) workAssessment = normalizeWorkAssessment(retain.workAssessment);
@@ -612,6 +624,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         return activeChildTurn || ctx.isIdle?.() === false || (jobs?.running?.length ?? 0) > 0
           || (jobs?.recent ?? []).some(job => job.endTime == null);
       },
+      recordEdit,
       recordAuthor: model => {
         if (sameSession(ctx) && addAuthor(model) && last) checkpoint(ctx, last.config);
       },
@@ -627,6 +640,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       needsReconcile: historyReconcile,
       completionPending: Boolean(pendingCompletion),
       checkRequirements: verification.requirements,
+      ...(main(ctx) && progress.editVersion ? { engineeringProgress: clone(progress) } : {}),
       ...(batchUsed ? { batchUsed: true } : {}),
       ...(mixedStageUsed ? { mixedStageUsed: true } : {}),
       ...(completionEvidence ? { completionEvidence: clone(completionEvidence) } : {}),
@@ -1064,7 +1078,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (rejected) throw rejected;
   }
 
-  const retainedEvidence = () => ({ taskId, checkRequirements: verification.retainedRequirements,
+  const retainedEvidence = () => ({ taskId, progress: clone(progress), checkRequirements: verification.retainedRequirements,
     authors: [...authors], authorProvenanceUnknown, workAssessment: clone(workAssessment), workReason,
     quotas: clone(quotaHistory), billingEvidence: clone([...billingEvidence.values()]) });
 
@@ -1078,6 +1092,8 @@ export function registerFlowExtension(pi, dependencies = {}) {
     last = undefined;
     admittedRouting = undefined;
     verification.restore();
+    progress = restoreProgress();
+    authorCalls.clear();
     preflightInterrupted = false;
     clearDispatches();
     generation++;
@@ -1108,6 +1124,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       mutatingToolsBlocked: Boolean(pendingCompletion) || (admittedRouting ? admittedRouting.mutatingToolsBlocked : taskId === null || Boolean(workAssessment)),
       completionPending: Boolean(pendingCompletion),
       verification: verification.status,
+      ...(progress.failures ? { engineeringProgress: { failures: progress.failures, required: progress.required } } : {}),
       admittedRouting: admittedRouting ? clone(admittedRouting) : null,
       ...(evaluation?.decision.strategy ? { strategy: clone(evaluation.decision.strategy) } : {}),
       ...(evaluation?.mutatingToolsBlocked ? { reservationReason: evaluation.reservationReason } : {}),
@@ -1194,6 +1211,10 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const previous = last;
     let evaluation = prepared ?? await evaluate(ctx, requestedStage, signal, { persistUsage: true, workChange });
     signal?.throwIfAborted();
+    if (main(ctx) && progress.required && evaluation.requestedStage !== 'escalate') {
+      last = previous;
+      throw new Error('Two changed implementations failed verification. The required escalation is still pending.');
+    }
     const assessmentChange = JSON.stringify(evaluation.workPlan?.assessment) !== JSON.stringify(workAssessment);
     if (requestedStage && requestedStage !== stage || assessmentChange) {
       const group = childContract?.ownerGroup ?? ownerGroup;
@@ -1210,7 +1231,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     if (phaseChange) changingPhase = true;
     try {
       const token = generation;
-      const resumed = optionalEscalation && requestedStage === 'escalate' && !assessmentChange && !workChange &&
+      const resumed = optionalEscalation && !progress.required && requestedStage === 'escalate' && !assessmentChange && !workChange &&
         !checks && await recoverWriter(ctx, signal, evaluation);
       if (resumed) {
         evaluation = resumed;
@@ -1254,6 +1275,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
       preflightInterrupted = false;
       // Conservative attribution includes every native fallback that could write in this phase.
       recordPotentialAuthors(ctx, evaluation);
+      if (main(ctx) && stage === 'escalate') progress = trackProgress(progress, { type: 'escalated' });
       checkpoint(ctx, config);
       await transition(ctx, 'running', {}, signal);
       if (main(ctx) && taskId) journal?.admit(journalIdentity(evaluation.context, config));
@@ -1282,6 +1304,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
     // refresh. Any change to its chain, mode or review rights revokes it.
     if (childRefresh && isDeepStrictEqual(admittedRouting, next)) return;
     taskProfiles.clear();
+    authorCalls.clear();
     pendingRequestModel = undefined;
     admittedRouting = next;
   }
@@ -2006,8 +2029,17 @@ export function registerFlowExtension(pi, dependencies = {}) {
         recover(ctx, context, { force: true });
         if (childContract?.allowedTools) throw new Error('A restricted worker cannot be revived. Request a new assignment.');
       }
-      const initial = resumed ?? await evaluate(ctx, undefined, signal, { persistUsage: true });
-      await applyStage(ctx, stage, signal, initial);
+      let initial = resumed ?? await evaluate(ctx, undefined, signal, { persistUsage: true });
+      // A failure checkpoint can survive an interruption before the stage switch.
+      if (main(ctx) && progress.required && initial.requestedStage !== 'escalate') {
+        initial = await evaluate(ctx, 'escalate', signal, { persistUsage: true });
+      }
+      await applyStage(ctx, initial.requestedStage, signal, initial);
+      if (!main(ctx) && childContract?.allowedTools) {
+        const tools = runnableWorkerTools(pi, childContract.allowedTools, { readOnly: childContract.requirements?.write === false });
+        await narrowWorkerTools(pi, tools);
+        signal.throwIfAborted();
+      }
       checkEarlyWait(ctx, initial);
       observeAdmission(ctx, admissionObservation(initial, quotaHistory, now()));
       if (!main(ctx) && initial.decision.status !== 'selected') activeChildTurn = false;
@@ -2034,7 +2066,7 @@ export function registerFlowExtension(pi, dependencies = {}) {
         initial.intake
           ? 'During discussion, flow_stage accepts only plan and research. Once the approach is agreed, call flow_task alone with action "activate" before choosing an execution phase.'
           : '',
-        'Choose the work phase and call flow_stage alone at each phase boundary. The policy selects its capable subscription model and native fallback. Use plan for agreement, research for consequential unknowns, routine for small mechanical work, implement for the agreed change, verify for checks, review for independent review, and escalate when engineering progress stalls. On escalate set escalationRequired=true if stronger help is required by the user or after two substantive failed approaches. Tool errors alone are not failed engineering approaches. If optional escalation is declined with continued=true, keep the current phase and preserve completed work.',
+        'Choose the work phase and call flow_stage alone at each phase boundary. The policy selects its capable subscription model and native fallback. Use plan for agreement, research for consequential unknowns, routine for small mechanical work, implement for the agreed change, verify for checks, review for independent review, and escalate when engineering progress stalls. Two confirmed test failures after distinct implementation attempts automatically require escalation. If the user requires stronger help or two substantive attempts have failed without automatic detection, set escalationRequired=true on escalate. Tool errors alone are not failed engineering approaches. If optional escalation is declined with continued=true, keep the current phase and preserve completed work.',
         initial.workPlan
           ? `Declared task assessment: ${JSON.stringify(initial.workPlan.assessment)}. Independent review required: ${initial.workPlan.reviewRequired}. Keep this assessment by omitting work from flow_stage, including when entering research. A phase change or worker failure alone does not change task risk or uncertainty. Only reassess for new evidence, using work (quick, feature, investigate, design or high-risk) and reason. After investigation, explicitly reassess resolved uncertainty. Do not lower task risk or complexity for quota. After two substantive failed approaches, use escalate, then ask the user if still blocked.`
           : main(ctx) ? 'Use quick for a known low-risk mechanical edit, feature for a bounded material change, investigate for high uncertainty, design for complex architecture, high-risk for sensitive changes. For an already active unclassified task set work once via flow_stage. Do not label a risky task quick to save quota. Explain substantive reassessment. A task plan is not a new mandatory document.'
@@ -2148,6 +2180,14 @@ export function registerFlowExtension(pi, dependencies = {}) {
       };
       const prepared = await bounded(ctx, verifyTarget);
       if (!prepared) return blockedPayload();
+      if (!main(ctx) && childContract?.allowedTools) {
+        const edit = pi.getAllTools?.().filter(tool => tool.name === 'edit');
+        const tools = runnableWorkerTools(pi, childContract.allowedTools, { readOnly: childContract.requirements?.write === false });
+        const visible = scopeWorkerPayload(event.payload, tools,
+          { nativeEditAlias: edit?.length === 1 && edit[0].sourceInfo?.source === 'builtin' });
+        try { pi.events?.emit?.('ai-setup:worker-tools', { allowed: [...childContract.allowedTools], visible }); }
+        catch { /* An observer cannot grant admission. */ }
+      }
       pendingRequestModel = id;
       // Queue after the native hook (which has its own short deadline), at
       // the actual guarded fetch boundary. Waiting consumes no provider try.
@@ -2194,12 +2234,14 @@ export function registerFlowExtension(pi, dependencies = {}) {
   pi.on('context', async (event, ctx) => {
     if (stopped || !sameSession(ctx)) return;
     const operations = fileOperations(ctx);
-    if (!childFailures.length && !operations?.protecting) return;
+    const reassess = main(ctx) && stage === 'escalate';
+    if (!childFailures.length && !operations?.protecting && !reassess) return;
     const failures = childFailures.splice(0);
     let guidance;
     try {
       await operations?.verifySealed();
-      guidance = [operations?.recoveryReminder, operations?.workerInstructions].filter(Boolean).join('\n');
+      guidance = [operations?.recoveryReminder, operations?.workerInstructions,
+        reassess && 'The active stage is escalate. Reconsider the failed approach on the admitted Strong model. Preserve existing work. Make the correction here and verify again. If blocked, report the blocker.'].filter(Boolean).join('\n');
     } catch {
       guidance = 'Recorded effects cannot be verified. Stop and request reconciliation. Do not retry or finish.';
     }
@@ -2478,6 +2520,11 @@ export function registerFlowExtension(pi, dependencies = {}) {
     const operations = fileOperations(ctx);
     if (journalFile && !operations) return { block: true, reason: 'Missing coordinator operation journal.' };
     const verifying = main(ctx) && verification.matches(event);
+    const rememberWrite = () => {
+      if (directWrite && event.toolCallId && !event.parentToolCallId && AUTHOR_STAGES.has(stage)) {
+        authorCalls.set(event.toolCallId, { tool: event.toolName, admission: admittedRouting });
+      }
+    };
     if (operations?.tracking || childContract?.attempt || verifying) {
       const builtin = pi.getAllTools?.().find(tool => tool.name === event.toolName)?.sourceInfo?.source === 'builtin';
       const admission = admittedRouting;
@@ -2492,14 +2539,28 @@ export function registerFlowExtension(pi, dependencies = {}) {
           if (stopped || !sameSession(ctx)) throw new Error('Session changed before operation.');
         }
         if (verifying) return verification.begin(event, admission, builtin, signal);
+        rememberWrite();
       }).catch(error => ({ block: true, reason: reason(error) }));
     }
+    rememberWrite();
   });
 
   pi.on('tool_result', (event, ctx) => {
     const operations = fileOperations(ctx);
     if (operations && ['write', 'edit', 'apply_patch'].includes(event.toolName)) {
-      return bounded(ctx, () => operations.settle(event, actor(ctx), childContract?.attempt)).catch(error => failClosed(ctx, error));
+      const call = authorCalls.get(event.toolCallId);
+      authorCalls.delete(event.toolCallId);
+      return bounded(ctx, async signal => {
+        await operations.settle(event, actor(ctx), childContract?.attempt);
+        signal.throwIfAborted();
+        if (!sameSession(ctx) || stopped || event.isError !== false || !call || call.tool !== event.toolName ||
+            !call.admission || call.admission !== admittedRouting) return;
+        if (main(ctx)) recordEdit();
+        else for (const owner of liveBindings) {
+          if (owner.coordinator && owner.group === binding?.group && owner.project === binding.project &&
+              owner.taskId === taskId && !owner.isStopped()) owner.recordEdit();
+        }
+      }).catch(error => failClosed(ctx, error));
     }
     const checking = main(ctx) && verification.matches(event);
     const protectedShell = operations?.protecting && event.toolName === 'bash';
@@ -2508,13 +2569,34 @@ export function registerFlowExtension(pi, dependencies = {}) {
     return bounded(ctx, async signal => {
       if (protectedShell) await operations.verifySealed();
       if (!checking || admission !== admittedRouting || stopped) return;
-      return verification.settle(event, admission, signal).then(changed => {
-        if (!signal.aborted && verification.status.ready) operations?.verifiedChecks();
-        if (changed && last && !signal.aborted) checkpoint(ctx, last.config);
-      });
+      const previous = progress;
+      const outcome = stage === 'verify' ? checkOutcome(event) : 'unknown';
+      const observe = outcome === 'unknown' ? undefined : inputDigest => {
+        progress = trackProgress(progress, { type: 'check', command: event.input.command, outcome, inputDigest });
+      };
+      const changed = await verification.settle(event, admission, signal, observe);
+      signal.throwIfAborted();
+      if (stopped || admission !== admittedRouting || !sameSession(ctx)) return;
+      if (verification.status.ready) {
+        operations?.verifiedChecks();
+        progress = trackProgress(progress, { type: 'verified' });
+      }
+      if ((changed || !isDeepStrictEqual(previous, progress)) && last) checkpoint(ctx, last.config);
+      if (!progress.required) return;
+      // Use the ordinary mandatory route. No bypass for unavailable quota,
+      // reviewer conflicts, active siblings, changed ownership or policy.
+      const owner = (await runtimeState(ctx)).projects[ownedProject];
+      signal.throwIfAborted();
+      if (!owner || !ownerMatches(owner) || owner.status !== 'running' || owner.stage !== stage ||
+          owner.interruptionSignal || stopped || !sameSession(ctx) || blockedReason || historyReconcile || pendingCompletion) {
+        throw new Error('Cannot escalate after a change of task ownership or cancellation.');
+      }
+      const result = await applyStage(ctx, 'escalate', signal);
+      if (result.status === 'selected') publishRuntimeHandoff(ctx, result.taskRevision);
+      notify(ctx, 'Automatic escalation after two failed implementations: ' + result.status);
     })
       .catch(error => {
-        if (protectedShell) failClosed(ctx, error);
+        if (protectedShell || progress.required) failClosed(ctx, error);
         notify(ctx, reason(error), 'error');
       });
   });

@@ -204,7 +204,7 @@ test('task-aware selection reserves strong tiers without inventing quota or chan
   assert.equal(plan.scarcity.preserveQualityFloor, true);
   assert.equal(plan.scarcity.action, 'continue-independent-simple-work-or-wait');
   assert.equal(plan.escalation.afterMeaningfulFailures, 2);
-  assert.equal(plan.escalation.automatic, false);
+  assert.equal(plan.escalation.automatic, true);
   assert.equal(plan.escalation.stage, 'escalate');
 });
 

@@ -4102,3 +4102,99 @@ test('premature verify or reassessment does not cancel active siblings or publis
   assert.equal(next.status, 'selected');
   assert.equal(next.workers.completed, 2);
 });
+
+const stalledCommand = 'node --test checks.mjs';
+function progressHost(options = {}) {
+  let version = 'a';
+  const h = host({ initialWork: 'quick', fingerprintInputs: async () => version.repeat(64), ...options });
+  async function edit(next, isError = false) {
+    await h.adapter.applyStage(h.ctx, 'implement');
+    const event = { toolName: 'edit', toolCallId: crypto.randomUUID(), input: { path: 'example.mjs' } };
+    const gate = await h.events.get('tool_call')(event, h.ctx);
+    assert.ok(!gate?.block, gate?.reason);
+    version = next;
+    await h.events.get('tool_result')({ ...event, isError }, h.ctx);
+  }
+  async function fail(change, override = {}) {
+    await declareChecks(h, [stalledCommand]);
+    const event = { toolName: 'bash', toolCallId: crypto.randomUUID(), input: { command: stalledCommand } };
+    const gate = await h.events.get('tool_call')(event, h.ctx);
+    assert.ok(!gate?.block, gate?.reason);
+    if (change) version = change;
+    const failure = { ...event, isError: true, details: { wallTimeMs: 52, exitCode: 1, trace: { status: 1 } },
+      content: [{ type: 'text', text: "TAP version 13\nnot ok 1 - case\n  ---\n  failureType: 'testCodeFailure'\n  code: 'ERR_ASSERTION'\n  ...\n1..1\n# tests 1\n# pass 0\n# fail 1\n# cancelled 0\n" }],
+      ...override };
+    await h.events.get('tool_result')(failure, h.ctx);
+    return failure;
+  }
+  return { ...h, edit, fail, status: () => h.adapter.status(h.ctx) };
+}
+
+test('automatic escalation needs two confirmed failures and selects Strong once without a flow_stage request', async () => {
+  const h = progressHost({ models: [model('writer', 'standard'), model('expert', 'strong')] });
+  await h.edit('b');
+  await h.fail();
+  assert.equal(h.status().engineeringProgress.failures, 1);
+  await h.fail();
+  await h.edit('b');
+  await h.fail();
+  await h.edit('c', true);
+  await h.fail();
+  assert.equal(h.status().stage, 'verify');
+  await h.edit('d');
+  const failure = await h.fail();
+  assert.equal(h.status().stage, 'escalate');
+  assert.equal(h.ctx.models.current().id, 'expert');
+  assert.ok(h.status().verification.pending.length);
+  assert.equal(h.status().verification.ready, false);
+  await h.events.get('tool_result')(failure, h.ctx);
+  assert.equal(h.transitions.filter(t => t.stage === 'escalate').length, 1);
+  assert.match(h.additionalContexts.at(-1), /"stage":"escalate"/);
+});
+
+test('automatic escalation survives a cold start and preserves the sole independent reviewer', async () => {
+  const a = progressHost(twoModelWork());
+  await a.edit('b');
+  await a.fail();
+  const b = progressHost({ ...twoModelWork(), entries: structuredClone(a.entries) });
+  await b.edit('c');
+  await b.fail();
+  assert.equal(b.status().stage, 'escalate');
+  assert.equal(b.status().engineeringProgress.required, true);
+  assert.equal(b.status().status, 'blocked');
+  assert.equal(b.transitions.at(-1).status, 'waiting');
+  assert.deepEqual(b.status().admittedRouting.modelIds, []);
+  assert.ok(!b.status().authorPhysicalModels.includes('reviewer'));
+  assert.ok(b.aborted());
+  await assert.rejects(b.adapter.applyStage(b.ctx, 'implement'), /required escalation/);
+});
+
+test('automatic escalation excludes stale checks, interrupted runs and superseded sessions', async () => {
+  const h = progressHost();
+  await h.edit('b');
+  await h.fail('c');
+  await h.fail(undefined, { details: { wallTimeMs: 12, exitCode: 1, timedOut: true } });
+  await h.fail(undefined, { toolCallId: 'stale' });
+  assert.equal(h.status().engineeringProgress, undefined);
+  await h.fail();
+  await verify(h, [stalledCommand]);
+  await h.edit('d');
+  await h.fail();
+  assert.equal(h.status().engineeringProgress.failures, 1);
+  await h.edit('e');
+  h.runtimeState.projects['/project'].interruptionSignal = 'SIGINT';
+  await h.fail();
+  assert.ok(h.aborted());
+  assert.equal(h.transitions.filter(t => t.stage === 'escalate').length, 0);
+});
+
+test('automatic escalation waits for exhausted Strong capacity and cannot silently use a cheaper fallback', async () => {
+  const h = progressHost({ models: [model('writer', 'standard'), model('expert', 'strong')],
+    quotas: [headroom('writer', 0.8), headroom('expert', 0)] });
+  for (const version of ['b', 'c']) { await h.edit(version); await h.fail(); }
+  assert.equal(h.status().stage, 'escalate');
+  assert.equal(h.status().status, 'waiting');
+  assert.equal(h.transitions.at(-1).quotaWait, true);
+  assert.ok(h.status().engineeringProgress.required);
+  assert.deepEqual(h.status().admittedRouting.modelIds, []);
+});

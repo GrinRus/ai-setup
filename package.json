@@ -6,7 +6,7 @@
   "description": "Local subscription-aware developer workflow with a file backlog.",
   "engines": { "node": ">=22" },
   "bin": { "ai-setup": "src/cli.mjs" },
-  "files": ["src/", "extensions/", "config/", "templates/", "skills/", "docs/configuration.md", "docs/model-policy.md"],
+  "files": ["src/", "extensions/", "config/", "templates/", "skills/", "docs/architecture.svg", "docs/configuration.md", "docs/model-policy.md"],
   "scripts": {
     "test": "node --test",
     "check": "node scripts/check.mjs",

@@ -26,7 +26,8 @@ try {
   const sourceBuild = await inspectBuild(source);
   assert.equal(sourceBuild.version, packed.version);
   for (const required of ['src/cli.mjs', 'extensions/omp/index.ts', 'config/upstream.json', 'templates/project/AGENTS.md',
-    'skills/ai-setup/SKILL.md', 'docs/configuration.md', 'docs/model-policy.md', 'src/work-planning.mjs', 'src/task-store.mjs']) assert.ok(files.includes(required), `Package includes ${required}`);
+    'skills/ai-setup/SKILL.md', 'docs/architecture.svg', 'docs/configuration.md', 'docs/model-policy.md',
+    'src/work-planning.mjs', 'src/task-store.mjs']) assert.ok(files.includes(required), `Package includes ${required}`);
   assert.ok(files.every(file => !/^(?:AGENTS\.md$|BACKLOG\.md$|\.github\/|test\/|scripts\/|docs\/development\/)/u.test(file)), 'Maintainer-only files are not installed');
   await call('npm', ['install', '--global', '--prefix', prefix, '--ignore-scripts', '--no-audit', '--no-fund', path.join(temporary, packed.filename)]);
   const binary = path.join(prefix, 'bin', 'ai-setup');

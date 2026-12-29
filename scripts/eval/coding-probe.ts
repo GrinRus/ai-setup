@@ -13,7 +13,18 @@ export default function codingProbe(pi: any) {
   const files: string[] = JSON.parse(process.env.AI_EVAL_FILES!);
   const log = (type: string, data: object) => appendFileSync(sink, JSON.stringify({ type, at: Date.now(), ...data }) + '\n');
   const commands = ['node --test checks.mjs', 'git diff --check', 'git diff', 'git diff --stat', 'git status --short'];
-  let stage = 'research', batch = false;
+  const control = process.env.AI_EVAL_ESCALATION === '1';
+  let stage = control ? 'implement' : 'research', batch = false;
+  pi.on('before_provider_request', (event: any, ctx: any) => {
+    if (ctx.agent?.kind !== 'sub') return;
+    const payload = event.payload;
+    const tools = [...(payload.tools ?? [])];
+    if (Array.isArray(payload.input)) for (const item of payload.input) {
+      if (item?.type === 'additional_tools') tools.push(...item.tools);
+    }
+    const onlyRead = tools.length > 0 && tools.every(tool => (tool.name ?? tool.function?.name) === 'read');
+    log('schema', { model: ctx.model?.id, declarations: tools.length, onlyRead });
+  });
   pi.events.on('ai-setup:admission', ({ kind, refreshFailed }: any) => log('admission', { kind, refreshFailed: !!refreshFailed }));
   pi.on('tool_call', (event: any, ctx: any) => {
     const { toolName: tool, input } = event;
@@ -25,12 +36,12 @@ export default function codingProbe(pi: any) {
         ok = files.includes(relative(root, resolve(root, name)));
       } else if (!worker) {
         if (tool === 'task' && !batch && stage === 'research' && input.tasks?.length === 2) ok = batch = true;
-        if (tool === 'flow_stage') ok = true;
+        if (tool === 'flow_stage') ok = !control || ['implement', 'verify'].includes(input.stage);
         if (tool === 'flow_task') ok = ['list', 'finish'].includes(input.action);
         if (tool === 'bash') ok = stage !== 'research' && !input.async && !input.background && commands.includes(input.command.trim());
-        if (['edit', 'write', 'apply_patch'].includes(tool) && stage === 'implement') {
+        if (['edit', 'write', 'apply_patch'].includes(tool) && (stage === 'implement' || control)) {
           const paths = effectPaths(root, tool, input);
-          ok = paths.length > 0 && paths.every((name: string) => files.slice(0, 3).includes(name));
+          ok = paths.length > 0 && paths.every((name: string) => files.slice(0, control ? 1 : 3).includes(name));
         }
       }
     } catch { ok = false; }

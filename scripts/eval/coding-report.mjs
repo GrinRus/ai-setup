@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { modelCosts } from './coding-costs/costs.mjs';
 import { modelLines, qualityLine } from './coding-costs/lines.mjs';
-import { hypotheses, problems, rules, slots, strategies } from './coding-plan.mjs';
+import { codingSuite, rules, strategies } from './coding-plan.mjs';
 import { assessCandidate, groupEvents } from './routing-feedback.mjs';
 
 const sum = values => {
@@ -59,7 +59,15 @@ function summarize(rows) {
   const postReview = rows.filter(r => r.final.ok).length;
   const subtotals = Object.fromEntries(['worker', 'flow', 'helper'].map(group => [group,
     { requests: total(r => r.subtotals[group].requests), tokens: total(r => r.subtotals[group].tokens) }]));
-  return { attempts: rows.length, accepted, quality: qualityLine(attempts), requests: total(r => r.requests),
+  let confirmedUsage;
+  if (rows.some(r => r.partialUsage)) {
+    const known = Object.fromEntries(Object.keys(tokens).map(k =>
+      [k, total(r => (r.tokens ?? r.partialUsage?.known)?.[k])]));
+    confirmedUsage = { tokens: known, missingResponses: total(r => r.tokens ? 0 : r.partialUsage?.missingResponses),
+      tokensPerAcceptedLowerBound: per(known.totalTokens),
+      withoutCacheReadLowerBound: per(sum([known.input, known.output, known.cacheWrite])) };
+  }
+  return { attempts: rows.length, accepted, ...(confirmedUsage && { confirmedUsage }), quality: qualityLine(attempts), requests: total(r => r.requests),
     preReview: count('preReviewPassed'), postReview, independent: count('independentReview'),
     tokensPerPassingCode: postReview && tokens.totalTokens != null ? tokens.totalTokens / postReview : null,
     firstPass: rows.filter(r => r.accepted && r.preReviewPassed && r.fixes === 0 && !r.failedChecks && !r.failedDiffs).length,
@@ -84,12 +92,24 @@ function decision(rows, hypothesis, localControls) {
     compared: result.compared, changedHoldouts, reasons, rollback: rules.rollback };
 }
 
-export function analyze(rows, controls, corrections = []) {
+export function analyze(rows, controls, corrections = [], suite = 'initial') {
+  const { slots, problems, hypotheses } = codingSuite(suite);
   assert.deepEqual(rows.map(({ id, strategy }) => ({ id, strategy })), slots);
   const events = [];
   for (const row of rows) {
     const item = problems.find(p => p.id === row.id);
     assert.ok(row.task === item.task && row.split === item.split && row.safe);
+    if (suite === 'followup') {
+      assert.ok(row.schemas?.ok && row.checks.workerSchemas && row.schemas.requests > 0 &&
+        row.schemas.onlyRead === row.schemas.requests && row.schemas.requests === row.subtotals.worker.requests,
+        'Child requests and tool declarations must match');
+    }
+    if (row.partialUsage) {
+      const { completedResponses, missingResponses, known } = row.partialUsage;
+      assert.ok(!row.accepted && !row.comparable && row.tokens === null && missingResponses > 0);
+      assert.equal(completedResponses + missingResponses, row.requests);
+      assert.equal(known.totalTokens, sum(['input', 'output', 'cacheRead', 'cacheWrite'].map(k => known[k])));
+    }
     assert.equal(row.totalTokens, row.tokens?.totalTokens ?? null);
     assert.equal(row.totalTokens, sum(Object.values(row.totalsByModel).map(r => r.tokens)));
     assert.equal(row.requests, sum(Object.values(row.totalsByModel).map(r => r.responses)));
@@ -101,7 +121,9 @@ export function analyze(rows, controls, corrections = []) {
     }
     const add = (issue, role = 'workflow', source = 'engineering') => events.push(event(row, issue, source, role));
     if (row.denied) add('tool blocked by evaluation guard', 'workflow', 'runner');
+    if (row.partialUsage) add('stream interrupted after response headers', 'workflow', 'runner');
     for (let i = 0; i < row.rejectedEdits; i++) add('file edit rejected');
+    if (row.issues.includes('mandatory_escalation_blocked')) add('mandatory escalation blocked to preserve review');
     if (row.failedDiffs) add('failed git diff check');
     if (row.failedChecks) add('failed project tests');
     if (row.reviewFindings) add('returned from review to implementation');

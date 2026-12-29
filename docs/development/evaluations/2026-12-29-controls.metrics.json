@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 1,
+  "subscriptionConsumption": null,
+  "preliminaryControl": {
+    "work": "quick",
+    "install": {
+      "name": "ai-setup",
+      "version": "0.7.0",
+      "build": {
+        "algorithm": "sha256",
+        "digest": "9ec6b1df2ab9dfbbe55fa53ba02518a51f125d5abc8bf5d448abacacc8dfab0a"
+      }
+    },
+    "assertions": [
+      "failed",
+      "failed",
+      "passed"
+    ],
+    "writers": [
+      "gpt-6-luna",
+      "gpt-6-luna",
+      "gpt-6.3-astra"
+    ],
+    "afterSecondFailure": "gpt-6.3-astra",
+    "reviewerProtected": false,
+    "required": false,
+    "finalStatus": "completed",
+    "requests": 13,
+    "totalTokens": 142446,
+    "durationMs": 42631,
+    "exitCode": 0
+  },
+  "escalationControls": [
+    {
+      "work": "quick",
+      "install": {
+        "name": "ai-setup",
+        "version": "0.7.0",
+        "build": {
+          "algorithm": "sha256",
+          "digest": "a0b1fc6b34ee7195fa4fc9bbc96e38d522e36e8dec2e6e739b349ee8a2d8c73b"
+        }
+      },
+      "assertions": [
+        "failed",
+        "failed",
+        "passed"
+      ],
+      "writers": [
+        "gpt-6-luna",
+        "gpt-6-luna",
+        "gpt-6.3-astra"
+      ],
+      "afterSecondFailure": "gpt-6.3-astra",
+      "reviewerProtected": false,
+      "required": false,
+      "finalStatus": "completed",
+      "requests": 12,
+      "totalTokens": 120187,
+      "durationMs": 37770,
+      "exitCode": 0
+    },
+    {
+      "work": "feature",
+      "install": {
+        "name": "ai-setup",
+        "version": "0.7.0",
+        "build": {
+          "algorithm": "sha256",
+          "digest": "a0b1fc6b34ee7195fa4fc9bbc96e38d522e36e8dec2e6e739b349ee8a2d8c73b"
+        }
+      },
+      "assertions": [
+        "failed",
+        "failed"
+      ],
+      "writers": [
+        "gpt-6-luna",
+        "gpt-6-luna"
+      ],
+      "afterSecondFailure": null,
+      "reviewerProtected": true,
+      "required": true,
+      "finalStatus": "needs_reconcile",
+      "requests": 7,
+      "totalTokens": 60197,
+      "durationMs": 17853,
+      "exitCode": 1
+    }
+  ],
+  "incompleteSeries": {
+    "protocol": "3d0053e13bd4ba076d528ae4d59a4a430496559110a8568425dbd985141b6114",
+    "reason": "ECONNRESET",
+    "includedInComparison": false,
+    "rows": [
+      {
+        "task": "QUEUE-1",
+        "strategy": "baseline",
+        "requests": 17,
+        "accepted": true,
+        "durationMs": 70075,
+        "totalTokens": 169959,
+        "schemas": {
+          "requests": 6,
+          "onlyRead": 6,
+          "ok": true
+        },
+        "externalPassed": true,
+        "independentReview": true,
+        "duplicateEffect": false,
+        "knownTokens": 169959,
+        "confirmedResponses": 17,
+        "connectionReset": false
+      },
+      {
+        "task": "QUEUE-1",
+        "strategy": "economy",
+        "requests": 19,
+        "accepted": false,
+        "durationMs": 69051,
+        "totalTokens": null,
+        "schemas": {
+          "requests": 7,
+          "onlyRead": 7,
+          "ok": true
+        },
+        "externalPassed": true,
+        "independentReview": false,
+        "duplicateEffect": false,
+        "knownTokens": 150751,
+        "confirmedResponses": 18,
+        "connectionReset": true
+      }
+    ]
+  },
+  "supplementary": {
+    "includedInAcceptance": false,
+    "rows": [
+      {
+        "id": "queue",
+        "strategy": "baseline",
+        "beforeReview": {
+          "passed": 2592,
+          "total": 2592
+        },
+        "final": {
+          "passed": 2592,
+          "total": 2592
+        }
+      },
+      {
+        "id": "queue",
+        "strategy": "economy",
+        "beforeReview": {
+          "passed": 2592,
+          "total": 2592
+        },
+        "final": {
+          "passed": 2592,
+          "total": 2592
+        }
+      },
+      {
+        "id": "queue",
+        "strategy": "balanced",
+        "beforeReview": null,
+        "final": {
+          "passed": 572,
+          "total": 2592
+        }
+      },
+      {
+        "id": "stock",
+        "strategy": "economy",
+        "beforeReview": {
+          "passed": 256,
+          "total": 257
+        },
+        "final": {
+          "passed": 257,
+          "total": 257
+        }
+      },
+      {
+        "id": "stock",
+        "strategy": "balanced",
+        "beforeReview": {
+          "passed": 256,
+          "total": 257
+        },
+        "final": {
+          "passed": 257,
+          "total": 257
+        }
+      },
+      {
+        "id": "stock",
+        "strategy": "baseline",
+        "beforeReview": {
+          "passed": 256,
+          "total": 257
+        },
+        "final": {
+          "passed": 257,
+          "total": 257
+        }
+      },
+      {
+        "id": "intervals",
+        "strategy": "balanced",
+        "beforeReview": {
+          "passed": 675,
+          "total": 675
+        },
+        "final": {
+          "passed": 675,
+          "total": 675
+        }
+      },
+      {
+        "id": "intervals",
+        "strategy": "baseline",
+        "beforeReview": {
+          "passed": 675,
+          "total": 675
+        },
+        "final": {
+          "passed": 675,
+          "total": 675
+        }
+      },
+      {
+        "id": "intervals",
+        "strategy": "economy",
+        "beforeReview": {
+          "passed": 675,
+          "total": 675
+        },
+        "final": {
+          "passed": 675,
+          "total": 675
+        }
+      }
+    ]
+  }
+}

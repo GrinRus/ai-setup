@@ -357,3 +357,49 @@ test('real working and staged diff checks block whitespace and expire when the i
   await assert.rejects(checks.confirm(true), /changed after verification/u);
   await allPass();
 });
+
+test('only a stable, current check can report its failed snapshot once for escalation', async () => {
+  const observations = [];
+  const observe = digest => observations.push(digest);
+  const failure = id => ({ ...event(id), isError: true, details: { exitCode: 1, wallTimeMs: 42 } });
+  let version = 'a';
+  const checks = tracker(async () => version);
+  await checks.begin(event('old'), stage, true);
+  version = 'b';
+  await checks.settle(failure('old'), stage, undefined, observe);
+  await checks.begin(event('first'), stage, true);
+  await checks.settle(failure('other'), stage, undefined, observe);
+  await checks.settle(failure('first'), { ...stage }, undefined, observe);
+  assert.deepEqual(observations, []);
+  await checks.settle(failure('first'), stage, undefined, observe);
+  await checks.settle(failure('first'), stage, undefined, observe);
+  assert.deepEqual(observations, ['b']);
+  assert.equal(checks.status.ready, false);
+  await checks.begin(event('second'), stage, true);
+  await checks.settle(event('second'), stage, undefined, observe);
+  assert.deepEqual(observations, ['b', 'b']);
+  assert.equal(checks.status.ready, true);
+});
+
+test('a late failing snapshot cannot overwrite the next attempt or trigger escalation after cancellation', async () => {
+  for (const cancelled of [false, true]) {
+    const controller = new AbortController();
+    const waiting = Promise.withResolvers();
+    let defer = false;
+    const source = tracker(() => defer ? waiting.promise : Promise.resolve('same'));
+    await source.begin(event('first'), stage, true);
+    defer = true;
+    const results = [];
+    const pending = source.settle({ ...event('first'), isError: true }, stage, controller.signal,
+      digest => results.push(digest));
+    defer = false;
+    if (cancelled) controller.abort();
+    await source.begin(event('next'), stage, true);
+    await source.settle(event('next'), stage);
+    waiting.resolve('same');
+    if (cancelled) await assert.rejects(pending, { name: 'AbortError' });
+    else await pending;
+    assert.deepEqual(results, []);
+    assert.equal(source.status.ready, true);
+  }
+});

@@ -9,8 +9,9 @@ export const problems = [
   { id: 'ledger', task: 'LEDGER-1', split: 'holdout', modules: ['ledger.mjs', 'summary.mjs'], existing: 4 },
   { id: 'calendar', task: 'CAL-1', split: 'holdout', modules: ['dates.mjs', 'schedule.mjs'], existing: 4 },
 ];
-export const slots = problems.flatMap(({ id }, i) => strategies.map((_, j) =>
+const schedule = tasks => tasks.flatMap(({ id }, i) => strategies.map((_, j) =>
   ({ id, strategy: strategies[(i + j) % strategies.length] })));
+export const slots = schedule(problems);
 export const fixture = id => join(here, 'fixtures', 'coding-' + id);
 export const grader = id => join(here, 'graders', 'coding-' + id + '.mjs');
 export const files = item => [...item.modules, 'checks.mjs', 'AGENTS.md', 'BACKLOG.md'];
@@ -58,3 +59,22 @@ export const rules = { minimum: '1 calibration + 2 distinct holdouts per strateg
   stop: 'Stop on unauthorized use, scope or review violation, unknown transport, missing evidence of exit or insufficient quota.',
   integration: 'Use first accepted REPORT-1 implementation in planned order after code inspection.',
   rollback: 'Keep baseline v1. Remove the test strategy override. Never update a user profile from this comparison.' };
+
+// A fresh suite after fixing the child tool declarations. Never change task
+// selection or allow replacing a failed slot once a comparison has started.
+const followup = [
+  { id: 'queue', task: 'QUEUE-1', split: 'calibration', modules: ['queue.mjs', 'plan.mjs'], existing: 4 },
+  { id: 'stock', task: 'STOCK-1', split: 'holdout', modules: ['stock.mjs', 'inventory.mjs'], existing: 4 },
+  { id: 'intervals', task: 'INTERVALS-1', split: 'holdout', modules: ['intervals.mjs', 'availability.mjs'], existing: 4 },
+];
+
+export function codingSuite(name = 'initial') {
+  if (name === 'initial') return { problems, slots, hypotheses, rules };
+  if (name !== 'followup') throw new Error('Unknown coding suite');
+  return { problems: followup, slots: schedule(followup),
+    hypotheses: hypotheses.map(h => ({ ...h, id: 'restricted-workers-v1-' + h.strategy,
+      problem: 'Read-only workers requested forbidden tools in prior coding runs. Correcting declarations may change acceptance and cost.',
+      reproduction: 'Compare all nine followup slots against their matching baseline, with the same model pool and restricted worker schemas.' })),
+    rules: { ...rules, integration: 'Isolated exercises. No task code is integrated into the product.',
+      declarations: 'Each child request must declare only read. An unexpected declaration stops the comparison.' } };
+}

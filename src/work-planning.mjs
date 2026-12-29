@@ -189,8 +189,8 @@ export function deriveWorkPlan(input) {
       guidance: 'If no suitable model is available, continue only a separately assessed independent simple task that does not depend on the blocked decision; otherwise wait. Unknown quota remains unknown and a reset requires fresh evidence.',
     },
     escalation: {
-      afterMeaningfulFailures: 2, stage: 'escalate', automatic: false,
-      guidance: 'After two substantive attempts without engineering progress, explicitly escalate and reconsider the approach. Tool errors, cancellation, authentication and quota exhaustion are not a count of failed engineering attempts.',
+      afterMeaningfulFailures: 2, stage: 'escalate', automatic: true,
+      guidance: 'Automatically escalate after two confirmed failures of the same check following distinct code changes. Explicitly escalate other substantive stalls. Tool errors, cancellation, authentication and quota exhaustion are not a count of failed engineering attempts.',
     },
   };
 }

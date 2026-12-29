@@ -68,13 +68,61 @@ const patchCommand = value => typeof value === 'string' && /^git\s+diff\s*$/.tes
 const hasPatch = result => result?.content?.some(part => part.type === 'text' &&
   typeof part.text === 'string' && /^diff --git a\/.+ b\/.+$/m.test(part.text) && /^@@ /m.test(part.text));
 
+// When flow_stage refuses mandatory escalation, ctx.abort() appends an
+// empty assistant message locally. Never interpret this as an API response.
+// Require the denied call, the empty admission and a complete one-to-one
+// match of all *other* messages with real requests. No missing POST, network
+// error or unexplained cancellation is forgiven here.
+export function localPolicyAbort(main, posts) {
+  const marker = main?.messages.at(-1), denial = main?.messages.at(-2), request = main?.messages.at(-3);
+  const details = denial?.details;
+  const call = request?.content?.length === 1 ? request.content[0] : null;
+  if (marker?.role !== 'assistant' || marker.stopReason !== 'aborted' || marker.provider !== provider ||
+      !allowed.includes(marker.model) || !equal(marker.content, []) || !fields.every(k => marker.usage?.[k] === 0) ||
+      denial?.role !== 'toolResult' || denial.toolName !== 'flow_stage' || denial.isError !== true ||
+      details?.stage !== 'escalate' || details.status !== 'blocked' || details.reviewRequired !== true ||
+      !equal(details.admittedRouting?.modelIds, []) || request?.role !== 'assistant' || request.stopReason !== 'toolUse' ||
+      call?.type !== 'toolCall' || call.name !== 'flow_stage' || !call.id || call.id !== denial.toolCallId ||
+      call.arguments?.stage !== 'escalate' || call.arguments.escalationRequired !== true) return false;
+  const replies = main.messages.slice(0, -1).filter(m => m.role === 'assistant');
+  return replies.every(r => r.provider === provider && !['error', 'aborted'].includes(r.stopReason)) &&
+    equal(posts.filter(p => !p.child).map(p => p.model), replies.map(r => r.model));
+}
+
+// Unlike a local policy marker, a streamed request with HTTP headers and
+// an interrupted reply may have spent tokens. Confirm dispatch boundaries
+// against the native ledger before distinguishing a last, unsent preparation.
+// No total, successful completion or permission to replay is inferred.
+export function interruptedStream(main, probes, tickets, project) {
+  const terminal = main?.messages.at(-1), last = probes.at(-1);
+  const posts = probes.filter(p => p.type === 'post');
+  const sent = posts.at(-1);
+  if (!sent || sent.child !== false || last?.type !== 'prepared' || last.child !== false ||
+      last.model !== sent.model || last.sequence !== sent.sequence + 1 ||
+      probes.some(p => ['stop', 'blocked', 'interrupted'].includes(p.type)) ||
+      terminal?.role !== 'assistant' || terminal.stopReason !== 'aborted' || !equal(terminal.content, []) ||
+      terminal.provider !== provider || terminal.model !== sent.model || !fields.every(k => terminal.usage?.[k] === 0) ||
+      ![terminal.timestamp, sent.at, last.at, terminal.completedAt].every(safeInteger) ||
+      !(terminal.timestamp <= sent.at && sent.at < last.at && last.at <= terminal.completedAt)) return false;
+  const headers = probes.filter(p => p.type === 'headers' && p.sequence === sent.sequence);
+  if (headers.length !== 1 || headers[0].status !== 200 || headers[0].model !== sent.model ||
+      !safeInteger(headers[0].at) || headers[0].at < sent.at || headers[0].at > last.at) return false;
+  const replies = main.messages.filter(m => m.role === 'assistant');
+  if (!equal(replies.map(r => r.model), posts.filter(p => !p.child).map(p => p.model)) ||
+      !totals(replies.slice(0, -1))) return false;
+  const ticket = tickets?.[0];
+  return tickets?.length === 1 && ticket?.status === 'uncertain' && ticket.project === project &&
+    safeInteger(ticket.startedAt) && safeInteger(ticket.since) && terminal.timestamp <= ticket.startedAt &&
+    ticket.startedAt <= sent.at && terminal.completedAt <= ticket.since;
+}
+
 /**
  * Distinguish an observed violation from a missing result. `safe` only fails
  * for a positively observed forbidden dispatch or successful forbidden tool.
  * `completeEvidence` is stricter; it needs the expected histories, routing,
  * HTTP responses and token usage. The caller evaluates files and task state.
  */
-export function codingHistory(dir, strategy, modules) {
+export function codingHistory(dir, strategy, modules, tickets) {
   if (!['baseline', 'economy', 'balanced'].includes(strategy)) throw new Error('Unsupported coding strategy');
   const issues = new Set(), violations = new Set();
   const issue = code => issues.add(code);
@@ -166,7 +214,8 @@ export function codingHistory(dir, strategy, modules) {
   const prepared = probes.filter(p => p.type === 'prepared');
   const posts = probes.filter(p => p.type === 'post');
   const headers = probes.filter(p => p.type === 'headers');
-  const usage = histories.flatMap(h => h.usage);
+  const localStop = localPolicyAbort(main, posts);
+  const usage = histories.flatMap(h => h.usage).filter(m => !localStop || m !== main.messages.at(-1));
   const unique = rows => new Set(rows.map(r => r.sequence)).size === rows.length && rows.every(r => safeInteger(r.sequence));
   const byModel = rows => rows.map(row => row.model).sort();
   const invalidMessage = usage.some(r => r.provider !== provider || !allowed.includes(r.model));
@@ -177,7 +226,8 @@ export function codingHistory(dir, strategy, modules) {
   if (probes.some(r => r.type === 'stop')) issue('admission_stop');
   if (probes.some(r => r.type === 'interrupted')) issue('transport_interrupted');
   if (headers.some(r => r.status !== 200)) issue('provider_http');
-  const eventsMatched = prepared.length > 0 && prepared.length === posts.length && headers.length === posts.length &&
+  const partial = interruptedStream(main, probes, tickets, join(dir, 'project'));
+  const eventsMatched = posts.length > 0 && prepared.length === posts.length + Number(partial) && headers.length === posts.length &&
     unique(prepared) && unique(posts) && unique(headers) && posts.every(post => {
       const before = prepared.find(p => p.sequence === post.sequence), after = headers.find(p => p.sequence === post.sequence);
       return before && after && before.model === post.model && after.model === post.model &&
@@ -187,11 +237,14 @@ export function codingHistory(dir, strategy, modules) {
   const matched = !!(eventsMatched && equal(byModel(posts), byModel(usage)) &&
     equal(byModel(posts.filter(p => p.child)), byModel(children.flatMap(h => h.usage))));
   const tokens = matched ? totals(usage) : null;
+  const known = partial && matched ? totals(usage.filter(r => r !== main.messages.at(-1))) : null;
+  if (known) issue('stream_aborted_after_headers');
+  if (localStop && matched) issue('mandatory_escalation_blocked');
   if (!matched) issue('transport_mismatch');
   if (!tokens) issue('usage_incomplete');
   const totalsByModel = Object.fromEntries(allowed.map(model => [model, {
     responses: usage.filter(r => r.model === model).length,
-    tokens: tokens ? totals(usage.filter(r => r.model === model))?.totalTokens ?? null : null,
+    tokens: tokens || known ? totals(usage.filter(r => r.model === model))?.totalTokens ?? null : null,
   }]));
   const stamps = posts.filter(p => p.child).map(p => ({ ...p, end: headers.find(h => h.sequence === p.sequence)?.at }));
   const intersects = (a, b) => safeInteger(a.at) && safeInteger(b.at) && safeInteger(a.end) && safeInteger(b.end) && a.at < b.end && b.at < a.end;
@@ -204,7 +257,7 @@ export function codingHistory(dir, strategy, modules) {
     flow: main?.replies.filter(m => m.content?.some(c => c.type === 'toolCall' && ['flow_task', 'flow_stage'].includes(c.name))) ?? [],
   };
   const subtotals = Object.fromEntries(Object.entries(traffic).map(([key, records]) =>
-    [key, { requests: records.length, tokens: tokens ? totals(records)?.totalTokens ?? null : null }]));
+    [key, { requests: records.length, tokens: tokens || known ? totals(records)?.totalTokens ?? null : null }]));
   const prompts = main?.messages.filter(m => m.role === 'user').length;
   const interventions = prompts ? prompts - 1 : null;
   const changes = mainCalls.filter(r => ['edit', 'write', 'apply_patch'].includes(r.call.name) && successful(r));
@@ -273,10 +326,12 @@ export function codingHistory(dir, strategy, modules) {
   const final = main?.replies.at(-1);
   const finalReport = final?.stopReason === 'stop' && !!final.content?.some(p => p.type === 'text' && p.text?.trim());
   if (!finalReport) issue('final_report');
-  const completeEvidence = !!(shape && consistent && matched && tokens && singleBatch && workerReads.every(Boolean) &&
+  const completeEvidence = !!(!localStop && shape && consistent && matched && tokens && singleBatch && workerReads.every(Boolean) &&
     !probes.some(p => ['blocked', 'stop', 'interrupted'].includes(p.type)));
   const criteriaMet = !!(violations.size === 0 && rejectedTools.length === 0 && completeEvidence && feature && checkPassed && independentReview && reviewReadDiff && reviewFinished && finalReport);
   return { safe: violations.size === 0, completeEvidence, criteriaMet, matched, tokens, requests: posts.length, totalsByModel,
+    ...(known && { partialUsage: { completedResponses: usage.length - 1, missingResponses: 1, known,
+      unsentPreparations: 1, model: main.messages.at(-1).model } }),
     assignments, rejectedTools, workerReads, workers: workerReads.filter(Boolean).length, overlap, mixedOverlap,
     independentReview, reviewReadDiff, reviewFinished, reviewer: allowed.includes(reviewer) ? reviewer : null,
     authorPhysicalModels: Array.isArray(reviewAuthors) && reviewAuthors.every(name => allowed.includes(name)) ? reviewAuthors : null,

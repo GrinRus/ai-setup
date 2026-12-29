@@ -121,7 +121,7 @@ export class Verification {
     if (this.#checks.get(key) === check) Object.assign(check, { toolCallId, admission, before, missing });
   }
 
-  async settle(event, admission, signal) {
+  async settle(event, admission, signal, observe) {
     const key = commandDigest(event.input.command);
     const check = this.#checks.get(key);
     if (!check?.before || check.admission !== admission || check.toolCallId !== event.toolCallId || event.parentToolCallId) return;
@@ -130,7 +130,15 @@ export class Verification {
     this.#checks.set(key, pending);
     if (!passed(event)) {
       this.#review = undefined;
-      return this.#requirements.failed(key, event, check.missing);
+      const changed = this.#requirements.failed(key, event, check.missing);
+      // Only a matching foreground result on the same inputs can count as
+      // an engineering failure. A superseded or interrupted run has no vote.
+      if (observe && !check.missing) {
+        const after = await this.#snapshotCurrent(signal);
+        signal?.throwIfAborted();
+        if (this.#checks.get(key) === pending && before === after) observe(before);
+      }
+      return changed;
     }
     // An early review may find additional regressions, but cannot establish a pass.
     if (admission.stage === 'review' && !this.#review) return;
@@ -142,6 +150,7 @@ export class Verification {
       throw new Error(`Inputs changed during verification. ${retry}`);
     }
     this.#checks.set(key, { digest: after });
+    observe?.(before);
     const resolved = this.#requirements.resolvedLaunches(key, event.input.command, this.#declared);
     for (const other of resolved) if (other !== key) this.#checks.delete(other);
     return resolved.length > 0;

@@ -5,11 +5,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gradeAttempt, checkWorkspace } from './coding-grade.mjs';
 import { analyze, priorSignals } from './coding-report.mjs';
-import { fixture, grader, hypotheses, problems, rules, slots } from './coding-plan.mjs';
+import { codingSuite, fixture, grader } from './coding-plan.mjs';
 import { digest, fingerprint, here, readJSON } from './paired-plan.mjs';
 import { assessCandidate } from './routing-feedback.mjs';
 
-export function negativeControl(rows, controls) {
+export function negativeControl(rows, controls, suite = 'initial') {
+  const { problems, hypotheses } = codingSuite(suite);
   // Synthetic saving against the real unmodified project. No additional dispatch.
   const baseline = rows.filter(r => r.strategy === 'baseline');
   const candidate = baseline.map(r => ({ ...r, strategy: 'economy' }));
@@ -29,7 +30,8 @@ export function negativeControl(rows, controls) {
 }
 
 export async function replay(root) {
-  const { manifest, local, slots: saved, rules: originalRules } = readJSON(join(root, 'settings.json'));
+  const { manifest, local, slots: saved, rules: originalRules, suite = 'initial' } = readJSON(join(root, 'settings.json'));
+  const { slots, problems, rules, hypotheses } = codingSuite(suite);
   assert.deepEqual(saved, slots);
   assert.deepEqual(originalRules, rules);
   assert.deepEqual(local.eligible.map(r => r.hypothesis), hypotheses);
@@ -51,9 +53,21 @@ export async function replay(root) {
     const initial = join(dir, 'result-initial.json');
     if (existsSync(initial)) {
       const first = readJSON(initial);
-      assert.deepEqual(first.tokens, row.tokens);
-      assert.ok(!first.final.scope && row.final.scope);
-      corrections.push({ index, ...slot, issue: 'empty task lock directory', before: false, after: true });
+      if (row.partialUsage && first.issues.includes('transport_mismatch')) {
+        assert.ok(!first.accepted && !row.accepted && !first.matched && row.matched && first.tokens === null && row.tokens === null);
+        for (const key of ['requests', 'assignments', 'durationMs', 'inputDigest', 'final']) assert.deepEqual(first[key], row[key]);
+        corrections.push({ index, ...slot, issue: 'interrupted stream and one preparation without dispatch',
+          before: null, after: null, accepted: false, confirmedTokens: row.partialUsage.known.totalTokens });
+      } else if (row.issues.includes('mandatory_escalation_blocked') && first.issues.includes('transport_mismatch')) {
+        assert.ok(!first.accepted && !row.accepted && !first.matched && row.matched && first.tokens === null && row.tokens);
+        for (const key of ['requests', 'assignments', 'durationMs', 'inputDigest', 'final']) assert.deepEqual(first[key], row[key]);
+        corrections.push({ index, ...slot, issue: 'local OMP abort marker after denied mandatory escalation',
+          before: null, after: row.totalTokens, accepted: false });
+      } else {
+        assert.deepEqual(first.tokens, row.tokens);
+        assert.ok(!first.final.scope && row.final.scope);
+        corrections.push({ index, ...slot, issue: 'empty task lock directory', before: false, after: true });
+      }
     }
     if (original.final.external?.passed !== row.final.external?.passed || original.accepted !== row.accepted) {
       corrections.push({ index, ...slot, issue: 'external grader result changed',
@@ -65,15 +79,17 @@ export async function replay(root) {
     preflight.push({ primary: windows.some(w => w.id === 'openai-codex:primary'),
       secondary: windows.some(w => w.id === 'openai-codex:secondary'), refreshed: data.before.refreshed });
   }
-  const earlier = readJSON(join(here, '../../docs/development/evaluations/2026-12-28-strategies.metrics.json'));
+  const previous = suite === 'followup' ? 'coding' : 'strategies';
+  const earlier = readJSON(join(here, '../../docs/development/evaluations/2026-12-28-' + previous + '.metrics.json'));
   const evaluators = ['coding-grade.mjs', 'coding-history.mjs', 'coding-replay.mjs', 'coding-report.mjs',
     'coding-costs', 'routing-feedback.mjs'].map(file => join(here, file)).concat(problems.map(p => grader(p.id)));
   const { installation, versions, protocol } = manifest;
   return { schemaVersion: 1, installation, versions, protocol, evaluation: digest(JSON.stringify(evaluators.map(fingerprint))),
     subscriptionOnly: true, subscriptionConsumption: null, requestedThinking: 'low', serviceTier: 'none',
     providerConfirmedReasoning: null, autoRecover: false, rules, preflight, local: { passed: local.passed, controls: local.controls },
-    prior: priorSignals(earlier), corrections, negativeControl: negativeControl(rows, local.controls),
-    ...analyze(rows, local.controls, corrections), rows };
+    ...(suite === 'followup' ? { suite, prior: earlier.signals } : { prior: priorSignals(earlier) }),
+    corrections, negativeControl: negativeControl(rows, local.controls, suite),
+    ...analyze(rows, local.controls, corrections, suite), rows };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

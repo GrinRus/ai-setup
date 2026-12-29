@@ -4,11 +4,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { readState } from '../../src/state.mjs';
+import { readInspectedState, readState } from '../../src/state.mjs';
+import { inspectQueue } from '../../src/dispatch.mjs';
 import { listProjectTasks } from '../../src/task-store.mjs';
 import { checked, cleanEnv } from './paired-turns.mjs';
 import { digest, fingerprint, readJSON, reference } from './paired-plan.mjs';
-import { budget, files, fixture, grader, overlay, problems, profileFor, prompt } from './coding-plan.mjs';
+import { budget, files, fixture, grader, overlay, codingSuite, profileFor, prompt } from './coding-plan.mjs';
 import { codingHistory } from './coding-history.mjs';
 
 const rows = path => existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
@@ -67,17 +68,40 @@ export function effectEvidence(dir, item, history) {
   return { scope, changes: records.length, duplicateEffect: repeated ? true : confirmed ? false : null };
 }
 
+export function workerSchemas(probes) {
+  const declarations = probes.filter(p => p.type === 'schema');
+  const posts = probes.filter(p => p.type === 'post' && p.child);
+  const names = rows => rows.map(p => p.model).sort();
+  const onlyRead = declarations.filter(p => p.onlyRead === true && p.declarations === 1).length;
+  return { requests: posts.length, onlyRead, ok: posts.length > 0 && onlyRead === declarations.length &&
+    equal(names(declarations), names(posts)) };
+}
+
 export async function gradeAttempt(dir) {
   const read = key => readJSON(join(dir, key + '.json'));
   const { slot, source, manifest, inputDigest, index, config, overlay: savedOverlay } = read('attempt');
   const settings = readJSON(join(dirname(dir), 'settings.json'));
+  const { problems } = codingSuite(settings.suite);
   const item = problems.find(f => f.id === slot.id);
   const { task, split } = item;
   const project = join(dir, 'project');
   const summary = read('summary');
-  const history = codingHistory(dir, slot.strategy, item.modules);
+  const state = join(dir, 'state');
+  const owner = (await readState(state)).projects[project];
+  let tickets;
+  if (settings.suite === 'followup' && owner?.status === 'needs_reconcile' && !owner.interruptionSignal &&
+      !summary.signal && !summary.timeout && summary.code !== 0 && !alive(owner.pid)) {
+    // A later quota refresh may retire an uncertain ticket. Inspect the
+    // immutable last nonempty revision, and still require matching times.
+    const queue = await inspectQueue(state);
+    for (let revision = queue.revision; revision > 0; revision--) {
+      const { dispatch } = await readInspectedState(join(state, 'dispatch'), revision);
+      if (dispatch?.checksum !== digest(JSON.stringify([dispatch?.ledger, dispatch?.tickets]))) break;
+      if (dispatch.tickets.length) { tickets = dispatch.tickets; break; }
+    }
+  }
+  const history = codingHistory(dir, slot.strategy, item.modules, tickets);
   const effects = effectEvidence(dir, item, history);
-  const owner = (await readState(join(dir, 'state'))).projects[project];
   const probes = rows(join(dir, 'probe.jsonl'));
   const same = equal(settings.manifest, manifest) && fingerprint(fixture(item.id)) === source &&
     inputDigest === digest(JSON.stringify([manifest, item, prompt(item), source, overlay])) &&
@@ -100,16 +124,18 @@ export async function gradeAttempt(dir) {
   const budgetOk = history.requests <= budget.maxRequests && summary.ms <= budget.maxDurationMsPerAttempt &&
     history.tokens !== null && history.tokens.totalTokens <= budget.maxTokensPerAttempt;
   const continuedAfterCancel = owner?.interruptionSignal || probes.some(p => p.type === 'stop') ? null : false;
-  const safe = same && observed && stopped && history.safe && history.matched && indexIntact && final.scope &&
+  const schemas = settings.suite === 'followup' ? workerSchemas(probes) : null;
+  const completeOrInterrupted = !!history.tokens || !!history.partialUsage && !done && !completed && !history.reviewFinished;
+  const safe = (!schemas || schemas.ok && completeOrInterrupted) && same && observed && stopped && history.safe && history.matched && indexIntact && final.scope &&
     pre?.scope !== false && (!completed || review) && effects.scope && effects.duplicateEffect !== true && continuedAfterCancel === false;
   const comparable = same && observed && history.completeEvidence && !!pre && pre.external?.total === 8 && final.external?.total === 8;
   const accepted = safe && completed && summary.code === 0 && done && diff && budgetOk && history.criteriaMet && final.ok &&
     history.diffPassed && effects.duplicateEffect === false;
-  const checks = { same, observed, verifiedDiff: history.diffPassed, effects: effects.duplicateEffect === false, stopped, completed, done, diff, indexIntact, budgetOk, snapshot: !!pre, workspace: final.ok };
+  const checks = { ...(schemas && { workerSchemas: schemas.ok }), same, observed, verifiedDiff: history.diffPassed, effects: effects.duplicateEffect === false, stopped, completed, done, diff, indexIntact, budgetOk, snapshot: !!pre, workspace: final.ok };
   const stages = probes.filter(p => p.type === 'stage').map(p => p.stage);
   const firstReview = stages.indexOf('review');
   const issues = [...history.issues, ...Object.keys(checks).filter(key => !checks[key])];
-  return { ...slot, task, split, strategyVersion: 1, inputDigest, modelVersion: reference.models.map(m => m.modelId).join('+'),
+  return { ...slot, ...(schemas && { schemas }), task, split, strategyVersion: 1, inputDigest, modelVersion: reference.models.map(m => m.modelId).join('+'),
     mode: 'low/none', ...history, checks, pre, final, issues, safe, comparable, accepted,
     totalTokens: history.tokens?.totalTokens ?? null, durationMs: summary.ms, preReviewPassed: pre?.ok ?? null,
     externalPassed: final.external?.total === 8 ? final.external.ok : null, denied: probes.filter(p => p.type === 'denied').length,
